@@ -112,9 +112,12 @@ function renderBoard() {
   for (const p of b.ports) {
     const [a, c] = b.edges[p.edge].vertices;
     const mx = (vx[a][0] + vx[c][0]) / 2, my = (vx[a][1] + vx[c][1]) / 2;
-    const len = Math.hypot(mx, my);
-    const lx = mx + (mx / len) * S * 0.62, ly = my + (my / len) * S * 0.62;
-    for (const v of [a, c]) el("line", { x1: vx[v][0], y1: vx[v][1], x2: lx, y2: ly, stroke: "#d7c49e", "stroke-width": 4 }, svg);
+    const land = b.hexes.find((hx) => hx.vertices.includes(a) && hx.vertices.includes(c));
+    const [hcx, hcy] = px(land.center[0], land.center[1]);
+    const nl = Math.hypot(mx - hcx, my - hcy);
+    const lx = mx + ((mx - hcx) / nl) * S * 0.72, ly = my + ((my - hcy) / nl) * S * 0.72;
+    el("polygon", { points: `${vx[a].join(",")} ${vx[c].join(",")} ${lx},${ly}`, fill: "#d7c49e", opacity: 0.3 }, svg);
+    for (const v of [a, c]) el("line", { x1: vx[v][0], y1: vx[v][1], x2: lx, y2: ly, stroke: "#d7c49e", "stroke-width": 3, "stroke-linecap": "round" }, svg);
     const color = p.generic ? "#fff" : RES_COLOR[p.type];
     el("circle", { cx: lx, cy: ly, r: 19, fill: color, stroke: "#5a4630", "stroke-width": 2 }, svg);
     const ratioY = p.generic ? ly + 1 : ly - 5;
