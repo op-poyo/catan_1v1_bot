@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import threading
 import time
 import uuid
@@ -28,6 +29,21 @@ class NewGame(BaseModel):
     seed: int | None = None
     think_time: float = Field(1.0, gt=0, le=10)
     bot_delay: float = Field(0.35, ge=0, le=5)
+
+
+def available_bots() -> list:
+    """Bots the UI can offer; ``rl`` only when torch and a trained model are present."""
+    names = sorted(BOTS)
+    try:
+        import torch  # noqa: F401
+
+        from ..rl.model import DEFAULT_MODEL
+
+        if not os.path.exists(DEFAULT_MODEL):
+            names.remove("rl")
+    except ImportError:
+        names.remove("rl")
+    return names
 
 
 class ActionIn(BaseModel):
@@ -63,6 +79,8 @@ class GameSession:
         kwargs = {"time_limit": cfg.think_time} if cfg.bot == "mcts" else {}
         self.bot = make_bot(cfg.bot, **kwargs)
         self.bot_name = cfg.bot
+        if self.bot.observes:
+            self.bot.new_game(self.state, 1 - self.human)
         self.bot_delay = cfg.bot_delay
         self.names = ["You", "Bot"] if self.human == 0 else ["Bot", "You"]
         self.log: list = []
@@ -74,6 +92,8 @@ class GameSession:
     def _apply(self, action: Action) -> None:
         before = self.state.copy()
         self.state.apply(action)
+        if self.bot.observes:
+            self.bot.observe(before, action, self.state)
         self.log.append({"player": before.decider(), "text": describe(before, self.state, action, self.names)})
         if self.state.is_over:
             w = self.state.winner
@@ -189,11 +209,11 @@ def create_app() -> FastAPI:
 
     @app.get("/api/options")
     def options():
-        return {"bots": sorted(BOTS), "rules": {k: v.to_dict() for k, v in PRESETS.items()}}
+        return {"bots": available_bots(), "rules": {k: v.to_dict() for k, v in PRESETS.items()}}
 
     @app.post("/api/games")
     def new_game(cfg: NewGame):
-        if cfg.bot not in BOTS:
+        if cfg.bot not in available_bots():
             raise HTTPException(400, f"unknown bot {cfg.bot}")
         if cfg.human_seat not in (0, 1):
             raise HTTPException(400, "human_seat must be 0 or 1")

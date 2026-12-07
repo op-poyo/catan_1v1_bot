@@ -22,7 +22,7 @@ _HEURISTIC_PHASES = (Phase.SETUP_SETTLEMENT, Phase.SETUP_ROAD, Phase.DISCARD, Ph
 
 
 class _Node:
-    __slots__ = ("children", "visits", "value", "avail", "player")
+    __slots__ = ("children", "visits", "value", "avail", "player", "guess")
 
     def __init__(self, player: int) -> None:
         self.children: dict = {}
@@ -30,6 +30,7 @@ class _Node:
         self.value = 0.0
         self.avail = 1
         self.player = player
+        self.guess = None
 
 
 class MCTSBot(Bot):
@@ -105,7 +106,7 @@ class MCTSBot(Bot):
         }
         return best
 
-    def prior(self, state: GameState, actions: list) -> list:
+    def prior(self, state: GameState, actions: list, guess: Action | None = None) -> list:
         """Prior over ``actions``: mass ``prior_weight`` on the heuristic's move, rest uniform.
 
         Override (or pass a learned policy) to plug in an RL prior, AlphaZero-style.
@@ -113,7 +114,8 @@ class MCTSBot(Bot):
         n = len(actions)
         if n == 1:
             return [1.0]
-        guess = self.rollout_policy.decide(state)
+        if guess is None:
+            guess = self.rollout_policy.decide(state)
         if guess not in actions:
             return [1.0 / n] * n
         rest = (1.0 - self.prior_weight) / n
@@ -127,7 +129,10 @@ class MCTSBot(Bot):
         while not s.is_over and depth < self.max_tree_depth:
             acts = self._actions(s)
             player = s.decider()
-            priors = self.prior(s, acts)
+            # The heuristic's pick barely changes between samples, so cache it per node.
+            if node.guess is None and len(acts) > 1:
+                node.guess = self.rollout_policy.decide(s)
+            priors = self.prior(s, acts, node.guess)
             total = 0
             for a in acts:
                 child = node.children.get((player, a))

@@ -15,8 +15,10 @@ from ..constants import (
 from ..game import Action, GameState, Phase
 from ..game import ActionType as A
 from .analysis import (
-    RES_WEIGHT,
+    DEFAULT_WEIGHTS,
+    Weights,
     best_road,
+    build_options,
     choose_target,
     hand_utility,
     production,
@@ -30,7 +32,14 @@ _BUILD_ACTION = {"settlement": A.PLACE_SETTLEMENT, "city": A.BUILD_CITY, "road":
 class HeuristicBot(Bot):
     name = "heuristic"
 
-    def __init__(self, allow_trades: bool = True, max_proposals: int = 2, accept_margin: float = 0.3) -> None:
+    def __init__(
+        self,
+        allow_trades: bool = True,
+        max_proposals: int = 2,
+        accept_margin: float = 0.3,
+        weights: Weights = DEFAULT_WEIGHTS,
+    ) -> None:
+        self.w = weights
         self.allow_trades = allow_trades
         self.max_proposals = max_proposals
         self.accept_margin = accept_margin
@@ -42,10 +51,10 @@ class HeuristicBot(Bot):
         if ph == Phase.SETUP_SETTLEMENT:
             prod = production(state, p, ignore_robber=True)
             spots = state.settlement_spots(p, setup=True)
-            return Action(A.PLACE_SETTLEMENT, max(spots, key=lambda v: vertex_value(state, v, prod)))
+            return Action(A.PLACE_SETTLEMENT, max(spots, key=lambda v: vertex_value(state, v, prod, self.w)))
         if ph == Phase.SETUP_ROAD:
             edges = [e for e in T.vertex_edges[state.last_setup_vertex] if state.edge_owner[e] == -1]
-            return Action(A.PLACE_ROAD, best_road(state, p, edges))
+            return Action(A.PLACE_ROAD, best_road(state, p, edges, w=self.w))
         if ph == Phase.PRE_ROLL:
             knight = self._knight(state, p, pre_roll=True)
             return knight or Action(A.ROLL)
@@ -54,7 +63,7 @@ class HeuristicBot(Bot):
         if ph == Phase.MOVE_ROBBER:
             return Action(A.MOVE_ROBBER, self.robber_hex(state, p))
         if ph == Phase.ROAD_BUILDING:
-            return Action(A.PLACE_ROAD, best_road(state, p, state.road_spots(p)))
+            return Action(A.PLACE_ROAD, best_road(state, p, state.road_spots(p), w=self.w))
         if ph == Phase.DECIDE_TRADE:
             return Action(A.ACCEPT_TRADE) if self.should_accept(state, p) else Action(A.REJECT_TRADE)
         return self._main(state, p)
@@ -63,7 +72,7 @@ class HeuristicBot(Bot):
     def _main(self, state: GameState, p: int) -> Action:
         pl = state.players[p]
         h = pl.hand
-        target = choose_target(state, p)
+        target = choose_target(state, p, w=self.w)
         legal = set(state.legal_actions())
 
         if target is not None:
@@ -114,7 +123,7 @@ class HeuristicBot(Bot):
         if can_afford(h, DEV_COST):
             yield Action(A.BUY_DEV)
         if can_afford(h, ROAD_COST):
-            e = best_road(state, p, state.road_spots(p), prod)
+            e = best_road(state, p, state.road_spots(p), prod, self.w)
             if e is not None:
                 yield Action(A.PLACE_ROAD, e)
 
@@ -166,7 +175,7 @@ class HeuristicBot(Bot):
                 need += [r] * max(0, cost[r] - h[r])
             if len(need) <= 2:
                 while len(need) < 2:
-                    need.append(max(range(5), key=lambda r: RES_WEIGHT[r] * (state.bank[r] > 1)))
+                    need.append(max(range(5), key=lambda r: self.w.res[r] * (state.bank[r] > 1)))
                 a, b = sorted(need[:2])
                 act = Action(A.PLAY_YEAR_OF_PLENTY, (a, b))
                 if act in state.legal_actions():
@@ -189,8 +198,8 @@ class HeuristicBot(Bot):
                 o = state.vertex_owner[v]
                 if o == -1:
                     continue
-                w = pp * state.vertex_level[v] * (RES_WEIGHT[b.hex_resource[h]] if b.hex_resource[h] >= 0 else 0)
-                s += w if o != p else -1.5 * w
+                w = pp * state.vertex_level[v] * (self.w.res[b.hex_resource[h]] if b.hex_resource[h] >= 0 else 0)
+                s += w if o != p else -self.w.robber_self_penalty * w
                 if o != p and sum(state.players[o].hand) > 0:
                     s += 0.5
             return s
@@ -199,10 +208,10 @@ class HeuristicBot(Bot):
 
     def _discard_choice(self, state: GameState, p: int) -> int:
         h = state.players[p].hand
-        target = choose_target(state, p)
+        target = choose_target(state, p, w=self.w)
         cost = target[2] if target else (0, 0, 0, 0, 0)
         options = [r for r in range(5) if h[r] > 0]
-        return max(options, key=lambda r: (h[r] - cost[r], -RES_WEIGHT[r]))
+        return max(options, key=lambda r: (h[r] - cost[r], -self.w.res[r]))
 
     # -------------------------------------------------------------- trades
     def suggest_trade(self, state: GameState, p: int, target=None):
@@ -213,7 +222,7 @@ class HeuristicBot(Bot):
         if state.trades_proposed >= min(self.max_proposals, r.max_trade_proposals_per_turn):
             return None
         if target is None:
-            target = choose_target(state, p)
+            target = choose_target(state, p, w=self.w)
             if target is None:
                 return None
         h = state.players[p].hand
@@ -226,7 +235,7 @@ class HeuristicBot(Bot):
         spare = [g for g in range(5) if g != want and h[g] - cost[g] >= 1]
         if not spare:
             return None
-        give_r = max(spare, key=lambda g: (h[g] - cost[g], -RES_WEIGHT[g]))
+        give_r = max(spare, key=lambda g: (h[g] - cost[g], -self.w.res[g]))
         n_give = 1 if state.trades_proposed == 0 else min(2, h[give_r] - cost[give_r])
         give = [0] * 5
         get = [0] * 5
@@ -242,8 +251,9 @@ class HeuristicBot(Bot):
         op = state.players[o].hand
         me_after = [me[r] + receive[r] - send[r] for r in range(5)]
         op_after = [op[r] - receive[r] + send[r] for r in range(5)]
-        mine = hand_utility(state, p, me_after) - hand_utility(state, p, me)
-        theirs = hand_utility(state, o, op_after) - hand_utility(state, o, op)
+        mine_opts, their_opts = build_options(state, p, self.w), build_options(state, o, self.w)
+        mine = hand_utility(state, p, me_after, opts=mine_opts) - hand_utility(state, p, me, opts=mine_opts)
+        theirs = hand_utility(state, o, op_after, opts=their_opts) - hand_utility(state, o, op, opts=their_opts)
         return mine - theirs
 
     def should_accept(self, state: GameState, p: int) -> bool:
