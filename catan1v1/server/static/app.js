@@ -141,7 +141,7 @@ function renderBoard() {
     if (robberTargets.has(hx.id)) {
       poly.classList.add("hex-target");
       const ring = el("polygon", { points: pts, fill: "#fff3", stroke: "#fff", "stroke-width": 4, class: "spot" }, svg);
-      ring.onclick = () => send("MOVE_ROBBER", hx.id);
+      activate(ring, () => send("MOVE_ROBBER", hx.id), `Move robber to hex ${hx.id}`);
     }
   }
 
@@ -175,16 +175,29 @@ function renderBoard() {
     for (const a of legalOf("PLACE_ROAD")) {
       const [p, q] = b.edges[a.value].vertices;
       const ln = el("line", { x1: vx[p][0], y1: vx[p][1], x2: vx[q][0], y2: vx[q][1], stroke: "#fff", "stroke-width": 9, "stroke-linecap": "round", class: "spot" }, svg);
-      ln.onclick = () => send("PLACE_ROAD", a.value);
+      activate(ln, () => send("PLACE_ROAD", a.value), `Road ${a.value}`);
     }
   }
   if (settleMode || cityMode) {
     for (const a of legalOf(settleMode ? "PLACE_SETTLEMENT" : "BUILD_CITY")) {
       const [x, y] = vx[a.value];
       const c = el("circle", { cx: x, cy: y, r: 10, fill: "#fff", stroke: "#111", "stroke-width": 2, class: "spot" }, svg);
-      c.onclick = () => send(a.kind, a.value);
+      activate(c, () => send(a.kind, a.value), `${a.kind === "BUILD_CITY" ? "City" : "Settlement"} at ${a.value}`);
     }
   }
+}
+
+function activate(node, fn, label) {
+  node.setAttribute("tabindex", "0");
+  node.setAttribute("role", "button");
+  node.setAttribute("aria-label", label);
+  node.onclick = fn;
+  node.onkeydown = (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      fn();
+    }
+  };
 }
 
 // ------------------------------------------------------------------ panels
