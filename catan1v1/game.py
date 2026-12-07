@@ -60,6 +60,14 @@ def _tupleize(x):
     return x
 
 
+def _ints_or_none(x) -> bool:
+    if x is None:
+        return True
+    if isinstance(x, tuple):
+        return all(_ints_or_none(i) and i is not None for i in x)
+    return isinstance(x, int) and not isinstance(x, bool)
+
+
 class Action(NamedTuple):
     """A move. ``value`` depends on ``kind``:
 
@@ -80,7 +88,10 @@ class Action(NamedTuple):
 
     @staticmethod
     def from_json(d: dict) -> Action:
-        return Action(ActionType[d["kind"]], _tupleize(d.get("value")))
+        value = _tupleize(d.get("value"))
+        if not _ints_or_none(value):
+            raise TypeError("action values must be integers")
+        return Action(ActionType[d["kind"]], value)
 
 
 class Player:
