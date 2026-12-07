@@ -345,19 +345,33 @@ function renderHand() {
   const me = G.players[G.human];
   const panel = $("hand");
   panel.innerHTML = "";
-  panel.appendChild(h("h3", {}, "Your hand" + (G.my_turn && G.phase === "DISCARD" ? " (click to discard)" : "")));
+  const discarding = G.my_turn && G.phase === "DISCARD";
+  const trading = canTrade();
+  panel.appendChild(h("h3", {}, discarding ? "Your hand: click to discard" : trading ? "Your hand: click to offer" : "Your hand"));
   const discards = new Set(legalOf("DISCARD").map((a) => a.value));
   const row = h("div", { className: "cards" });
   RES.forEach((r, i) => {
-    const can = discards.has(i);
+    const left = me.hand[i] - tradeGive[i];
+    const can = discarding ? discards.has(i) : trading && left > 0;
+    const onclick = !can ? null : discarding ? () => send("DISCARD", i) : () => { tradeGive[i] += 1; renderHand(); renderTrade(); };
     row.appendChild(h("div", {
-      className: "card" + (can ? " clickable" : ""), style: `background:linear-gradient(${TILE_TOP[i]}, ${RES_COLOR[i]})`,
-      onclick: can ? () => send("DISCARD", i) : null,
-    }, [iconSvg(i), h("div", { className: "n" }, me.hand[i]), h("div", { className: "l" }, r)]));
+      className: "card" + (can ? " clickable" : "") + (left <= 0 ? " empty" : ""),
+      style: `background:linear-gradient(${TILE_TOP[i]}, ${RES_COLOR[i]})`, onclick, title: r,
+    }, [
+      h("div", { className: "rate" + (me.ratios[i] < 4 ? " port" : "") }, `${me.ratios[i]}:1`),
+      iconSvg(i), h("div", { className: "n" }, discarding ? me.hand[i] : left), h("div", { className: "l" }, r),
+    ]));
   });
   panel.appendChild(row);
-  const ratios = me.ratios.map((x, i) => (x < 4 ? `${RES[i]} ${x}:1` : null)).filter(Boolean);
-  panel.appendChild(h("div", { className: "hint" }, `Pieces left: ${me.roads_left} roads, ${me.settlements_left} settlements, ${me.cities_left} cities` + (ratios.length ? ` · Ports: ${ratios.join(", ")}` : "")));
+  panel.appendChild(h("div", { className: "hint" }, `Pieces left: ${me.roads_left} roads · ${me.settlements_left} settlements · ${me.cities_left} cities`));
+}
+
+const COSTS = { road: [1, 1, 0, 0, 0], settlement: [1, 1, 1, 1, 0], city: [0, 0, 0, 2, 3], dev: [0, 0, 1, 1, 1] };
+
+function costPips(cost) {
+  const s = h("span", { className: "cost" });
+  cost.forEach((n, i) => { for (let k = 0; k < n; k++) s.appendChild(h("i", { style: `background:${RES_COLOR[i]}`, title: RES[i] })); });
+  return s;
 }
 
 function renderActions() {
@@ -365,17 +379,19 @@ function renderActions() {
   panel.innerHTML = "";
   panel.appendChild(h("h3", {}, "Actions"));
   const main = G.my_turn && G.phase === "MAIN";
-  const toggle = (m, kind, label) => h("button", {
-    className: mode === m ? "active" : "", disabled: !main || !hasLegal(kind),
+  const build = (m, kind, label) => h("button", {
+    className: "build" + (mode === m ? " active" : ""), disabled: !main || !hasLegal(kind),
     onclick: () => { mode = mode === m ? null : m; render(); },
-  }, label);
-  panel.appendChild(h("div", { className: "row" }, [
-    h("button", { className: "primary", disabled: !hasLegal("ROLL"), onclick: () => send("ROLL") }, "Roll dice"),
-    toggle("road", "PLACE_ROAD", "Road"),
-    toggle("settlement", "PLACE_SETTLEMENT", "Settlement"),
-    toggle("city", "BUILD_CITY", "City"),
-    h("button", { disabled: !hasLegal("BUY_DEV"), onclick: () => send("BUY_DEV") }, "Buy dev card"),
-    h("button", { className: "primary", disabled: !hasLegal("END_TURN"), onclick: () => send("END_TURN") }, "End turn"),
+  }, [h("span", {}, label), costPips(COSTS[m])]);
+  panel.appendChild(h("div", { className: "turn-row" }, [
+    h("button", { className: "primary big", disabled: !hasLegal("ROLL"), onclick: () => send("ROLL") }, "Roll dice"),
+    h("button", { className: "primary big", disabled: !hasLegal("END_TURN"), onclick: () => send("END_TURN") }, "End turn"),
+  ]));
+  panel.appendChild(h("div", { className: "build-grid" }, [
+    build("road", "PLACE_ROAD", "Road"),
+    build("settlement", "PLACE_SETTLEMENT", "Settlement"),
+    build("city", "BUILD_CITY", "City"),
+    h("button", { className: "build", disabled: !hasLegal("BUY_DEV"), onclick: () => send("BUY_DEV") }, [h("span", {}, "Dev card"), costPips(COSTS.dev)]),
   ]));
   if (mode) panel.appendChild(h("div", { className: "hint" }, `Click a highlighted spot to build a ${mode}.`));
 }
@@ -418,60 +434,82 @@ function renderDev() {
   }
 }
 
+function canTrade() {
+  return !!G && G.my_turn && G.phase === "MAIN" && (hasLegal("BANK_TRADE") || hasLegal("PROPOSE_TRADE"));
+}
+
+function chips(counts, onclick) {
+  const tray = h("div", { className: "tray" });
+  counts.forEach((n, i) => {
+    if (!n) return;
+    tray.appendChild(h("button", {
+      className: "chip", style: `background:linear-gradient(${TILE_TOP[i]}, ${RES_COLOR[i]})`,
+      disabled: !onclick, onclick: onclick ? () => onclick(i) : null, title: onclick ? `Remove one ${RES[i]}` : RES[i],
+    }, [iconSvg(i), h("span", {}, n)]));
+  });
+  return tray;
+}
+
+// A bank trade is one resource given in multiples of its rate, for that many other cards.
+function bankPlan() {
+  const me = G.players[G.human];
+  const kinds = tradeGive.map((n, i) => (n ? i : -1)).filter((i) => i >= 0);
+  if (kinds.length !== 1) return null;
+  const r = kinds[0], q = me.ratios[r];
+  const want = tradeGet.reduce((x, y) => x + y, 0);
+  if (!want || tradeGet[r] || tradeGive[r] !== want * q) return null;
+  const plan = [];
+  tradeGet.forEach((n, i) => { for (let k = 0; k < n; k++) plan.push([r, i]); });
+  const legal = legalOf("BANK_TRADE");
+  return plan.every(([a, b]) => legal.some((x) => x.value[0] === a && x.value[1] === b)) ? plan : null;
+}
+
+async function bankTrade(plan) {
+  for (const v of plan) if (!(await send("BANK_TRADE", v))) return;
+  resetTradeDraft();
+  render();
+}
+
 function renderTrade() {
   const me = G.players[G.human];
   const panel = $("trade");
   panel.innerHTML = "";
   panel.appendChild(h("h3", {}, "Trade"));
-  const bank = legalOf("BANK_TRADE");
-  const gives = new Set(bank.map((a) => a.value[0]));
-  if (bank.length) {
-    const g = resSelect("bank-give", gives), t = h("select", { id: "bank-get" });
-    const btn = h("button", {
-      onclick: () => {
-        const v = [Number(g.value), Number(t.value)];
-        if (!bank.some((a) => a.value[0] === v[0] && a.value[1] === v[1])) return alert("Not a legal bank trade");
-        send("BANK_TRADE", v);
-      },
-    });
-    const syncGet = () => {
-      const give = Number(g.value);
-      const gets = new Set(bank.filter((a) => a.value[0] === give).map((a) => a.value[1]));
-      t.replaceChildren(...resSelect("", gets).children);
-      btn.textContent = `Trade ${me.ratios[give]}:1`;
-      btn.disabled = !gets.size;
-    };
-    g.onchange = syncGet;
-    syncGet();
-    panel.appendChild(h("div", { className: "row" }, ["Bank: give", g, "get", t, btn]));
-  } else {
-    panel.appendChild(h("div", { className: "hint" }, "Bank trades: not available right now."));
+  if (!canTrade()) {
+    resetTradeDraft();
+    panel.appendChild(h("div", { className: "hint" }, "Trading opens on your turn after you roll."));
+    return;
   }
+  const redraw = () => { renderHand(); renderTrade(); };
+  const giveN = tradeGive.reduce((x, y) => x + y, 0), getN = tradeGet.reduce((x, y) => x + y, 0);
+  panel.appendChild(h("div", { className: "trade-box" }, [
+    h("div", { className: "trade-label" }, "You give"),
+    giveN ? chips(tradeGive, (i) => { tradeGive[i] -= 1; redraw(); }) : h("div", { className: "tray placeholder" }, "Click cards in your hand"),
+    h("div", { className: "trade-label" }, "You get"),
+    getN ? chips(tradeGet, (i) => { tradeGet[i] -= 1; redraw(); }) : h("div", { className: "tray placeholder" }, "Pick resources below"),
+    h("div", { className: "picker" }, RES.map((r, i) => h("button", {
+      className: "pick", style: `background:linear-gradient(${TILE_TOP[i]}, ${RES_COLOR[i]})`, title: `Ask for ${r}`,
+      disabled: tradeGive[i] > 0, onclick: () => { tradeGet[i] += 1; redraw(); },
+    }, [iconSvg(i), h("span", {}, "+")]))),
+  ]));
 
-  const canPropose = G.my_turn && G.phase === "MAIN" && G.rules.player_trades && G.trades_proposed < G.rules.max_trade_proposals_per_turn;
-  if (!G.rules.player_trades) return;
-  panel.appendChild(h("div", { className: "hint", style: "margin-top:8px" }, `Offer the bot a trade (${G.rules.max_trade_proposals_per_turn - G.trades_proposed} offers left this turn):`));
-  const counter = (arr, i, max) => h("span", { className: "counter" }, [
-    h("button", { onclick: () => { arr[i] = Math.max(0, arr[i] - 1); renderTrade(); } }, "-"),
-    h("span", {}, arr[i]),
-    h("button", { onclick: () => { arr[i] = Math.min(max, arr[i] + 1); renderTrade(); } }, "+"),
-  ]);
-  const table = h("div");
-  RES.forEach((r, i) => {
-    table.appendChild(h("div", { className: "row" }, [
-      h("span", { className: "res-label" }, r), "give", counter(tradeGive, i, me.hand[i]), "get", counter(tradeGet, i, 19),
-    ]));
-  });
-  panel.appendChild(table);
-  panel.appendChild(h("button", {
-    disabled: !canPropose,
-    onclick: async () => {
-      if (await send("PROPOSE_TRADE", [tradeGive.slice(), tradeGet.slice()])) {
-        resetTradeDraft();
-        renderTrade();
-      }
-    },
-  }, "Propose trade"));
+  const plan = bankPlan();
+  const kinds = tradeGive.map((n, i) => (n ? i : -1)).filter((i) => i >= 0);
+  const rate = kinds.length === 1 ? me.ratios[kinds[0]] : null;
+  const left = G.rules.max_trade_proposals_per_turn - G.trades_proposed;
+  const canOffer = G.rules.player_trades && hasLegal("PROPOSE_TRADE") && giveN > 0 && getN > 0;
+  panel.appendChild(h("div", { className: "trade-actions" }, [
+    h("button", { disabled: !giveN && !getN, onclick: () => { resetTradeDraft(); redraw(); } }, "Clear"),
+    h("button", { className: "bank", disabled: !plan, onclick: () => bankTrade(plan) }, rate ? `Bank ${rate}:1` : "Bank"),
+    G.rules.player_trades ? h("button", {
+      className: "primary", disabled: !canOffer,
+      onclick: async () => {
+        if (await send("PROPOSE_TRADE", [tradeGive.slice(), tradeGet.slice()])) { resetTradeDraft(); render(); }
+      },
+    }, `Offer to bot (${left})`) : null,
+  ]));
+  const tip = rate && !plan ? `Bank rate for ${RES[kinds[0]]} is ${rate}:1. Give ${rate} per card you ask for.` : "Bank: give one resource at its rate. Bot: any mix you like.";
+  panel.appendChild(h("div", { className: "hint" }, tip));
 }
 
 function renderIncoming() {
@@ -481,14 +519,16 @@ function renderIncoming() {
   if (!show) return;
   panel.innerHTML = "";
   const [give, get] = G.pending_trade;
-  const fmt = (c) => c.map((n, i) => (n ? `${n} ${RES[i]}` : null)).filter(Boolean).join(", ");
   const proposer = G.players[G.current].name;
-  panel.appendChild(h("h3", {}, "Trade offer"));
-  panel.appendChild(h("div", { className: "offer" }, `${proposer} gives ${fmt(give)} and wants ${fmt(get)}.`));
+  panel.appendChild(h("h3", {}, `Trade offer from ${proposer}`));
+  panel.appendChild(h("div", { className: "trade-box" }, [
+    h("div", { className: "trade-label" }, G.my_turn ? "You get" : `${proposer} gives`), chips(give),
+    h("div", { className: "trade-label" }, G.my_turn ? "You give" : `${proposer} wants`), chips(get),
+  ]));
   if (G.my_turn) {
-    panel.appendChild(h("div", { className: "row" }, [
-      h("button", { className: "primary", disabled: !hasLegal("ACCEPT_TRADE"), onclick: () => send("ACCEPT_TRADE") }, "Accept"),
-      h("button", { onclick: () => send("REJECT_TRADE") }, "Reject"),
+    panel.appendChild(h("div", { className: "trade-actions" }, [
+      h("button", { className: "reject", onclick: () => send("REJECT_TRADE") }, "Reject"),
+      h("button", { className: "accept", disabled: !hasLegal("ACCEPT_TRADE"), onclick: () => send("ACCEPT_TRADE") }, "Accept"),
     ]));
   } else {
     panel.appendChild(h("div", { className: "hint" }, "Waiting for the bot to respond..."));
