@@ -93,14 +93,15 @@ class MCTSBot(Bot):
                 break
             self._iterate(root_state, root, me)
             n += 1
-        legal = [a for a in root_actions if a in root.children]
+        kids = {a: c for (_, a), c in root.children.items()}
+        legal = [a for a in root_actions if a in kids]
         if not legal:
             return self.heuristic.decide(root_state)
-        best = max(legal, key=lambda a: (root.children[a].visits, root.children[a].value))
+        best = max(legal, key=lambda a: (kids[a].visits, kids[a].value))
         self.last_stats = {
             "iterations": n,
             "best": best,
-            "children": {a: (c.visits, c.value / max(1, c.visits)) for a, c in root.children.items()},
+            "children": {a: (c.visits, c.value / max(1, c.visits)) for a, c in kids.items()},
         }
         return best
 
@@ -129,14 +130,14 @@ class MCTSBot(Bot):
             priors = self.prior(s, acts)
             total = 0
             for a in acts:
-                child = node.children.get(a)
+                child = node.children.get((player, a))
                 if child is not None:
                     child.avail += 1
                     total += child.visits
             sqrt_total = math.sqrt(total + 1)
             best_a, best_u = None, -1.0
             for a, pr in zip(acts, priors):
-                ch = node.children.get(a)
+                ch = node.children.get((player, a))
                 if ch is None or ch.visits == 0:
                     q, n = 0.5, 0
                 else:
@@ -144,12 +145,12 @@ class MCTSBot(Bot):
                 u = q + self.c * pr * sqrt_total / (1 + n)
                 if u > best_u:
                     best_a, best_u = a, u
-            ch = node.children.get(best_a)
+            ch = node.children.get((player, best_a))
             s.apply(best_a, validate=False)
             depth += 1
             if ch is None:
                 ch = _Node(player)
-                node.children[best_a] = ch
+                node.children[(player, best_a)] = ch
                 path.append(ch)
                 break
             path.append(ch)
