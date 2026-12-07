@@ -25,6 +25,7 @@ let mode = null;
 let pollTimer = null;
 const tradeGive = [0, 0, 0, 0, 0];
 const tradeGet = [0, 0, 0, 0, 0];
+const resetTradeDraft = () => { tradeGive.fill(0); tradeGet.fill(0); };
 
 const $ = (id) => document.getElementById(id);
 const px = (x, y) => [x * S * SQ3, y * S * 0.5];
@@ -71,8 +72,10 @@ async function send(kind, value = null) {
     mode = null;
     render();
     schedulePoll();
+    return true;
   } catch (e) {
     alert(e.message);
+    return false;
   }
 }
 
@@ -113,9 +116,11 @@ function renderBoard() {
     const lx = mx + (mx / len) * S * 0.62, ly = my + (my / len) * S * 0.62;
     for (const v of [a, c]) el("line", { x1: vx[v][0], y1: vx[v][1], x2: lx, y2: ly, stroke: "#d7c49e", "stroke-width": 4 }, svg);
     const color = p.generic ? "#fff" : RES_COLOR[p.type];
-    el("circle", { cx: lx, cy: ly, r: 17, fill: color, stroke: "#5a4630", "stroke-width": 2 }, svg);
-    el("text", { x: lx, y: ly + 1, "text-anchor": "middle", "dominant-baseline": "middle", "font-size": 11, "font-weight": 700, fill: "#222" }, svg, p.generic ? "3:1" : "2:1");
-    if (!p.generic) el("text", { x: lx, y: ly + 27, "text-anchor": "middle", "font-size": 10, fill: "#fff" }, svg, RES[p.type]);
+    el("circle", { cx: lx, cy: ly, r: 19, fill: color, stroke: "#5a4630", "stroke-width": 2 }, svg);
+    const ratioY = p.generic ? ly + 1 : ly - 5;
+    const ink = !p.generic && p.type <= 1 ? "#fff" : "#222";
+    el("text", { x: lx, y: ratioY, "text-anchor": "middle", "dominant-baseline": "middle", "font-size": 11, "font-weight": 700, fill: ink }, svg, p.generic ? "3:1" : "2:1");
+    if (!p.generic) el("text", { x: lx, y: ly + 8, "text-anchor": "middle", "dominant-baseline": "middle", "font-size": 9, fill: ink }, svg, RES[p.type]);
   }
 
   // Hexes
@@ -329,15 +334,24 @@ function renderTrade() {
   const bank = legalOf("BANK_TRADE");
   const gives = new Set(bank.map((a) => a.value[0]));
   if (bank.length) {
-    const g = resSelect("bank-give", gives), t = resSelect("bank-get");
-    panel.appendChild(h("div", { className: "row" }, ["Bank: give", g, "get", t, h("button", {
+    const g = resSelect("bank-give", gives), t = h("select", { id: "bank-get" });
+    const btn = h("button", {
       onclick: () => {
         const v = [Number(g.value), Number(t.value)];
         if (!bank.some((a) => a.value[0] === v[0] && a.value[1] === v[1])) return alert("Not a legal bank trade");
         send("BANK_TRADE", v);
       },
-    }, `Trade ${me.ratios[Number(g.value)] || ""}:1`)]));
-    g.onchange = () => { panel.querySelector("button").textContent = `Trade ${me.ratios[Number(g.value)]}:1`; };
+    });
+    const syncGet = () => {
+      const give = Number(g.value);
+      const gets = new Set(bank.filter((a) => a.value[0] === give).map((a) => a.value[1]));
+      t.replaceChildren(...resSelect("", gets).children);
+      btn.textContent = `Trade ${me.ratios[give]}:1`;
+      btn.disabled = !gets.size;
+    };
+    g.onchange = syncGet;
+    syncGet();
+    panel.appendChild(h("div", { className: "row" }, ["Bank: give", g, "get", t, btn]));
   } else {
     panel.appendChild(h("div", { className: "hint" }, "Bank trades: not available right now."));
   }
@@ -359,9 +373,11 @@ function renderTrade() {
   panel.appendChild(table);
   panel.appendChild(h("button", {
     disabled: !canPropose,
-    onclick: () => {
-      send("PROPOSE_TRADE", [tradeGive.slice(), tradeGet.slice()]);
-      tradeGive.fill(0); tradeGet.fill(0);
+    onclick: async () => {
+      if (await send("PROPOSE_TRADE", [tradeGive.slice(), tradeGet.slice()])) {
+        resetTradeDraft();
+        renderTrade();
+      }
     },
   }, "Propose trade"));
 }
@@ -425,6 +441,7 @@ async function init() {
     if (f.get("seed")) body.seed = Number(f.get("seed"));
     G = await api("/api/games", body);
     mode = null;
+    resetTradeDraft();
     history.replaceState(null, "", `?game=${G.id}`);
     render();
     schedulePoll();
