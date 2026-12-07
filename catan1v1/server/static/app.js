@@ -1,9 +1,11 @@
 "use strict";
 
 const RES = ["wood", "brick", "sheep", "wheat", "ore"];
-const RES_COLOR = ["#2e7d32", "#c0592b", "#9ccc65", "#f2c84b", "#9e9eab"];
-const DESERT_COLOR = "#e0c9a6";
-const PLAYER_COLOR = ["#e53935", "#1e88e5"];
+const RES_COLOR = ["#2f8a35", "#cf5a2c", "#8cc63f", "#eeb422", "#8e939e"];
+const TILE_TOP = ["#4caf50", "#e8794a", "#b2df6a", "#f9d34f", "#b8bcc6"];
+const TILE_EDGE = ["#1f6324", "#9c3d17", "#5f9426", "#b8860b", "#5f646e"];
+const DESERT_COLOR = "#dcc68e";
+const PLAYER_COLOR = ["#e53935", "#1e6fd9"];
 const DEV = ["knight", "victory_point", "road_building", "year_of_plenty", "monopoly"];
 const DEV_LABEL = ["Knight", "Victory point", "Road building", "Year of plenty", "Monopoly"];
 const PHASE_TEXT = {
@@ -104,74 +106,98 @@ function renderBoard() {
   const pad = S * 1.3;
   const minX = Math.min(...xs) - pad, minY = Math.min(...ys) - pad;
   svg.setAttribute("viewBox", `${minX} ${minY} ${Math.max(...xs) - minX + pad} ${Math.max(...ys) - minY + pad}`);
+  boardDefs(svg);
 
   const phase = G.phase;
   const robberTargets = new Set(G.my_turn && phase === "MOVE_ROBBER" ? legalOf("MOVE_ROBBER").map((a) => a.value) : []);
+  const centre = (hx) => px(hx.center[0], hx.center[1]);
+  const hexPoints = (hx, k) => {
+    const [cx, cy] = centre(hx);
+    return hx.vertices.map((v) => `${cx + (vx[v][0] - cx) * k},${cy + (vx[v][1] - cy) * k}`).join(" ");
+  };
 
-  // Ports
+  // Surf glow and sandy coast behind the island; tile gaps show the sand.
+  const surf = el("g", { filter: "url(#surf)" }, svg);
+  for (const hx of b.hexes) el("polygon", { points: hexPoints(hx, 1.3), fill: "#8fe3ff" }, surf);
+  for (const hx of b.hexes) el("polygon", { points: hexPoints(hx, 1.16), fill: "#e8cf98" }, svg);
+
+  // Harbours: wooden piers to the two port vertices and a marker out at sea.
   for (const p of b.ports) {
     const [a, c] = b.edges[p.edge].vertices;
     const mx = (vx[a][0] + vx[c][0]) / 2, my = (vx[a][1] + vx[c][1]) / 2;
     const land = b.hexes.find((hx) => hx.vertices.includes(a) && hx.vertices.includes(c));
-    const [hcx, hcy] = px(land.center[0], land.center[1]);
+    const [hcx, hcy] = centre(land);
     const nl = Math.hypot(mx - hcx, my - hcy);
-    const lx = mx + ((mx - hcx) / nl) * S * 0.72, ly = my + ((my - hcy) / nl) * S * 0.72;
-    el("polygon", { points: `${vx[a].join(",")} ${vx[c].join(",")} ${lx},${ly}`, fill: "#d7c49e", opacity: 0.3 }, svg);
-    for (const v of [a, c]) el("line", { x1: vx[v][0], y1: vx[v][1], x2: lx, y2: ly, stroke: "#d7c49e", "stroke-width": 3, "stroke-linecap": "round" }, svg);
-    const color = p.generic ? "#fff" : RES_COLOR[p.type];
-    el("circle", { cx: lx, cy: ly, r: 19, fill: color, stroke: "#5a4630", "stroke-width": 2 }, svg);
-    const ratioY = p.generic ? ly + 1 : ly - 5;
-    const ink = !p.generic && p.type <= 1 ? "#fff" : "#222";
-    el("text", { x: lx, y: ratioY, "text-anchor": "middle", "dominant-baseline": "middle", "font-size": 11, "font-weight": 700, fill: ink }, svg, p.generic ? "3:1" : "2:1");
-    if (!p.generic) el("text", { x: lx, y: ly + 8, "text-anchor": "middle", "dominant-baseline": "middle", "font-size": 9, fill: ink }, svg, RES[p.type]);
+    const lx = mx + ((mx - hcx) / nl) * S * 0.78, ly = my + ((my - hcy) / nl) * S * 0.78;
+    for (const v of [a, c]) {
+      el("line", { x1: vx[v][0], y1: vx[v][1], x2: lx, y2: ly, stroke: "#5d3a1a", "stroke-width": 6, "stroke-linecap": "round" }, svg);
+      el("line", { x1: vx[v][0], y1: vx[v][1], x2: lx, y2: ly, stroke: "#a8743f", "stroke-width": 3, "stroke-linecap": "round" }, svg);
+    }
+    const g = el("g", { filter: "url(#shadow)" }, svg);
+    el("circle", { cx: lx, cy: ly, r: 19, fill: p.generic ? "#fbf6ea" : `url(#tile-${p.type})`, stroke: "#fff", "stroke-width": 2.5 }, g);
+    if (p.generic) {
+      el("text", { x: lx, y: ly + 1, "text-anchor": "middle", "dominant-baseline": "middle", "font-size": 12, "font-weight": 800, fill: "#22313f" }, g, "3:1");
+    } else {
+      icon(g, p.type, lx, ly - 5, 0.55);
+      el("text", { x: lx, y: ly + 10, "text-anchor": "middle", "dominant-baseline": "middle", "font-size": 10, "font-weight": 800, fill: "#fff", stroke: "#0006", "stroke-width": 2.5, "paint-order": "stroke" }, g, "2:1");
+    }
   }
 
-  // Hexes
+  // Terrain tiles with icon and number token.
   for (const hx of b.hexes) {
-    const pts = hx.vertices.map((v) => vx[v].join(",")).join(" ");
-    const fill = hx.resource < 0 ? DESERT_COLOR : RES_COLOR[hx.resource];
-    const poly = el("polygon", { points: pts, fill, stroke: "#e8dcc0", "stroke-width": 3 }, svg);
-    const [cx, cy] = px(hx.center[0], hx.center[1]);
-    if (hx.resource >= 0) {
-      el("text", { x: cx, y: cy - S * 0.5, "text-anchor": "middle", "font-size": 10, fill: "#0008" }, svg, RES[hx.resource]);
-    }
+    const [cx, cy] = centre(hx);
+    const r = hx.resource;
+    const poly = el("polygon", { points: hexPoints(hx, 0.94), fill: r < 0 ? "url(#tile-desert)" : `url(#tile-${r})`, stroke: r < 0 ? "#bfa56a" : TILE_EDGE[r], "stroke-width": 3, "stroke-linejoin": "round" }, svg);
+    el("polygon", { points: hexPoints(hx, 0.86), fill: "none", stroke: "#ffffff", "stroke-opacity": 0.18, "stroke-width": 2 }, svg);
+    icon(svg, r, cx, cy - S * (hx.number ? 0.42 : 0.05), hx.number ? 0.9 : 1.4);
     if (hx.number) {
-      el("circle", { cx, cy, r: 17, fill: "#f6efd9", stroke: "#8a7a5a" }, svg);
-      const red = hx.number === 6 || hx.number === 8;
-      el("text", { x: cx, y: cy + 1, "text-anchor": "middle", "dominant-baseline": "middle", "font-size": 16, "font-weight": 700, fill: red ? "#c62828" : "#222" }, svg, hx.number);
       const pips = 6 - Math.abs(7 - hx.number);
-      for (let i = 0; i < pips; i++) el("circle", { cx: cx + (i - (pips - 1) / 2) * 4, cy: cy + 11, r: 1.4, fill: red ? "#c62828" : "#222" }, svg);
+      const red = pips === 5;
+      const ink = red ? "#c62828" : "#1f3a2b";
+      const tok = el("g", { filter: "url(#shadow)" }, svg);
+      el("rect", { x: cx - 16, y: cy - 6, width: 32, height: 32, rx: 6, fill: "#fbf4e0", stroke: "#cdbb8c", "stroke-width": 1.5 }, tok);
+      el("text", { x: cx, y: cy + 8, "text-anchor": "middle", "dominant-baseline": "middle", "font-size": 12 + pips * 1.4, "font-weight": 800, fill: ink }, tok, hx.number);
+      for (let i = 0; i < pips; i++) el("circle", { cx: cx + (i - (pips - 1) / 2) * 4.2, cy: cy + 21, r: 1.5, fill: ink }, tok);
     }
     if (G.robber === hx.id) {
-      el("ellipse", { cx: cx + 22, cy: cy - 4, rx: 7, ry: 13, fill: "#222", stroke: "#000" }, svg);
-      el("circle", { cx: cx + 22, cy: cy - 18, r: 6, fill: "#222" }, svg);
+      el("polygon", { points: hexPoints(hx, 0.94), fill: "#000", opacity: 0.32 }, svg);
+      const rx = cx + (hx.number ? 25 : 0), ry = cy + (hx.number ? 6 : 4);
+      const pawn = el("g", { filter: "url(#shadow)" }, svg);
+      el("path", { d: `M${rx - 9},${ry + 12} Q${rx - 9},${ry - 4} ${rx - 4},${ry - 8} L${rx + 4},${ry - 8} Q${rx + 9},${ry - 4} ${rx + 9},${ry + 12} Z`, fill: "url(#robber)", stroke: "#111", "stroke-width": 1.5 }, pawn);
+      el("circle", { cx: rx, cy: ry - 14, r: 6.5, fill: "url(#robber)", stroke: "#111", "stroke-width": 1.5 }, pawn);
     }
     if (robberTargets.has(hx.id)) {
       poly.classList.add("hex-target");
-      const ring = el("polygon", { points: pts, fill: "#fff3", stroke: "#fff", "stroke-width": 4, class: "spot" }, svg);
+      const ring = el("polygon", { points: hexPoints(hx, 0.94), fill: "#fff3", stroke: "#fff", "stroke-width": 4, class: "spot" }, svg);
       activate(ring, () => send("MOVE_ROBBER", hx.id), `Move robber to hex ${hx.id}`);
     }
   }
 
-  // Roads
+  // Roads, shortened so they meet the buildings cleanly.
+  const shrink = (p, q, d) => {
+    const L = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    return [p[0] + ((q[0] - p[0]) / L) * d, p[1] + ((q[1] - p[1]) / L) * d];
+  };
   b.edges.forEach((e, i) => {
     const o = G.edge_owner[i];
     if (o < 0) return;
     const [a, c] = e.vertices;
-    el("line", { x1: vx[a][0], y1: vx[a][1], x2: vx[c][0], y2: vx[c][1], stroke: "#111", "stroke-width": 10, "stroke-linecap": "round" }, svg);
-    el("line", { x1: vx[a][0], y1: vx[a][1], x2: vx[c][0], y2: vx[c][1], stroke: PLAYER_COLOR[o], "stroke-width": 7, "stroke-linecap": "round" }, svg);
+    const p = shrink(vx[a], vx[c], 7), q = shrink(vx[c], vx[a], 7);
+    const g = el("g", { filter: "url(#shadow)" }, svg);
+    el("line", { x1: p[0], y1: p[1], x2: q[0], y2: q[1], stroke: "#1b1b1b", "stroke-width": 11, "stroke-linecap": "round" }, g);
+    el("line", { x1: p[0], y1: p[1], x2: q[0], y2: q[1], stroke: PLAYER_COLOR[o], "stroke-width": 7, "stroke-linecap": "round" }, g);
   });
 
-  // Buildings
+  // Settlements and cities.
   b.vertices.forEach((v, i) => {
     const o = G.vertex_owner[i];
     if (o < 0) return;
     const [x, y] = vx[i];
-    if (G.vertex_level[i] === 1) {
-      el("polygon", { points: `${x - 9},${y + 8} ${x + 9},${y + 8} ${x + 9},${y - 3} ${x},${y - 12} ${x - 9},${y - 3}`, fill: PLAYER_COLOR[o], stroke: "#111", "stroke-width": 2 }, svg);
-    } else {
-      el("polygon", { points: `${x - 13},${y + 10} ${x + 13},${y + 10} ${x + 13},${y - 4} ${x + 3},${y - 4} ${x + 3},${y - 10} ${x - 5},${y - 16} ${x - 13},${y - 10}`, fill: PLAYER_COLOR[o], stroke: "#111", "stroke-width": 2 }, svg);
-    }
+    const g = el("g", { filter: "url(#shadow)" }, svg);
+    const pts = G.vertex_level[i] === 1
+      ? `${x - 10},${y + 9} ${x + 10},${y + 9} ${x + 10},${y - 3} ${x},${y - 13} ${x - 10},${y - 3}`
+      : `${x - 15},${y + 11} ${x + 15},${y + 11} ${x + 15},${y - 4} ${x + 3},${y - 4} ${x + 3},${y - 11} ${x - 6},${y - 19} ${x - 15},${y - 11}`;
+    el("polygon", { points: pts, fill: PLAYER_COLOR[o], stroke: "#1b1b1b", "stroke-width": 2.2, "stroke-linejoin": "round" }, g);
   });
 
   if (!G.my_turn) return;
@@ -182,17 +208,80 @@ function renderBoard() {
   if (roadMode) {
     for (const a of legalOf("PLACE_ROAD")) {
       const [p, q] = b.edges[a.value].vertices;
-      const ln = el("line", { x1: vx[p][0], y1: vx[p][1], x2: vx[q][0], y2: vx[q][1], stroke: "#fff", "stroke-width": 9, "stroke-linecap": "round", class: "spot" }, svg);
+      const ln = el("line", { x1: vx[p][0], y1: vx[p][1], x2: vx[q][0], y2: vx[q][1], stroke: "#fff", "stroke-width": 8, "stroke-linecap": "round", class: "spot" }, svg);
       activate(ln, () => send("PLACE_ROAD", a.value), `Road ${a.value}`);
     }
   }
   if (settleMode || cityMode) {
     for (const a of legalOf(settleMode ? "PLACE_SETTLEMENT" : "BUILD_CITY")) {
       const [x, y] = vx[a.value];
-      const c = el("circle", { cx: x, cy: y, r: 10, fill: "#fff", stroke: "#111", "stroke-width": 2, class: "spot" }, svg);
+      const c = el("circle", { cx: x, cy: y, r: 6.5, fill: "#fff", stroke: "#1b1b1b", "stroke-width": 1.8, class: "spot" }, svg);
       activate(c, () => send(a.kind, a.value), `${a.kind === "BUILD_CITY" ? "City" : "Settlement"} at ${a.value}`);
     }
   }
+}
+
+function boardDefs(svg) {
+  const defs = el("defs", {}, svg);
+  const grad = (id, top, bottom) => {
+    const g = el("linearGradient", { id, x1: 0, y1: 0, x2: 0, y2: 1 }, defs);
+    el("stop", { offset: "0%", "stop-color": top }, g);
+    el("stop", { offset: "100%", "stop-color": bottom }, g);
+  };
+  TILE_TOP.forEach((top, i) => grad(`tile-${i}`, top, RES_COLOR[i]));
+  grad("tile-desert", "#f1e2b4", DESERT_COLOR);
+  grad("robber", "#7d828c", "#2c2f36");
+  const surf = el("filter", { id: "surf", x: "-20%", y: "-20%", width: "140%", height: "140%" }, defs);
+  el("feGaussianBlur", { stdDeviation: 7 }, surf);
+  const sh = el("filter", { id: "shadow", x: "-30%", y: "-30%", width: "160%", height: "160%" }, defs);
+  el("feDropShadow", { dx: 0, dy: 1.5, stdDeviation: 1.2, "flood-color": "#000", "flood-opacity": 0.45 }, sh);
+}
+
+// Simple resource glyphs drawn around (0, 0), roughly 28 units wide at scale 1.
+function icon(parent, r, x, y, s = 1) {
+  const g = el("g", { transform: `translate(${x},${y}) scale(${s})` }, parent);
+  if (r === 0) {
+    for (const dx of [-7, 7]) {
+      el("rect", { x: dx - 1.5, y: 4, width: 3, height: 6, fill: "#6b4423" }, g);
+      el("polygon", { points: `${dx},-12 ${dx - 7},0 ${dx + 7},0`, fill: "#1e5e24" }, g);
+      el("polygon", { points: `${dx},-6 ${dx - 8},5 ${dx + 8},5`, fill: "#174d1c" }, g);
+    }
+  } else if (r === 1) {
+    const rows = [[-12, -6, 11], [-6, 0, 11], [-12, 6, 11]];
+    for (const [x0, y0, w] of rows) {
+      for (let k = 0; k < 2; k++) el("rect", { x: x0 + k * 12, y: y0 - 2, width: w, height: 5, rx: 1, fill: "#f0a27a", stroke: "#7e2f12", "stroke-width": 1 }, g);
+    }
+  } else if (r === 2) {
+    for (const [cx, cy] of [[-5, -2], [1, -4], [6, -1], [-1, 2], [4, 3]]) el("circle", { cx, cy, r: 5, fill: "#fdfdf8" }, g);
+    el("ellipse", { cx: -11, cy: -2, rx: 3.5, ry: 3, fill: "#3a3a3a" }, g);
+    for (const lx of [-4, 4]) el("rect", { x: lx - 1, y: 6, width: 2, height: 5, fill: "#3a3a3a" }, g);
+  } else if (r === 3) {
+    for (const dx of [-6, 0, 6]) {
+      el("line", { x1: dx, y1: 11, x2: dx, y2: -10, stroke: "#9a6b0c", "stroke-width": 1.5 }, g);
+      for (let k = 0; k < 3; k++) {
+        const yy = -8 + k * 5;
+        el("ellipse", { cx: dx - 2, cy: yy, rx: 1.8, ry: 3, fill: "#c98e12", transform: `rotate(-30 ${dx - 2} ${yy})` }, g);
+        el("ellipse", { cx: dx + 2, cy: yy, rx: 1.8, ry: 3, fill: "#c98e12", transform: `rotate(30 ${dx + 2} ${yy})` }, g);
+      }
+    }
+  } else if (r === 4) {
+    el("polygon", { points: "-13,9 -6,-6 0,2 5,-10 13,9", fill: "#5f6470", stroke: "#3d414a", "stroke-width": 1, "stroke-linejoin": "round" }, g);
+    el("polygon", { points: "5,-10 8,-3 2,-2", fill: "#eef0f3" }, g);
+    el("polygon", { points: "-6,-6 -4,-1 -8,-1", fill: "#eef0f3" }, g);
+  } else {
+    el("rect", { x: -3, y: -12, width: 6, height: 22, rx: 3, fill: "#5f8f3a" }, g);
+    el("path", { d: "M-3,0 h-5 v-7", fill: "none", stroke: "#5f8f3a", "stroke-width": 4, "stroke-linecap": "round" }, g);
+    el("path", { d: "M3,3 h5 v-8", fill: "none", stroke: "#5f8f3a", "stroke-width": 4, "stroke-linecap": "round" }, g);
+  }
+  return g;
+}
+
+function iconSvg(r) {
+  const s = document.createElementNS(SVG_NS, "svg");
+  s.setAttribute("viewBox", "-15 -14 30 28");
+  s.setAttribute("class", "res-icon");
+  icon(s, r, 0, 0, 1);
+  return s;
 }
 
 function activate(node, fn, label) {
@@ -244,7 +333,7 @@ function renderPlayers() {
         h("div", { className: "stats", style: "text-align:left" }, `${p.cards} cards${hand}`),
       ]),
       h("div", { className: "stats" }, [
-        h("div", { style: "font-size:18px;font-weight:700;color:#fff" }, `${p.vp} VP`),
+        h("div", { className: "vp" }, `${p.vp} VP`),
         h("div", {}, `${p.dev_count} dev · ${p.knights} knights · road ${p.road_length}`),
       ]),
     ]));
@@ -262,9 +351,9 @@ function renderHand() {
   RES.forEach((r, i) => {
     const can = discards.has(i);
     row.appendChild(h("div", {
-      className: "card" + (can ? " clickable" : ""), style: `background:${RES_COLOR[i]}`,
+      className: "card" + (can ? " clickable" : ""), style: `background:linear-gradient(${TILE_TOP[i]}, ${RES_COLOR[i]})`,
       onclick: can ? () => send("DISCARD", i) : null,
-    }, [h("div", { className: "n" }, me.hand[i]), h("div", { className: "l" }, r)]));
+    }, [iconSvg(i), h("div", { className: "n" }, me.hand[i]), h("div", { className: "l" }, r)]));
   });
   panel.appendChild(row);
   const ratios = me.ratios.map((x, i) => (x < 4 ? `${RES[i]} ${x}:1` : null)).filter(Boolean);
