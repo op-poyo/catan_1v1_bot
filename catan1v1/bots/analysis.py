@@ -39,6 +39,12 @@ class Weights:
     missing_penalty: float = 0.5
     road_decay: float = 0.5
     robber_self_penalty: float = 1.5
+    hand_card_value: float = 0.3
+    overflow_penalty: float = 0.6
+    robber_steal_bonus: float = 0.5
+    monopoly_min: float = 3.0
+    extra_road_priority: float = 0.0  # >0: also consider roads while settlement spots are open
+    knight_eager: float = 0.0  # >0: play knights before rolling even when not robbed
 
     def as_vector(self) -> list:
         out = []
@@ -148,10 +154,11 @@ def build_options(state: GameState, p: int, w: Weights = DEFAULT_WEIGHTS) -> lis
             val = {x: city_value(state, x, w) for x in cities}
             v = max(cities, key=val.__getitem__)
             opts.append((w.city_priority + val[v] / w.spot_value_scale, "city", CITY_COST, v))
-    if not spots and pl.roads_left > 0 and pl.settlements_left > 0:
+    needs_road = not spots and pl.settlements_left > 0
+    if pl.roads_left > 0 and (needs_road or w.extra_road_priority > 0):
         e = best_road(state, p, state.road_spots(p), prod, w)
         if e is not None:
-            opts.append((w.road_priority, "road", ROAD_COST, e))
+            opts.append((w.road_priority if needs_road else w.extra_road_priority, "road", ROAD_COST, e))
     if state.dev_deck:
         opts.append((w.dev_priority, "dev", DEV_COST, None))
     return opts
@@ -173,7 +180,7 @@ def hand_utility(state: GameState, p: int, hand, w: Weights = DEFAULT_WEIGHTS, o
     for prio, _, cost, _ in opts:
         best = max(best, prio * 4 / (1 + missing_cards(hand, cost)))
     n = sum(hand)
-    return best + 0.3 * n - 0.6 * max(0, n - state.rules.discard_limit)
+    return best + w.hand_card_value * n - w.overflow_penalty * max(0, n - state.rules.discard_limit)
 
 
 def score(state: GameState, p: int) -> float:

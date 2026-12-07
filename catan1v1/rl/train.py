@@ -4,7 +4,9 @@ Two stages:
 
 1. ``bc``: behaviour cloning. Play a teacher bot against itself and fit the
    network to its moves (policy head) and to the game results (value head).
-2. ``ppo``: proximal policy optimisation. Play the network against a pool of
+2. ``dagger``: dataset aggregation. Let the network play, label the states it
+   reaches with the teacher's move, and refit on everything collected so far.
+3. ``ppo``: proximal policy optimisation. Play the network against a pool of
    opponents (heuristic, tracker, and itself) and improve it from wins/losses.
 
 Example::
@@ -96,16 +98,24 @@ def behaviour_clone(games: int, out: str, workers: int, epochs: int, hidden: int
 
     torch.manual_seed(seed)
     net = Net(hidden)
-    opt = torch.optim.Adam(net.parameters(), lr=1e-3)
+    _fit(net, obs, legal, acts, z, epochs)
+    save_net(net, out)
+    print(f"saved {out}")
+    return net
+
+
+def _fit(net, obs, legal, acts, z, epochs: int, lr: float = 1e-3) -> None:
+    """Supervised fit of policy (teacher moves) and value (results); last 5% held out."""
+    opt = torch.optim.Adam(net.parameters(), lr=lr)
     n = len(acts)
-    val = torch.arange(n) >= int(n * 0.95)  # hold out the last 5% (whole games from the last worker)
+    val = torch.arange(n) >= int(n * 0.95)
     idx_train = torch.nonzero(~val).squeeze(1)
     idx_val = torch.nonzero(val).squeeze(1)
     for ep in range(epochs):
         net.train()
         perm = idx_train[torch.randperm(len(idx_train))]
         for g in opt.param_groups:
-            g["lr"] = 1e-3 * (0.5 ** (ep / max(1, epochs - 1) * 3))
+            g["lr"] = lr * (0.5 ** (ep / max(1, epochs - 1) * 3))
         for i in range(0, len(perm), 1024):
             b = perm[i : i + 1024]
             logits, v = net(obs[b].float(), _mask_tensor([legal[j] for j in b]))
@@ -115,8 +125,85 @@ def behaviour_clone(games: int, out: str, workers: int, epochs: int, hidden: int
             opt.step()
         acc, vloss = _bc_eval(net, obs, legal, acts, z, idx_val)
         print(f"epoch {ep + 1}: held-out move match {acc:.1%}, value mse {vloss:.3f}", flush=True)
-    save_net(net, out)
-    print(f"saved {out}")
+
+
+# ------------------------------------------------------------------------ DAgger
+def _dagger_worker(args):
+    """Learner plays; a shadow tracker bot labels every learner decision with its own move."""
+    state_dict, hidden, seed, games, beta = args
+    torch.set_num_threads(1)
+    net = Net(hidden)
+    net.load_state_dict(state_dict)
+    net.eval()
+    rng = random.Random(seed)
+    chunks, legal, acts, z, results = [], [], [], [], []
+    for _ in range(games):
+        seat = rng.randrange(2)
+        opp = rng.choice([TrackerBot, HeuristicBot])()
+        learner, teacher = RLBot(net=net), TrackerBot()
+        bots = [learner, opp] if seat == 0 else [opp, learner]
+        s = _new_game(bots, rng.randrange(2**31))
+        teacher.new_game(s, seat)
+        obs, n0 = [], len(acts)
+        while not s.is_over:
+            p = s.decider()
+            if p == seat:
+                t = teacher.decide(s)
+                legal_idx = [ACTION_INDEX[x] for x in s.legal_actions() if x in ACTION_INDEX]
+                if len(legal_idx) > 1 and t in ACTION_INDEX:
+                    obs.append(encode(s, p))
+                    legal.append(legal_idx)
+                    acts.append(ACTION_INDEX[t])
+                a = t if rng.random() < beta else learner.decide(s)
+            else:
+                a = opp.decide(s)
+            _step(s, bots + [teacher], a)
+        z += [_outcome(s, seat)] * (len(acts) - n0)
+        results.append(_outcome(s, seat))
+        if obs:
+            chunks.append(torch.tensor(obs, dtype=torch.float16))
+    return torch.cat(chunks), legal, torch.tensor(acts), torch.tensor(z), results
+
+
+def dagger(init: str, out: str, rounds: int, games: int, workers: int, epochs: int, seed: int = 0) -> Net:
+    """Dataset aggregation: retrain on teacher labels for the states the learner itself reaches."""
+    net = load_net(init)
+    data = None
+    ctx = mp.get_context("spawn")
+    for rd in range(rounds):
+        t0 = time.time()
+        beta = 0.5 if rd == 0 else 0.0
+        sd = {k: v.clone() for k, v in net.state_dict().items()}
+        per = [games // workers + (i < games % workers) for i in range(workers)]
+        with ctx.Pool(workers) as pool:
+            parts = pool.map(
+                _dagger_worker, [(sd, net.hidden, seed * 7919 + rd * workers + i, per[i], beta) for i in range(workers)]
+            )
+        res = [r for p in parts for r in p[4]]
+        new = (
+            torch.cat([p[0] for p in parts]),
+            [row for p in parts for row in p[1]],
+            torch.cat([p[2] for p in parts]),
+            torch.cat([p[3] for p in parts]),
+        )
+        data = (
+            new
+            if data is None
+            else (
+                torch.cat([data[0], new[0]]),
+                data[1] + new[1],
+                torch.cat([data[2], new[2]]),
+                torch.cat([data[3], new[3]]),
+            )
+        )
+        score = sum((r + 1) / 2 for r in res) / len(res)
+        print(
+            f"round {rd + 1}: learner score {score:.1%} over {len(res)} games (beta {beta}), "
+            f"{len(new[2])} new labels, {len(data[2])} total ({time.time() - t0:.0f}s)",
+            flush=True,
+        )
+        _fit(net, *data, epochs, lr=5e-4)
+        save_net(net, out)
     return net
 
 
@@ -273,6 +360,14 @@ def main(argv=None) -> None:
     b.add_argument("--workers", type=int, default=mp.cpu_count())
     b.add_argument("--seed", type=int, default=0)
     b.add_argument("--out", default="models/bc.pt")
+    d = sub.add_parser("dagger", help="DAgger: relabel the learner's own states with the tracker's moves")
+    d.add_argument("--init", default="models/bc.pt")
+    d.add_argument("--out", default="models/dagger.pt")
+    d.add_argument("--rounds", type=int, default=6)
+    d.add_argument("--games", type=int, default=800)
+    d.add_argument("--epochs", type=int, default=3)
+    d.add_argument("--workers", type=int, default=mp.cpu_count())
+    d.add_argument("--seed", type=int, default=0)
     p = sub.add_parser("ppo", help="PPO fine-tuning against an opponent pool")
     p.add_argument("--init", default="models/bc.pt")
     p.add_argument("--out", default="models/rl.pt")
@@ -286,6 +381,8 @@ def main(argv=None) -> None:
     torch.set_num_threads(max(1, mp.cpu_count()))
     if a.cmd == "bc":
         behaviour_clone(a.games, a.out, a.workers, a.epochs, a.hidden, a.seed)
+    elif a.cmd == "dagger":
+        dagger(a.init, a.out, a.rounds, a.games, a.workers, a.epochs, a.seed)
     else:
         ppo(a.init, a.out, a.iters, a.games_per_iter, a.workers, a.opponents.split(","), lr=a.lr, seed=a.seed)
 

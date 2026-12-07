@@ -146,7 +146,7 @@ class HeuristicBot(Bot):
         if state.dev_played or pl.dev[DevCard.KNIGHT] - pl.dev_new[DevCard.KNIGHT] <= 0:
             return None
         robbed = any(state.vertex_owner[v] == p for v in T.hex_vertices[state.robber])
-        if pre_roll and not robbed:
+        if pre_roll and not robbed and self.w.knight_eager <= 0:
             # Otherwise wait for the main phase so we know our hand after the roll.
             return None
         return Action(A.PLAY_KNIGHT)
@@ -165,7 +165,7 @@ class HeuristicBot(Bot):
         opp = state.players[1 - p].hand
         if playable(DevCard.MONOPOLY):
             r = max(range(5), key=lambda x: opp[x])
-            if opp[r] >= 3:
+            if opp[r] >= self.w.monopoly_min:
                 return Action(A.PLAY_MONOPOLY, r)
         if playable(DevCard.YEAR_OF_PLENTY) and target is not None:
             h = pl.hand
@@ -201,7 +201,7 @@ class HeuristicBot(Bot):
                 w = pp * state.vertex_level[v] * (self.w.res[b.hex_resource[h]] if b.hex_resource[h] >= 0 else 0)
                 s += w if o != p else -self.w.robber_self_penalty * w
                 if o != p and sum(state.players[o].hand) > 0:
-                    s += 0.5
+                    s += self.w.robber_steal_bonus
             return s
 
         return max(state.robber_hexes(), key=value)
@@ -252,8 +252,9 @@ class HeuristicBot(Bot):
         me_after = [me[r] + receive[r] - send[r] for r in range(5)]
         op_after = [op[r] - receive[r] + send[r] for r in range(5)]
         mine_opts, their_opts = build_options(state, p, self.w), build_options(state, o, self.w)
-        mine = hand_utility(state, p, me_after, opts=mine_opts) - hand_utility(state, p, me, opts=mine_opts)
-        theirs = hand_utility(state, o, op_after, opts=their_opts) - hand_utility(state, o, op, opts=their_opts)
+        w = self.w
+        mine = hand_utility(state, p, me_after, w, mine_opts) - hand_utility(state, p, me, w, mine_opts)
+        theirs = hand_utility(state, o, op_after, w, their_opts) - hand_utility(state, o, op, w, their_opts)
         return mine - theirs
 
     def should_accept(self, state: GameState, p: int) -> bool:
