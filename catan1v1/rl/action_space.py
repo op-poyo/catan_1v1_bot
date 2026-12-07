@@ -42,6 +42,8 @@ def action_to_index(action: Action) -> int:
 
 
 def index_to_action(index: int) -> Action:
+    if not 0 <= index < NUM_ACTIONS:
+        raise IndexError(f"action index {index} out of range [0, {NUM_ACTIONS})")
     return ACTIONS[index]
 
 
