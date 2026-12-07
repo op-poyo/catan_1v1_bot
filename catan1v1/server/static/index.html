@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Catan 1v1 Bot</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header>
+    <h1>Catan 1v1 Bot</h1>
+    <form id="new-game">
+      <label>Bot <select name="bot" id="opt-bot"></select></label>
+      <label>Rules <select name="rules" id="opt-rules"></select></label>
+      <label>You play <select name="human_seat"><option value="0">first</option><option value="1">second</option></select></label>
+      <label>Think (s) <input name="think_time" type="number" min="0.1" max="10" step="0.1" value="1.0" /></label>
+      <label>Seed <input name="seed" type="number" placeholder="random" /></label>
+      <button type="submit">New game</button>
+    </form>
+  </header>
+  <main>
+    <section id="board-wrap"><svg id="board" xmlns="http://www.w3.org/2000/svg"></svg></section>
+    <aside>
+      <div id="status" class="panel"></div>
+      <div id="players" class="panel"></div>
+      <div id="hand" class="panel"></div>
+      <div id="actions" class="panel"></div>
+      <div id="trade-incoming" class="panel hidden"></div>
+      <div id="dev" class="panel"></div>
+      <div id="trade" class="panel"></div>
+      <div id="log" class="panel"></div>
+    </aside>
+  </main>
+  <script src="/static/app.js"></script>
+</body>
+</html>
