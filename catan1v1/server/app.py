@@ -35,7 +35,14 @@ class ActionIn(BaseModel):
     value: object = None
 
 
-RULE_BOUNDS = {"bank_size": 50, "vp_to_win": 30, "max_turns": 2000, "max_roads": 30, "max_settlements": 10, "max_cities": 10}
+RULE_BOUNDS = {
+    "bank_size": 50,
+    "vp_to_win": 30,
+    "max_turns": 2000,
+    "max_roads": 30,
+    "max_settlements": 10,
+    "max_cities": 10,
+}
 
 
 def _check_bounds(rules) -> None:

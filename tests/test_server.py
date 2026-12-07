@@ -39,3 +39,10 @@ def test_rejects_illegal_and_out_of_turn():
     assert r.status_code == 400
     assert client.get("/api/games/nope").status_code == 404
     assert client.post("/api/games", json={"bot": "nope"}).status_code == 400
+
+
+def test_rejects_unbounded_settings():
+    client = TestClient(create_app())
+    assert client.post("/api/games", json={"bot": "mcts", "think_time": 1e9}).status_code == 422
+    r = client.post("/api/games", json={"bot": "heuristic", "rule_overrides": {"bank_size": 10**8}})
+    assert r.status_code == 400

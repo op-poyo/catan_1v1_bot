@@ -189,3 +189,17 @@ def test_action_json_roundtrip():
     assert Action.from_json(a.to_json()) == a
     b = Action(A.PLACE_ROAD, 7)
     assert Action.from_json(b.to_json()) == b
+
+
+def test_from_json_rejects_non_integer_values():
+    with pytest.raises(TypeError):
+        Action.from_json({"kind": "BUILD_CITY", "value": 12.0})
+    with pytest.raises(TypeError):
+        Action.from_json({"kind": "PROPOSE_TRADE", "value": [[1, 0, 0, 0, 0.5], [0, 1, 0, 0, 0]]})
+
+
+def test_setup_roads_can_award_longest_road():
+    s = GameState(get_rules(longest_road_min=1), seed=0)
+    s.apply(s.legal_actions()[0])
+    s.apply(s.legal_actions()[0])
+    assert s.longest_road_holder == 0

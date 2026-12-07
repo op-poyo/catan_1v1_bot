@@ -68,3 +68,11 @@ def test_env_and_policy_bot():
         done = terminated or truncated
         steps += 1
     assert done
+
+
+def test_index_to_action_rejects_out_of_range():
+    import pytest
+
+    for i in (-1, NUM_ACTIONS):
+        with pytest.raises(IndexError):
+            index_to_action(i)
