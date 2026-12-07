@@ -47,7 +47,7 @@ def describe(before: GameState, after: GameState, action: Action, names) -> str:
         return f"{actor} traded {ratio} {RESOURCE_NAMES[v[0]]} with the bank for 1 {RESOURCE_NAMES[v[1]]}"
     if k == A.PROPOSE_TRADE:
         give, get = v
-        return f"{actor} offers {_cards(give)} for {_cards(get)}"
+        return f"{actor} offered {_cards(give)} for {_cards(get)}"
     if k == A.ACCEPT_TRADE:
         return f"{actor} accepted the trade"
     if k == A.REJECT_TRADE:
