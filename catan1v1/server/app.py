@@ -49,7 +49,7 @@ def _check_bounds(rules) -> None:
     for name, hi in RULE_BOUNDS.items():
         if not 1 <= getattr(rules, name) <= hi:
             raise ValueError(f"{name} must be between 1 and {hi}")
-    if sum(rules.dev_deck) > 60 or min(rules.dev_deck) < 0:
+    if sum(rules.dev_deck) > 60 or any(c < 0 for c in rules.dev_deck):
         raise ValueError("dev_deck must have 0-60 cards")
 
 
