@@ -26,8 +26,8 @@ class NewGame(BaseModel):
     rule_overrides: dict = Field(default_factory=dict)
     human_seat: int = 0
     seed: int | None = None
-    think_time: float = 1.0
-    bot_delay: float = 0.35
+    think_time: float = Field(1.0, gt=0, le=10)
+    bot_delay: float = Field(0.35, ge=0, le=5)
 
 
 class ActionIn(BaseModel):
@@ -35,10 +35,22 @@ class ActionIn(BaseModel):
     value: object = None
 
 
+RULE_BOUNDS = {"bank_size": 50, "vp_to_win": 30, "max_turns": 2000, "max_roads": 30, "max_settlements": 10, "max_cities": 10}
+
+
+def _check_bounds(rules) -> None:
+    for name, hi in RULE_BOUNDS.items():
+        if not 1 <= getattr(rules, name) <= hi:
+            raise ValueError(f"{name} must be between 1 and {hi}")
+    if sum(rules.dev_deck) > 60 or min(rules.dev_deck) < 0:
+        raise ValueError("dev_deck must have 0-60 cards")
+
+
 class GameSession:
     def __init__(self, cfg: NewGame) -> None:
         self.id = uuid.uuid4().hex[:10]
         self.rules = get_rules(cfg.rules, **cfg.rule_overrides)
+        _check_bounds(self.rules)
         self.state = GameState(self.rules, seed=cfg.seed)
         self.human = cfg.human_seat
         kwargs = {"time_limit": cfg.think_time} if cfg.bot == "mcts" else {}
