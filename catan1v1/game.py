@@ -454,6 +454,7 @@ class GameState:
         elif k == A.PLACE_ROAD:
             if self.phase == Phase.SETUP_ROAD:
                 self._place_road(p, v)
+                self._update_longest_road()
                 self.setup_index += 1
                 if self.setup_index >= len(self.setup_order):
                     self.current = 0
