@@ -45,3 +45,9 @@ svg text { pointer-events: none; font-family: system-ui, sans-serif; }
 .hex-target { cursor: pointer; }
 .spot { cursor: pointer; animation: pulse 1.2s infinite; }
 @keyframes pulse { 0%, 100% { opacity: .55; } 50% { opacity: 1; } }
+@media (max-width: 900px) {
+  main { flex-direction: column; }
+  #board-wrap { width: 100%; }
+  #board { height: 70vh; }
+  aside { width: 100%; flex: 0 0 auto; max-height: none; }
+}
