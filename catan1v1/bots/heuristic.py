@@ -251,7 +251,7 @@ class HeuristicBot(Bot):
         if not can_afford(state.players[p].hand, get):
             return False
         o = 1 - p
-        if state.victory_points(o) >= state.rules.vp_to_win - 2:
+        if state.visible_vp(o) >= state.rules.vp_to_win - 2:
             op_after = [state.players[o].hand[r] - give[r] + get[r] for r in range(5)]
             if can_afford(op_after, SETTLEMENT_COST) or can_afford(op_after, CITY_COST):
                 return False
