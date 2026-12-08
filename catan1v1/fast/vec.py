@@ -41,7 +41,13 @@ def lib():
             _build()
         _lib = ctypes.CDLL(_LIB)
         _lib.cv_reset.argtypes = [ctypes.c_int, _I, ctypes.POINTER(ctypes.c_uint64)]
+        _lib.cv_clone.argtypes = [ctypes.c_int, _I, _I, ctypes.POINTER(ctypes.c_uint64), _I]
     return _lib
+
+
+def lib_jv() -> bool:
+    """Whether the shared pool currently uses jvstokes's rules."""
+    return bool(lib().cv_jv())
 
 
 def _p(a: np.ndarray):
@@ -107,6 +113,29 @@ class VecEnv:
         acts = np.empty(len(ids), np.int32)
         lib().cv_heuristic(len(ids), _p(ids), _p(pv), _p(acts))
         return acts
+
+    def set_flat(self, id: int, flat, traded_for=None) -> None:
+        """Load a ``pack_state`` vector (and same-turn bank receipts) into pool game ``id``."""
+        f = np.zeros(FLAT_SIZE, np.int32)
+        f[: len(flat)] = flat
+        t = None if traded_for is None else np.ascontiguousarray(traded_for, dtype=np.int32)
+        lib().cv_set_flat(int(id), f.ctypes.data_as(_I), None if t is None else t.ctypes.data_as(_I))
+
+    def clone(self, src: np.ndarray, dst: np.ndarray, viewer: np.ndarray | None = None, seeds=None) -> None:
+        """Copy games ``src`` into ``dst``; ``viewer >= 0`` resamples what that player cannot see.
+
+        Equal ``seeds`` give equal dice/steal outcomes (common random numbers across copies).
+        """
+        src = np.ascontiguousarray(src, dtype=np.int32)
+        dst = np.ascontiguousarray(dst, dtype=np.int32)
+        v = np.full(len(src), -1, np.int32) if viewer is None else np.ascontiguousarray(viewer, dtype=np.int32)
+        if seeds is None:
+            seeds = self.rng.integers(0, 2**63, size=len(src), dtype=np.uint64)
+        seeds = np.ascontiguousarray(seeds, dtype=np.uint64)
+        lib().cv_clone(
+            len(src), src.ctypes.data_as(_I), dst.ctypes.data_as(_I),
+            seeds.ctypes.data_as(ctypes.POINTER(ctypes.c_uint64)), v.ctypes.data_as(_I),
+        )  # fmt: skip
 
     def info(self, ids: np.ndarray | None = None) -> np.ndarray:
         """Rows of (turn, vp0, vp1, phase)."""

@@ -68,3 +68,27 @@ def test_heuristic_vs_heuristic_is_legal():
         if (out >= 0).any():
             env.reset(ids[out >= 0])
     assert sum(wins) > 20
+
+
+def test_clone_keeps_viewer_observation_and_stays_legal():
+    env = vec.VecEnv(48, jv=True, seed=3, base=9000)
+    p = vec.heuristic_params(allow_trades=False)
+    env.reset()
+    src = env.all[:4]
+    for _ in range(120):
+        out = env.step(src, env.heuristic(src, p))
+        if (out >= 0).any():
+            env.reset(src[out >= 0])
+    obs, mask, dec = env.observe(src)
+    exact = env.all[4:8]
+    env.clone(src, exact)
+    o2, m2, d2 = env.observe(exact)
+    assert np.array_equal(obs, o2) and np.array_equal(mask, m2) and np.array_equal(dec, d2)
+    det = env.all[8:48]
+    env.clone(np.repeat(src[:1], 40), det, np.full(40, dec[0]))
+    assert np.allclose(env.observe_as(det, np.full(40, dec[0], np.int32)), obs[0])
+    for _ in range(300):
+        out = env.step(det, env.heuristic(det, p))
+        assert (out != -2).all()
+        if (out >= 0).any():
+            env.reset(det[out >= 0])

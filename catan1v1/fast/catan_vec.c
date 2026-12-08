@@ -390,3 +390,51 @@ int cv_flat_index(const int *action) {
     action_in(action, &a);
     return action_index(&a);
 }
+
+/* ------------------------------------------------------------------ search support */
+
+/* Load a packed state (``pack_state``) and the current player's same-turn bank receipts into game ``id``. */
+void cv_set_flat(int id, const int *flat, const int *traded_for) {
+    Env *e = &ENVS[id];
+    unpack(flat, &e->s);
+    for (int r = 0; r < 5; r++) e->traded_for[r] = traded_for ? traded_for[r] : 0;
+}
+
+/* Copy game src[i] into dst[i] with a fresh rng. When ``viewer[i] >= 0`` the information hidden from that
+ * player is resampled: the opponent's unplayed dev cards are redrawn from (their cards + deck), the deck is
+ * reshuffled and the unused balanced-dice bag is reshuffled. */
+void cv_clone(int n, const int *src, const int *dst, const uint64_t *seeds, const int *viewer) {
+#pragma omp parallel for schedule(static)
+    for (int i = 0; i < n; i++) {
+        Env *e = &ENVS[dst[i]];
+        *e = ENVS[src[i]];
+        State *s = &e->s;
+        s->rng = seeds[i] * 0x2545F4914F6CDD1DULL + 7;
+        if (viewer[i] < 0) continue;
+        Player *op = &s->pl[1 - viewer[i]];
+        int pool[96], np = 0, held = 0, held_new = 0;
+        for (int c = 0; c < 5; c++) {
+            for (int k = 0; k < op->dev[c]; k++) pool[np++] = c;
+            for (int k = 0; k < op->dev_new[c]; k++) pool[np++] = c;
+            held += op->dev[c];
+            held_new += op->dev_new[c];
+            op->dev[c] = op->dev_new[c] = 0;
+        }
+        for (int k = 0; k < s->ndev; k++) pool[np++] = s->dev_deck[k];
+        shuffle(pool, np, &s->rng);
+        int k = 0;
+        for (; k < held; k++) op->dev[pool[k]]++;
+        for (; k < held + held_new; k++) op->dev_new[pool[k]]++;
+        for (int j = 0; j < s->ndev; j++) s->dev_deck[j] = pool[k++];
+        if (s->ndice > 1) {
+            int idx[36];
+            for (int j = 0; j < s->ndice; j++) idx[j] = j;
+            shuffle(idx, s->ndice, &s->rng);
+            int tmp[36][2];
+            for (int j = 0; j < s->ndice; j++) tmp[j][0] = s->dice[idx[j]][0], tmp[j][1] = s->dice[idx[j]][1];
+            memcpy(s->dice, tmp, sizeof(int) * 2 * (size_t)s->ndice);
+        }
+    }
+}
+
+int cv_jv(void) { return JV; }

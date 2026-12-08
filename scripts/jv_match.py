@@ -23,6 +23,11 @@ def _make_ours(name: str, think: float):
 
     if name == "mcts":
         return make_bot("mcts", time_limit=think)
+    if name.startswith("search:"):
+        from catan1v1.rl.search import SearchBot
+
+        path, *cfg = name[7:].split(",")
+        return SearchBot(path, *map(int, cfg))
     if name.startswith("net:"):
         from catan1v1.rl.netbot import NetBot
 
@@ -94,6 +99,9 @@ def main() -> None:
     a = ap.parse_args()
     if a.ours.startswith("net:"):
         a.ours = "net:" + os.path.abspath(a.ours[4:])
+    if a.ours.startswith("search:"):
+        path, *cfg = a.ours[7:].split(",")
+        a.ours = ",".join(["search:" + os.path.abspath(path), *cfg])
     jobs = [(i, a.ours, a.jv, a.seed, a.think) for i in range(a.games)]
     rows, t0 = [], time.time()
     with mp.get_context("spawn").Pool(a.workers) as pool:
