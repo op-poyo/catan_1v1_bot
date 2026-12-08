@@ -88,7 +88,7 @@ def search(
     q = score.reshape(B, kk, c).mean(-1)
     q[~valid] = -9.0
     best = cand[np.arange(B), q.argmax(1)]
-    return (best, cand, q) if return_q else best
+    return (best, cand, q, logits.float().cpu().numpy()) if return_q else best
 
 
 def search_match(
@@ -173,7 +173,7 @@ def expert_iteration(a) -> None:
     cap = a.buffer
     OB = np.zeros((cap, vec.OBS_SIZE), np.float16)
     MK = np.zeros((cap, vec.NUM_ACTIONS), bool)
-    AC = np.zeros(cap, np.int64)
+    PI = np.zeros((cap, vec.NUM_ACTIONS), np.float16)
     Z = np.zeros(cap, np.float32)
     size = head = 0
     champ = ("heur", gpu.champion_params())
@@ -184,13 +184,23 @@ def expert_iteration(a) -> None:
             break
         env.reset()
         t_it = time.time()
-        g_obs, g_mask, g_act, g_dec, g_id = [], [], [], [], []
+        g_obs, g_mask, g_act, g_dec, g_id, g_pi = [], [], [], [], [], []
         active = np.ones(a.envs, bool)
         winners = np.full(a.envs, 2)
         while active.any():
             ids = env.all[active]
             obs, mask, dec = env.observe(ids)
-            acts = search(net, env, ids, a.k, a.c, a.depth)
+            acts, cand, q, prior = search(net, env, ids, a.k, a.c, a.depth, return_q=True)
+            # improved policy target: prior logits shifted towards the search's value estimates
+            ok = q > -5
+            shift = a.beta * (q - np.where(ok, q, 0).sum(1, keepdims=True) / ok.sum(1, keepdims=True))
+            tl = np.where(mask, prior, -np.inf)
+            rows_ = np.repeat(np.arange(len(ids))[:, None], cand.shape[1], 1)
+            tl[rows_[ok], cand[ok]] += shift[ok]
+            tl -= tl.max(1, keepdims=True)
+            pi = np.exp(tl)
+            pi /= pi.sum(1, keepdims=True)
+            g_pi.append(pi.astype(np.float16))
             g_obs.append(obs.astype(np.float16))
             g_mask.append(mask.astype(bool))
             g_act.append(acts.copy())
@@ -204,12 +214,13 @@ def expert_iteration(a) -> None:
         obs = np.concatenate(g_obs)
         mask = np.concatenate(g_mask)
         acts = np.concatenate(g_act)
+        pis = np.concatenate(g_pi)
         dec = np.concatenate(g_dec)
         w = winners[np.concatenate(g_id) - gpu.TRAIN_BASE]
         z = np.where(w == 2, 0.0, np.where(w == dec, 1.0, -1.0)).astype(np.float32)
         n = len(obs)
         at = (head + np.arange(n)) % cap
-        OB[at], MK[at], AC[at], Z[at] = obs, mask, acts, z
+        OB[at], MK[at], PI[at], Z[at] = obs, mask, pis, z
         head = (head + n) % cap
         size = min(cap, size + n)
         t_play = time.time() - t_it
@@ -219,11 +230,11 @@ def expert_iteration(a) -> None:
             b = np.random.randint(0, size, a.batch)
             o = torch.from_numpy(OB[b]).to(gpu.DEV).float()
             m = torch.from_numpy(MK[b]).to(gpu.DEV)
-            y = torch.from_numpy(AC[b]).to(gpu.DEV)
+            y = torch.from_numpy(PI[b]).to(gpu.DEV).float()
             zz = torch.from_numpy(Z[b]).to(gpu.DEV)
             with torch.autocast(gpu.DEV.type, dtype=torch.float16, enabled=gpu.DEV.type == "cuda"):
                 logits, v = net(o, m)
-            lp = nn.functional.cross_entropy(logits.float(), y)
+            lp = -(y * torch.log_softmax(logits.float(), -1).clamp(min=-1e4)).sum(-1).mean()
             lv = ((v.float() - zz) ** 2).mean()
             loss = lp + a.vf * lv
             if not torch.isfinite(loss):
@@ -232,7 +243,7 @@ def expert_iteration(a) -> None:
             loss.backward()
             nn.utils.clip_grad_norm_(net.parameters(), 1.0)
             opt.step()
-            stats.append((lp.item(), lv.item(), (logits.argmax(-1) == y).float().mean().item()))
+            stats.append((lp.item(), lv.item(), (logits.argmax(-1) == y.argmax(-1)).float().mean().item()))
         net.eval()
         lp_, lv_, acc_ = np.mean(stats, 0) if stats else (np.nan,) * 3
         el = (time.time() - t0) / 60
@@ -245,6 +256,9 @@ def expert_iteration(a) -> None:
         if it % a.eval_every == 0:
             r = gpu.match(("net", net, True), champ, 2000, seed=1234)
             print(f"eval iter {it}: plain net vs champion {gpu.fmt(r)}", flush=True)
+            if a.search_eval_games:
+                rs = search_match(net, champ, a.search_eval_games, a.k, a.c, a.depth, n_env=200, seed=4321)
+                print(f"eval iter {it}: search vs champion {gpu.fmt(rs)}", flush=True)
             if r["rate"] > best:
                 best = r["rate"]
                 gpu.save(net, a.out.replace(".pt", "_best.pt"))
@@ -264,14 +278,16 @@ def main(argv=None) -> None:
         ap.add_argument("--k", type=int, default=3)
         ap.add_argument("--c", type=int, default=32)
         ap.add_argument("--depth", type=int, default=10)
-        ap.add_argument("--lr", type=float, default=5e-5)
-        ap.add_argument("--vf", type=float, default=0.5)
+        ap.add_argument("--lr", type=float, default=3e-5)
+        ap.add_argument("--vf", type=float, default=0.1)
+        ap.add_argument("--beta", type=float, default=10.0, help="logit shift per unit of search value")
         ap.add_argument("--batch", type=int, default=1024)
-        ap.add_argument("--reuse", type=float, default=4.0, help="training samples per new position")
+        ap.add_argument("--reuse", type=float, default=2.0, help="training samples per new position")
         ap.add_argument("--buffer", type=int, default=1_000_000)
         ap.add_argument("--iters", type=int, default=10_000)
         ap.add_argument("--hours", type=float, default=10.0)
         ap.add_argument("--eval-every", type=int, default=2)
+        ap.add_argument("--search-eval-games", type=int, default=200)
         ap.add_argument("--seed", type=int, default=0)
         return expert_iteration(ap.parse_args(argv[1:]))
     ap = argparse.ArgumentParser(prog="python -m catan1v1.rl.search")
