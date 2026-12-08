@@ -23,6 +23,10 @@ def _make_ours(name: str, think: float):
 
     if name == "mcts":
         return make_bot("mcts", time_limit=think)
+    if name.startswith("net:"):
+        from catan1v1.rl.netbot import NetBot
+
+        return NetBot(name[4:])
     return make_bot(name)
 
 
@@ -88,6 +92,8 @@ def main() -> None:
     ap.add_argument("--think", type=float, default=1.0, help="seconds per move for our mcts")
     ap.add_argument("--out", default=None, help="append per-game JSON lines here")
     a = ap.parse_args()
+    if a.ours.startswith("net:"):
+        a.ours = "net:" + os.path.abspath(a.ours[4:])
     jobs = [(i, a.ours, a.jv, a.seed, a.think) for i in range(a.games)]
     rows, t0 = [], time.time()
     with mp.get_context("spawn").Pool(a.workers) as pool:
