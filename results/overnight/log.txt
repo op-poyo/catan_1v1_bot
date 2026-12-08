@@ -1,0 +1,314 @@
+[23:14:48] variant baseline                     0.5308 (37s)
+[23:15:25] variant baseline~j0                  0.5198 (37s)
+[23:16:02] variant baseline~j1                  0.4873 (37s)
+[23:16:38] variant baseline~j2                  0.4949 (36s)
+[23:17:11] variant baseline~j3                  0.4831 (33s)
+[23:17:49] variant baseline~j4                  0.5193 (39s)
+[23:18:29] variant baseline~j5                  0.5000 (40s)
+[23:19:09] variant ows_dev@0.1                  0.5292 (39s)
+[23:19:46] variant ows_dev@0.25                 0.5215 (38s)
+[23:20:22] variant ows_dev@0.5                  0.4965 (36s)
+[23:21:00] variant ows_dev@0.75                 0.4651 (37s)
+[23:21:38] variant ows_dev@1.0                  0.4324 (38s)
+[23:22:17] variant ows_dev@1.25                 0.3777 (39s)
+[23:22:56] variant ows_dev@0.25~j0              0.4958 (39s)
+[23:23:29] variant ows_dev@0.25~j1              0.4677 (33s)
+[23:24:06] variant ows_dev@0.25~j2              0.5121 (37s)
+[23:24:42] variant ows_dev@0.25~j3              0.4887 (36s)
+[23:25:21] variant ows_dev@0.25~j4              0.5063 (39s)
+[23:25:59] variant ows_dev@0.25~j5              0.4855 (38s)
+[23:26:33] variant city_rush@0.1                0.5320 (34s)
+[23:27:10] variant city_rush@0.25               0.4903 (36s)
+[23:27:47] variant city_rush@0.5                0.4195 (37s)
+[23:28:23] variant city_rush@0.75               0.3632 (37s)
+[23:28:59] variant city_rush@1.0                0.3119 (36s)
+[23:29:36] variant city_rush@1.25               0.2517 (37s)
+[23:30:10] variant city_rush@0.25~j0            0.5173 (34s)
+[23:30:45] variant city_rush@0.25~j1            0.5178 (35s)
+[23:31:19] variant city_rush@0.25~j2            0.4832 (35s)
+[23:31:55] variant city_rush@0.25~j3            0.4640 (35s)
+[23:32:30] variant city_rush@0.25~j4            0.4524 (36s)
+[23:33:04] variant city_rush@0.25~j5            0.4796 (34s)
+[23:33:38] variant wood_brick_expand@0.1        0.5271 (34s)
+[23:34:13] variant wood_brick_expand@0.25       0.4957 (34s)
+[23:34:45] variant wood_brick_expand@0.5        0.4539 (32s)
+[23:35:15] variant wood_brick_expand@0.75       0.3982 (31s)
+[23:35:48] variant wood_brick_expand@1.0        0.3498 (33s)
+[23:36:18] variant wood_brick_expand@1.25       0.2963 (30s)
+[23:36:55] variant wood_brick_expand@0.25~j0    0.4746 (37s)
+[23:37:28] variant wood_brick_expand@0.25~j1    0.4252 (33s)
+[23:38:03] variant wood_brick_expand@0.25~j2    0.4992 (35s)
+[23:38:36] variant wood_brick_expand@0.25~j3    0.4270 (33s)
+[23:39:09] variant wood_brick_expand@0.25~j4    0.4997 (34s)
+[23:39:41] variant wood_brick_expand@0.25~j5    0.4432 (32s)
+[23:40:30] variant longest_road@0.1             0.5297 (48s)
+[23:41:19] variant longest_road@0.25            0.5037 (49s)
+[23:42:06] variant longest_road@0.5             0.4646 (47s)
+[23:42:53] variant longest_road@0.75            0.4113 (47s)
+[23:43:39] variant longest_road@1.0             0.3260 (46s)
+[23:44:27] variant longest_road@1.25            0.1642 (49s)
+[23:45:17] variant longest_road@0.25~j0         0.4726 (50s)
+[23:46:04] variant longest_road@0.25~j1         0.4685 (47s)
+[23:46:52] variant longest_road@0.25~j2         0.5105 (48s)
+[23:47:40] variant longest_road@0.25~j3         0.5136 (48s)
+[23:48:32] variant longest_road@0.25~j4         0.4734 (51s)
+[23:49:19] variant longest_road@0.25~j5         0.4625 (47s)
+[23:49:55] variant dev_army@0.1                 0.5346 (36s)
+[23:50:28] variant dev_army@0.25                0.5486 (33s)
+[23:51:05] variant dev_army@0.5                 0.5234 (37s)
+[23:51:39] variant dev_army@0.75                0.4632 (33s)
+[23:52:14] variant dev_army@1.0                 0.3158 (35s)
+[23:52:51] variant dev_army@1.25                0.2089 (37s)
+[23:53:26] variant dev_army@0.25~j0             0.4866 (35s)
+[23:54:00] variant dev_army@0.25~j1             0.4918 (35s)
+[23:54:31] variant dev_army@0.25~j2             0.4949 (31s)
+[23:55:08] variant dev_army@0.25~j3             0.4981 (37s)
+[23:55:41] variant dev_army@0.25~j4             0.5083 (32s)
+[23:56:13] variant dev_army@0.25~j5             0.5433 (32s)
+[23:56:33] variant port_trader@0.1              0.5262 (20s)
+[23:56:52] variant port_trader@0.25             0.5154 (19s)
+[23:57:15] variant port_trader@0.5              0.4836 (23s)
+[23:57:40] variant port_trader@0.75             0.4393 (25s)
+[23:58:04] variant port_trader@1.0              0.3877 (23s)
+[23:58:28] variant port_trader@1.25             0.3320 (24s)
+[23:58:57] variant port_trader@0.25~j0          0.4225 (29s)
+[23:59:27] variant port_trader@0.25~j1          0.4903 (30s)
+[23:59:54] variant port_trader@0.25~j2          0.4732 (28s)
+[00:00:23] variant port_trader@0.25~j3          0.4539 (28s)
+[00:00:56] variant port_trader@0.25~j4          0.4514 (33s)
+[00:01:23] variant port_trader@0.25~j5          0.4734 (27s)
+[00:01:52] variant diversity@0.1                0.5321 (29s)
+[00:02:22] variant diversity@0.25               0.5329 (30s)
+[00:02:52] variant diversity@0.5                0.5305 (30s)
+[00:03:19] variant diversity@0.75               0.5222 (28s)
+[00:03:50] variant diversity@1.0                0.5136 (30s)
+[00:04:24] variant diversity@1.25               0.4886 (35s)
+[00:05:02] variant diversity@0.25~j0            0.5212 (37s)
+[00:05:44] variant diversity@0.25~j1            0.4771 (42s)
+[00:06:18] variant diversity@0.25~j2            0.4940 (34s)
+[00:06:52] variant diversity@0.25~j3            0.5312 (34s)
+[00:07:21] variant diversity@0.25~j4            0.5316 (30s)
+[00:07:52] variant diversity@0.25~j5            0.5178 (31s)
+[00:30:21] variant robber_aggro@0.1             0.5308 (1348s)
+[00:30:55] variant robber_aggro@0.25            0.5308 (35s)
+[00:31:31] variant robber_aggro@0.5             0.5292 (35s)
+[00:32:06] variant robber_aggro@0.75            0.5292 (36s)
+[00:32:43] variant robber_aggro@1.0             0.5290 (37s)
+[00:33:19] variant robber_aggro@1.25            0.5288 (36s)
+[00:33:53] variant robber_aggro@0.25~j0         0.5305 (35s)
+[00:34:30] variant robber_aggro@0.25~j1         0.5098 (37s)
+[00:35:06] variant robber_aggro@0.25~j2         0.5247 (36s)
+[00:35:39] variant robber_aggro@0.25~j3         0.4808 (34s)
+[00:36:09] variant robber_aggro@0.25~j4         0.5058 (29s)
+[00:36:37] variant robber_aggro@0.25~j5         0.5294 (28s)
+[00:37:04] variant no_trade_hoarder@0.1         0.5298 (28s)
+[00:37:36] variant no_trade_hoarder@0.25        0.5293 (32s)
+[00:38:04] variant no_trade_hoarder@0.5         0.5545 (28s)
+[00:38:30] variant no_trade_hoarder@0.75        0.5528 (27s)
+[00:38:57] variant no_trade_hoarder@1.0         0.5502 (27s)
+[00:39:24] variant no_trade_hoarder@1.25        0.5473 (27s)
+[00:39:59] variant no_trade_hoarder@0.25~j0     0.4869 (35s)
+[00:40:33] variant no_trade_hoarder@0.25~j1     0.4496 (34s)
+[00:41:07] variant no_trade_hoarder@0.25~j2     0.4968 (34s)
+[00:41:45] variant no_trade_hoarder@0.25~j3     0.4670 (38s)
+[00:42:19] variant no_trade_hoarder@0.25~j4     0.4735 (34s)
+[00:42:53] variant no_trade_hoarder@0.25~j5     0.5532 (34s)
+[01:01:03] round robin no_trade_hoarder@0.25~j5     0.5529
+[01:01:03] round robin no_trade_hoarder@1.0         0.5489
+[01:01:03] round robin dev_army@0.25                0.5483
+[01:01:03] round robin no_trade_hoarder@1.25        0.5459
+[01:01:03] round robin no_trade_hoarder@0.5         0.5449
+[01:01:03] round robin no_trade_hoarder@0.75        0.5440
+[01:01:03] round robin dev_army@0.25~j5             0.5391
+[01:01:03] round robin dev_army@0.1                 0.5309
+[01:01:03] round robin diversity@0.25~j4            0.5294
+[01:01:03] round robin diversity@0.25~j3            0.5294
+[01:01:03] round robin diversity@0.1                0.5290
+[01:01:03] round robin robber_aggro@0.25~j0         0.5278
+[01:01:03] round robin longest_road@0.1             0.5277
+[01:01:03] round robin robber_aggro@0.1             0.5271
+[01:01:03] round robin robber_aggro@0.25            0.5265
+[01:01:03] round robin diversity@0.5                0.5264
+[01:01:03] round robin diversity@0.25               0.5261
+[01:01:03] round robin city_rush@0.1                0.5251
+[01:01:03] round robin baseline                     0.5249
+[01:01:03] round robin no_trade_hoarder@0.1         0.5244
+[01:01:03] round robin robber_aggro@1.0             0.5244
+[01:01:03] round robin robber_aggro@0.5             0.5244
+[01:01:03] round robin no_trade_hoarder@0.25        0.5240
+[01:01:03] round robin ows_dev@0.1                  0.5235
+[01:01:03] round robin robber_aggro@0.75            0.5233
+[01:01:03] round robin robber_aggro@1.25            0.5233
+[01:01:03] round robin wood_brick_expand@0.1        0.5230
+[01:01:03] round robin robber_aggro@0.25~j5         0.5214
+[01:01:03] round robin port_trader@0.1              0.5194
+[01:01:03] round robin robber_aggro@0.25~j2         0.5184
+[01:01:03] round robin diversity@1.0                0.5098
+[01:01:03] round robin ows_dev@1.0                  0.4318
+[01:01:03] round robin port_trader@1.0              0.3798
+[01:01:03] round robin wood_brick_expand@1.0        0.3405
+[01:01:03] round robin longest_road@1.0             0.3142
+[01:01:03] round robin dev_army@1.0                 0.3121
+[01:01:03] round robin city_rush@1.0                0.3080
+[01:01:03] search starts: ['no_trade_hoarder@0.25~j5', 'dev_army@0.25', 'diversity@0.25~j4']; pool: ['no_trade_hoarder@0.25~j5', 'no_trade_hoarder@1.0', 'dev_army@0.25', 'no_trade_hoarder@1.25', 'no_trade_hoarder@0.5', 'no_trade_hoarder@0.75', 'dev_army@0.25~j5', 'dev_army@0.1', 'baseline', 'ows_dev@0.5', 'wood_brick_expand@0.5', 'port_trader@0.5']
+[01:03:24] search no_trade_hoarder@0.25~j5 gen    1 cand 0.5237 mean 0.5257 confirmed 0.5260 sigma 0.102
+[01:06:00] search dev_army@0.25            gen    2 cand 0.5223 mean 0.5252 confirmed 0.5235 sigma 0.102
+[01:08:19] search diversity@0.25~j4        gen    3 cand 0.5486 mean 0.5041 confirmed 0.5265 sigma 0.126
+[01:10:50] search no_trade_hoarder@0.25~j5 gen    4 cand 0.5202 mean 0.5245 confirmed 0.5241 sigma 0.087
+[01:13:07] search dev_army@0.25            gen    5 cand 0.5211 mean 0.5237 confirmed 0.5203 sigma 0.087
+[01:15:19] search diversity@0.25~j4        gen    6 cand 0.5342 mean 0.5257 confirmed 0.5243 sigma 0.132
+[01:17:35] search no_trade_hoarder@0.25~j5 gen    7 cand 0.5563 mean 0.5254 confirmed 0.5493 sigma 0.091
+[01:20:12] search dev_army@0.25            gen    8 cand 0.5176 mean 0.5217 confirmed 0.5219 sigma 0.074
+[01:22:26] search diversity@0.25~j4        gen    9 cand 0.5173 mean 0.5243 confirmed 0.5274 sigma 0.112
+[01:24:38] search no_trade_hoarder@0.25~j5 gen   10 cand 0.5419 mean 0.5543 confirmed 0.5541 sigma 0.077
+[01:26:54] search dev_army@0.25            gen   11 cand 0.5467 mean 0.5227 confirmed 0.5180 sigma 0.077
+[01:28:58] search diversity@0.25~j4        gen   12 cand 0.5243 mean 0.5306 confirmed 0.5282 sigma 0.096
+[01:31:19] search no_trade_hoarder@0.25~j5 gen   13 cand 0.5633 mean 0.5515 confirmed 0.5625 sigma 0.081
+[01:33:43] search dev_army@0.25            gen   14 cand 0.5303 mean 0.5177 confirmed 0.5249 sigma 0.081
+[01:35:52] search diversity@0.25~j4        gen   15 cand 0.5382 mean 0.5295 confirmed 0.5463 sigma 0.100
+[01:38:19] search no_trade_hoarder@0.25~j5 gen   16 cand 0.5586 mean 0.5603 confirmed 0.5600 sigma 0.069
+[01:40:43] search dev_army@0.25            gen   17 cand 0.5411 mean 0.5274 confirmed 0.5430 sigma 0.085
+[01:42:50] search diversity@0.25~j4        gen   18 cand 0.5426 mean 0.5489 confirmed 0.5484 sigma 0.085
+[01:45:19] search no_trade_hoarder@0.25~j5 gen   19 cand 0.5643 mean 0.5627 confirmed 0.5610 sigma 0.073
+[01:46:54] search dev_army@0.25            gen   20 cand 0.5576 mean 0.5426 confirmed 0.5391 sigma 0.090
+[01:48:54] search diversity@0.25~j4        gen   21 cand 0.5545 mean 0.5474 confirmed 0.5533 sigma 0.090
+[01:51:28] search no_trade_hoarder@0.25~j5 gen   22 cand 0.5553 mean 0.5610 confirmed 0.5594 sigma 0.062
+[01:53:33] search dev_army@0.25            gen   23 cand 0.5463 mean 0.5420 confirmed 0.5467 sigma 0.094
+[01:55:38] search diversity@0.25~j4        gen   24 cand 0.5621 mean 0.5512 confirmed 0.5509 sigma 0.094
+[01:58:08] search no_trade_hoarder@0.25~j5 gen   25 cand 0.5628 mean 0.5585 confirmed 0.5663 sigma 0.065
+[01:59:58] search dev_army@0.25            gen   26 cand 0.5443 mean 0.5471 confirmed 0.5471 sigma 0.080
+[02:02:12] search diversity@0.25~j4        gen   27 cand 0.5618 mean 0.5552 confirmed 0.5516 sigma 0.099
+[02:04:45] search no_trade_hoarder@0.25~j5 gen   28 cand 0.5641 mean 0.5632 confirmed 0.5615 sigma 0.068
+[02:06:30] search dev_army@0.25            gen   29 cand 0.5573 mean 0.5451 confirmed 0.5587 sigma 0.084
+[02:09:44] search diversity@0.25~j4        gen   30 cand 0.5462 mean 0.5523 confirmed 0.5540 sigma 0.084
+[02:12:34] search no_trade_hoarder@0.25~j5 gen   31 cand 0.5636 mean 0.5650 confirmed 0.5608 sigma 0.058
+[02:14:58] search dev_army@0.25            gen   32 cand 0.5388 mean 0.5584 confirmed 0.5610 sigma 0.071
+[02:17:41] search diversity@0.25~j4        gen   33 cand 0.5585 mean 0.5520 confirmed 0.5551 sigma 0.088
+[02:20:30] search no_trade_hoarder@0.25~j5 gen   34 cand 0.5644 mean 0.5643 confirmed 0.5659 sigma 0.061
+[02:22:26] search dev_army@0.25            gen   35 cand 0.5631 mean 0.5627 confirmed 0.5651 sigma 0.075
+[02:25:00] search diversity@0.25~j4        gen   36 cand 0.5559 mean 0.5569 confirmed 0.5564 sigma 0.075
+[02:27:37] search no_trade_hoarder@0.25~j5 gen   37 cand 0.5644 mean 0.5616 confirmed 0.5713 sigma 0.064
+[02:29:40] search dev_army@0.25            gen   38 cand 0.5577 mean 0.5613 confirmed 0.5611 sigma 0.064
+[02:31:53] search diversity@0.25~j4        gen   39 cand 0.5607 mean 0.5557 confirmed 0.5635 sigma 0.079
+[02:34:19] search no_trade_hoarder@0.25~j5 gen   40 cand 0.5720 mean 0.5697 confirmed 0.5699 sigma 0.067
+[02:36:14] search dev_army@0.25            gen   41 cand 0.5605 mean 0.5631 confirmed 0.5615 sigma 0.054
+[02:38:27] search diversity@0.25~j4        gen   42 cand 0.5646 mean 0.5648 confirmed 0.5648 sigma 0.067
+[02:41:01] search no_trade_hoarder@0.25~j5 gen   43 cand 0.5673 mean 0.5710 confirmed 0.5710 sigma 0.057
+[02:42:57] search dev_army@0.25            gen   44 cand 0.5659 mean 0.5613 confirmed 0.5639 sigma 0.057
+[02:45:28] search diversity@0.25~j4        gen   45 cand 0.5590 mean 0.5594 confirmed 0.5636 sigma 0.057
+[02:48:05] search no_trade_hoarder@0.25~j5 gen   46 cand 0.5656 mean 0.5684 confirmed 0.5684 sigma 0.048
+[02:49:57] search dev_army@0.25            gen   47 cand 0.5569 mean 0.5629 confirmed 0.5624 sigma 0.048
+[02:52:14] search diversity@0.25~j4        gen   48 cand 0.5598 mean 0.5643 confirmed 0.5649 sigma 0.048
+[02:54:23] search no_trade_hoarder@0.25~j5 gen   49 cand 0.5730 mean 0.5726 confirmed 0.5739 sigma 0.051
+[02:55:50] search dev_army@0.25            gen   50 cand 0.5605 mean 0.5630 confirmed 0.5661 sigma 0.041
+[02:57:02] search diversity@0.25~j4        gen   51 cand 0.5621 mean 0.5631 confirmed 0.5655 sigma 0.041
+[02:58:07] search no_trade_hoarder@0.25~j5 gen   52 cand 0.5717 mean 0.5702 confirmed 0.5747 sigma 0.053
+[02:59:20] search dev_army@0.25            gen   53 cand 0.5624 mean 0.5640 confirmed 0.5629 sigma 0.035
+[03:01:24] search diversity@0.25~j4        gen   54 cand 0.5586 mean 0.5627 confirmed 0.5652 sigma 0.035
+[03:03:10] search no_trade_hoarder@0.25~j5 gen   55 cand 0.5766 mean 0.5741 confirmed 0.5713 sigma 0.056
+[03:05:10] search dev_army@0.25            gen   56 cand 0.5655 mean 0.5672 confirmed 0.5662 sigma 0.030
+[03:07:12] search diversity@0.25~j4        gen   57 cand 0.5696 mean 0.5664 confirmed 0.5721 sigma 0.037
+[03:08:43] search no_trade_hoarder@0.25~j5 gen   58 cand 0.5701 mean 0.5696 confirmed 0.5721 sigma 0.059
+[03:10:23] search dev_army@0.25            gen   59 cand 0.5670 mean 0.5671 confirmed 0.5612 sigma 0.030
+[03:12:42] search diversity@0.25~j4        gen   60 cand 0.5692 mean 0.5716 confirmed 0.5719 sigma 0.031
+[03:14:14] search no_trade_hoarder@0.25~j5 gen   61 cand 0.5757 mean 0.5722 confirmed 0.5777 sigma 0.062
+[03:16:01] search dev_army@0.25            gen   62 cand 0.5637 mean 0.5640 confirmed 0.5615 sigma 0.030
+[03:18:33] search diversity@0.25~j4        gen   63 cand 0.5722 mean 0.5682 confirmed 0.5662 sigma 0.033
+[03:20:10] search no_trade_hoarder@0.25~j5 gen   64 cand 0.5779 mean 0.5774 confirmed 0.5762 sigma 0.065
+[03:21:57] search dev_army@0.25            gen   65 cand 0.5626 mean 0.5615 confirmed 0.5657 sigma 0.032
+[03:24:28] search diversity@0.25~j4        gen   66 cand 0.5673 mean 0.5690 confirmed 0.5671 sigma 0.030
+[03:26:11] search no_trade_hoarder@0.25~j5 gen   67 cand 0.5751 mean 0.5749 confirmed 0.5799 sigma 0.068
+[03:27:46] search dev_army@0.25            gen   68 cand 0.5689 mean 0.5645 confirmed 0.5645 sigma 0.033
+[03:30:14] search diversity@0.25~j4        gen   69 cand 0.5669 mean 0.5667 confirmed 0.5674 sigma 0.032
+[03:32:09] search no_trade_hoarder@0.25~j5 gen   70 cand 0.5764 mean 0.5807 confirmed 0.5771 sigma 0.058
+[03:34:04] search dev_army@0.25            gen   71 cand 0.5662 mean 0.5658 confirmed 0.5643 sigma 0.035
+[03:36:12] search diversity@0.25~j4        gen   72 cand 0.5680 mean 0.5707 confirmed 0.5701 sigma 0.030
+[03:37:57] search no_trade_hoarder@0.25~j5 gen   73 cand 0.5772 mean 0.5783 confirmed 0.5751 sigma 0.049
+[03:39:48] search dev_army@0.25            gen   74 cand 0.5638 mean 0.5659 confirmed 0.5674 sigma 0.030
+[03:42:12] search diversity@0.25~j4        gen   75 cand 0.5710 mean 0.5709 confirmed 0.5713 sigma 0.032
+[03:43:59] search no_trade_hoarder@0.25~j5 gen   76 cand 0.5801 mean 0.5787 confirmed 0.5790 sigma 0.052
+[03:46:05] search dev_army@0.25            gen   77 cand 0.5666 mean 0.5658 confirmed 0.5659 sigma 0.032
+[03:48:24] search diversity@0.25~j4        gen   78 cand 0.5637 mean 0.5692 confirmed 0.5693 sigma 0.030
+[03:50:14] search no_trade_hoarder@0.25~j5 gen   79 cand 0.5762 mean 0.5789 confirmed 0.5772 sigma 0.044
+[03:52:54] search dev_army@0.25            gen   80 cand 0.5664 mean 0.5665 confirmed 0.5673 sigma 0.030
+[03:55:20] search diversity@0.25~j4        gen   81 cand 0.5694 mean 0.5706 confirmed 0.5698 sigma 0.030
+[03:57:37] search no_trade_hoarder@0.25~j5 gen   82 cand 0.5857 mean 0.5809 confirmed 0.5769 sigma 0.046
+[03:59:42] search dev_army@0.25            gen   83 cand 0.5641 mean 0.5600 confirmed 0.5653 sigma 0.032
+[04:02:15] search diversity@0.25~j4        gen   84 cand 0.5700 mean 0.5731 confirmed 0.5689 sigma 0.030
+[04:04:33] search no_trade_hoarder@0.25~j5 gen   85 cand 0.5818 mean 0.5813 confirmed 0.5791 sigma 0.048
+[04:07:12] search dev_army@0.25            gen   86 cand 0.5674 mean 0.5661 confirmed 0.5687 sigma 0.033
+[04:09:50] search diversity@0.25~j4        gen   87 cand 0.5607 mean 0.5662 confirmed 0.5723 sigma 0.030
+[04:12:03] search no_trade_hoarder@0.25~j5 gen   88 cand 0.5807 mean 0.5804 confirmed 0.5817 sigma 0.051
+[04:13:53] search dev_army@0.25            gen   89 cand 0.5653 mean 0.5661 confirmed 0.5668 sigma 0.030
+[04:15:09] search diversity@0.25~j4        gen   90 cand 0.5647 mean 0.5715 confirmed 0.5704 sigma 0.030
+[04:16:35] search no_trade_hoarder@0.25~j5 gen   91 cand 0.5899 mean 0.5789 confirmed 0.5752 sigma 0.053
+[04:17:50] search dev_army@0.25            gen   92 cand 0.5696 mean 0.5666 confirmed 0.5703 sigma 0.032
+[04:19:16] search diversity@0.25~j4        gen   93 cand 0.5673 mean 0.5708 confirmed 0.5726 sigma 0.030
+[04:20:49] search no_trade_hoarder@0.25~j5 gen   94 cand 0.5804 mean 0.5760 confirmed 0.5730 sigma 0.056
+[04:22:18] search dev_army@0.25            gen   95 cand 0.5723 mean 0.5729 confirmed 0.5689 sigma 0.030
+[04:23:52] search diversity@0.25~j4        gen   96 cand 0.5744 mean 0.5735 confirmed 0.5733 sigma 0.032
+[04:25:28] search no_trade_hoarder@0.25~j5 gen   97 cand 0.5812 mean 0.5772 confirmed 0.5855 sigma 0.059
+[04:27:00] search dev_army@0.25            gen   98 cand 0.5731 mean 0.5709 confirmed 0.5731 sigma 0.032
+[04:29:02] search diversity@0.25~j4        gen   99 cand 0.5685 mean 0.5736 confirmed 0.5718 sigma 0.030
+[04:32:05] search no_trade_hoarder@0.25~j5 gen  100 cand 0.5774 mean 0.5860 confirmed 0.5847 sigma 0.050
+[04:34:30] search dev_army@0.25            gen  101 cand 0.5756 mean 0.5736 confirmed 0.5730 sigma 0.033
+[04:36:01] search diversity@0.25~j4        gen  102 cand 0.5726 mean 0.5740 confirmed 0.5706 sigma 0.030
+[04:37:53] search no_trade_hoarder@0.25~j5 gen  103 cand 0.5800 mean 0.5843 confirmed 0.5866 sigma 0.042
+[04:39:53] search dev_army@0.25            gen  104 cand 0.5729 mean 0.5705 confirmed 0.5715 sigma 0.035
+[04:41:39] search diversity@0.25~j4        gen  105 cand 0.5737 mean 0.5750 confirmed 0.5726 sigma 0.030
+[04:43:39] search no_trade_hoarder@0.25~j5 gen  106 cand 0.5846 mean 0.5868 confirmed 0.5860 sigma 0.036
+[04:45:48] search dev_army@0.25            gen  107 cand 0.5740 mean 0.5726 confirmed 0.5724 sigma 0.036
+[04:47:36] search diversity@0.25~j4        gen  108 cand 0.5700 mean 0.5747 confirmed 0.5719 sigma 0.030
+[04:49:28] search no_trade_hoarder@0.25~j5 gen  109 cand 0.5854 mean 0.5827 confirmed 0.5917 sigma 0.038
+[04:50:55] search dev_army@0.25            gen  110 cand 0.5752 mean 0.5733 confirmed 0.5722 sigma 0.038
+[04:52:24] search diversity@0.25~j4        gen  111 cand 0.5670 mean 0.5725 confirmed 0.5715 sigma 0.030
+[04:54:00] search no_trade_hoarder@0.25~j5 gen  112 cand 0.5859 mean 0.5865 confirmed 0.5897 sigma 0.032
+[04:55:26] search dev_army@0.25            gen  113 cand 0.5705 mean 0.5695 confirmed 0.5764 sigma 0.040
+[04:56:52] search diversity@0.25~j4        gen  114 cand 0.5687 mean 0.5712 confirmed 0.5718 sigma 0.030
+[04:58:31] search no_trade_hoarder@0.25~j5 gen  115 cand 0.5915 mean 0.5885 confirmed 0.5898 sigma 0.034
+[05:00:14] search dev_army@0.25            gen  116 cand 0.5778 mean 0.5720 confirmed 0.5755 sigma 0.042
+[05:01:34] search diversity@0.25~j4        gen  117 cand 0.5731 mean 0.5696 confirmed 0.5715 sigma 0.032
+[05:03:10] search no_trade_hoarder@0.25~j5 gen  118 cand 0.5909 mean 0.5885 confirmed 0.5892 sigma 0.035
+[05:04:39] search dev_army@0.25            gen  119 cand 0.5695 mean 0.5748 confirmed 0.5739 sigma 0.036
+[05:06:07] search diversity@0.25~j4        gen  120 cand 0.5744 mean 0.5738 confirmed 0.5683 sigma 0.033
+[05:07:31] search no_trade_hoarder@0.25~j5 gen  121 cand 0.5857 mean 0.5884 confirmed 0.5878 sigma 0.030
+[05:08:56] search dev_army@0.25            gen  122 cand 0.5770 mean 0.5752 confirmed 0.5735 sigma 0.038
+[05:10:20] search diversity@0.25~j4        gen  123 cand 0.5720 mean 0.5701 confirmed 0.5709 sigma 0.035
+[05:11:57] search no_trade_hoarder@0.25~j5 gen  124 cand 0.5860 mean 0.5871 confirmed 0.5897 sigma 0.030
+[05:13:52] search dev_army@0.25            gen  125 cand 0.5735 mean 0.5716 confirmed 0.5750 sigma 0.040
+[05:15:13] search diversity@0.25~j4        gen  126 cand 0.5739 mean 0.5734 confirmed 0.5708 sigma 0.036
+[05:16:40] search no_trade_hoarder@0.25~j5 gen  127 cand 0.5875 mean 0.5901 confirmed 0.5910 sigma 0.030
+[05:18:06] search dev_army@0.25            gen  128 cand 0.5716 mean 0.5720 confirmed 0.5722 sigma 0.034
+[05:19:24] search diversity@0.25~j4        gen  129 cand 0.5708 mean 0.5698 confirmed 0.5756 sigma 0.038
+[05:20:58] search no_trade_hoarder@0.25~j5 gen  130 cand 0.5916 mean 0.5915 confirmed 0.5896 sigma 0.032
+[05:22:59] search dev_army@0.25            gen  131 cand 0.5766 mean 0.5745 confirmed 0.5770 sigma 0.035
+[05:24:49] search diversity@0.25~j4        gen  132 cand 0.5752 mean 0.5742 confirmed 0.5754 sigma 0.040
+[05:26:26] search no_trade_hoarder@0.25~j5 gen  133 cand 0.5912 mean 0.5905 confirmed 0.5947 sigma 0.033
+[05:28:07] search dev_army@0.25            gen  134 cand 0.5756 mean 0.5756 confirmed 0.5758 sigma 0.030
+[05:29:35] search diversity@0.25~j4        gen  135 cand 0.5734 mean 0.5758 confirmed 0.5765 sigma 0.034
+[05:31:10] search no_trade_hoarder@0.25~j5 gen  136 cand 0.5854 mean 0.5905 confirmed 0.5927 sigma 0.030
+[05:32:42] search dev_army@0.25            gen  137 cand 0.5782 mean 0.5773 confirmed 0.5766 sigma 0.032
+[05:34:19] search diversity@0.25~j4        gen  138 cand 0.5758 mean 0.5740 confirmed 0.5747 sigma 0.036
+[05:35:56] search no_trade_hoarder@0.25~j5 gen  139 cand 0.5955 mean 0.5978 confirmed 0.5942 sigma 0.030
+[05:37:22] search dev_army@0.25            gen  140 cand 0.5768 mean 0.5774 confirmed 0.5750 sigma 0.030
+[05:38:52] search diversity@0.25~j4        gen  141 cand 0.5736 mean 0.5768 confirmed 0.5765 sigma 0.030
+[05:40:28] search no_trade_hoarder@0.25~j5 gen  142 cand 0.5918 mean 0.5931 confirmed 0.5929 sigma 0.030
+[05:40:28] champion from no_trade_hoarder@0.25~j5: pool score 0.5947
+[05:40:41] final champion reference 0.5930
+[05:40:54] final champion no_ports             0.5816 (-0.0115)
+[05:41:06] final champion no_diversity         0.5131 (-0.0799)
+[05:41:18] final champion no_player_trades     0.5930 (+0.0000)
+[05:41:32] final champion no_dev_cards         0.5077 (-0.0854)
+[05:41:44] final champion no_robber_logic      0.5708 (-0.0222)
+[05:41:57] final champion uniform_resources    0.5544 (-0.0387)
+[05:42:10] final champion no_hand_value        0.5816 (-0.0114)
+[05:42:21] final baseline reference 0.5025
+[05:42:32] final baseline no_ports             0.4990 (-0.0036)
+[05:42:43] final baseline no_diversity         0.4262 (-0.0763)
+[05:42:51] final baseline no_player_trades     0.5289 (+0.0263)
+[05:43:01] final baseline no_dev_cards         0.4505 (-0.0521)
+[05:43:11] final baseline no_robber_logic      0.4796 (-0.0229)
+[05:43:22] final baseline uniform_resources    0.4680 (-0.0345)
+[05:43:34] final baseline no_hand_value        0.4935 (-0.0090)
+[05:43:58] champion vs baseline over 200000 fresh games: 0.6013
+[05:43:58] done
