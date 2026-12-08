@@ -166,6 +166,7 @@ class Arena:
         self.jv_obs, self.jv_mask, self.player, done, info = self.env.step(np.asarray(jv_actions, np.int32))
         out = np.full(self.n, -1, np.int32)
         d = np.flatnonzero(done)
+        self.vp = info[:, 1:3].copy()
         if len(d):
             w = info[d, 0]
             out[d] = np.where((w == 0) | (w == 1), w, 2)

@@ -411,8 +411,10 @@ def train_bc(args) -> None:
 OPP_SELF, OPP_POOL, OPP_CHAMP, OPP_BASE = 0, 1, 2, 3
 
 
-def _gae(V, L, D, DONE, boot, g, lam):
-    """GAE over interleaved two-seat games; only learner rows (L) get advantages."""
+def _gae(V, L, D, DONE, boot, g, lam, R=None):
+    """GAE over interleaved two-seat games; only learner rows (L) get advantages.
+
+    ``R`` optionally overrides the terminal reward (seat 0's view) where a game ended."""
     T, N = V.shape
     adv = np.zeros((T, N), np.float32)
     nv, ng = boot.copy(), np.zeros((N, 2), np.float32)
@@ -421,7 +423,7 @@ def _gae(V, L, D, DONE, boot, g, lam):
         dn = DONE[t] >= 0
         if dn.any():
             w = DONE[t][dn]
-            r0 = np.where(w == 0, 1.0, np.where(w == 1, -1.0, 0.0))
+            r0 = np.where(w == 0, 1.0, np.where(w == 1, -1.0, 0.0)) if R is None else R[t][dn]
             nv[dn, 0], nv[dn, 1] = r0, -r0
             ng[dn] = 0.0
             term = dn
@@ -489,6 +491,7 @@ def ppo(args) -> None:
         jL = np.zeros((T, NJ), bool)
         jD = np.zeros((T, NJ), np.int8)
         jDONE = np.full((T, NJ), -1, np.int8)
+        jR = np.zeros((T, NJ), np.float32)
     update = 0
     best = -1.0
     while time.time() - t_start < args.hours * 3600:
@@ -557,6 +560,10 @@ def ppo(args) -> None:
                 jL[t], jD[t] = jl, jdec
                 jout = arena.step(jacts)
                 jDONE[t] = jout
+                dn = jout >= 0
+                win0 = np.where(jout == 0, 1.0, np.where(jout == 1, -1.0, 0.0))
+                margin = (arena.vp[:, 0] - arena.vp[:, 1]) / 15.0
+                jR[t] = np.where(dn, (1 - args.jv_vp) * win0 + args.jv_vp * margin, 0.0)
                 decisions += len(li)
                 for j in np.flatnonzero(jout >= 0):
                     games += 1
@@ -586,7 +593,7 @@ def ppo(args) -> None:
                 with torch.autocast(DEV.type, dtype=torch.float16, enabled=DEV.type == "cuda"):
                     _, vb = net(torch.from_numpy(ob).to(DEV), ones)
             jboot[np.arange(NJ), jseat] = vb.float().cpu().numpy()
-            jadv = _gae(jV, jL, jD, jDONE, jboot, args.gamma, args.lam)
+            jadv = _gae(jV, jL, jD, jDONE, jboot, args.gamma, args.lam, jR)
             jflat = torch.from_numpy(np.flatnonzero(jL.reshape(-1))).to(DEV)
             ADV = torch.cat([ADV, torch.from_numpy(jadv.reshape(-1)).to(DEV)[jflat]])
             RET = torch.cat([RET, torch.from_numpy((jadv + jV).reshape(-1)).to(DEV)[jflat]])
@@ -703,6 +710,7 @@ def main(argv=None) -> None:
     p.add_argument("--p-champ", type=float, default=0.15)
     p.add_argument("--p-base", type=float, default=0.05)
     p.add_argument("--jv-envs", type=int, default=0, help="extra games vs jvstokes's net, refereed by its engine")
+    p.add_argument("--jv-vp", type=float, default=0.0, help="weight of final VP margin in the reward vs jvstokes")
     p.add_argument("--snapshot-every", type=int, default=10)
     p.add_argument("--pool-size", type=int, default=20)
     p.add_argument("--eval-every", type=int, default=25)
