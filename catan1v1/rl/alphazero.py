@@ -109,6 +109,7 @@ class AZSearch:
         dirichlet: float = 0.3,
         noise_frac: float = 0.25,
         heuristic_mix: float = 0.0,
+        rollout_turns: int = 0,
         rng: random.Random | None = None,
     ) -> None:
         self.net = net
@@ -118,13 +119,29 @@ class AZSearch:
         self.alpha = dirichlet
         self.noise_frac = noise_frac
         self.heuristic_mix = heuristic_mix
+        self.rollout_turns = rollout_turns
+        self._rollout_bot = None
         self.rng = rng or random.Random()
 
     def _evaluate(self, s: GameState, d: int) -> tuple:
         logits, v = self.net(encode(s, d))
         if self.heuristic_mix:
-            v = (1 - self.heuristic_mix) * v + self.heuristic_mix * (2 * win_probability(s, d) - 1)
+            h = self._rollout(s, d) if self.rollout_turns else win_probability(s, d)
+            v = (1 - self.heuristic_mix) * v + self.heuristic_mix * (2 * h - 1)
         return logits, v
+
+    def _rollout(self, s: GameState, d: int) -> float:
+        """Play the champion heuristic on for ``rollout_turns`` turns, then score the position."""
+        if self._rollout_bot is None:
+            from ..strategies import champion_bot
+
+            self._rollout_bot = champion_bot()
+        s = s.copy()
+        start, steps = s.turn, 0
+        while not s.is_over and s.turn - start < self.rollout_turns and steps < 300:
+            s.apply(self._rollout_bot.decide(s), validate=False)
+            steps += 1
+        return win_probability(s, d)
 
     def _expand(self, node: _Node, s: GameState) -> float:
         d = s.decider()
