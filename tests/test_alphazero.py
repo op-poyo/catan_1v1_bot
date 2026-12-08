@@ -41,7 +41,7 @@ def test_numpy_net_matches_torch():
 def test_search_returns_legal_moves_and_visit_counts():
     s = GameState(COLONIST_1V1, seed=2)
     bot, opp = champion_bot(), champion_bot()
-    search = AZSearch(NumpyNet(_net()), rng=random.Random(0))
+    search = AZSearch(NumpyNet(_net()), heuristic_mix=0.5, rng=random.Random(0))
     checked = 0
     while not s.is_over and checked < 25:
         acts = search_actions(s)

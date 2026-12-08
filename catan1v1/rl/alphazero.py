@@ -30,6 +30,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
+from ..bots.analysis import win_probability
 from ..bots.base import Bot
 from ..game import Action, GameState
 from ..game import ActionType as A
@@ -107,6 +108,7 @@ class AZSearch:
         max_depth: int = 30,
         dirichlet: float = 0.3,
         noise_frac: float = 0.25,
+        heuristic_mix: float = 0.0,
         rng: random.Random | None = None,
     ) -> None:
         self.net = net
@@ -115,11 +117,18 @@ class AZSearch:
         self.max_depth = max_depth
         self.alpha = dirichlet
         self.noise_frac = noise_frac
+        self.heuristic_mix = heuristic_mix
         self.rng = rng or random.Random()
+
+    def _evaluate(self, s: GameState, d: int) -> tuple:
+        logits, v = self.net(encode(s, d))
+        if self.heuristic_mix:
+            v = (1 - self.heuristic_mix) * v + self.heuristic_mix * (2 * win_probability(s, d) - 1)
+        return logits, v
 
     def _expand(self, node: _Node, s: GameState) -> float:
         d = s.decider()
-        node.logits, node.v = self.net(encode(s, d))
+        node.logits, node.v = self._evaluate(s, d)
         node.decider = d
         return node.v
 
@@ -159,7 +168,7 @@ class AZSearch:
             if node.logits is None or depth >= self.max_depth:
                 leaf_v, leaf_p = (self._expand(node, s) if node.logits is None else node.v), d
                 if depth >= self.max_depth:
-                    leaf_v, leaf_p = self.net(encode(s, d))[1], d
+                    leaf_v, leaf_p = self._evaluate(s, d)[1], d
                 break
             pri = [root_pri[a] for a in acts] if depth == 0 else _priors(node.logits, acts)
             kids = [node.children.get((d, a)) for a in acts]
@@ -198,10 +207,18 @@ class AZBot(Bot):
 
     name = "az"
 
-    def __init__(self, path: str | None = None, net: Net | None = None, sims: int = 64, seed: int | None = None):
+    def __init__(
+        self,
+        path: str | None = None,
+        net: Net | None = None,
+        sims: int = 64,
+        heuristic_mix: float = 0.0,
+        seed: int | None = None,
+    ):
         self.path = path or DEFAULT_AZ_MODEL
         self.net = net
         self.sims = sims
+        self.heuristic_mix = heuristic_mix
         self.seed = seed
         self._np = None
         self._search = None
@@ -218,7 +235,7 @@ class AZBot(Bot):
             if self.net is None:
                 self.net = load_net(self.path)
             self._np = NumpyNet(self.net)
-            self._search = AZSearch(self._np, rng=random.Random(self.seed))
+            self._search = AZSearch(self._np, heuristic_mix=self.heuristic_mix, rng=random.Random(self.seed))
         return self._search
 
     def decide(self, state: GameState) -> Action:
@@ -250,7 +267,7 @@ def _selfplay_worker(args):
     net = Net(hidden)
     net.load_state_dict(state_dict)
     rng = random.Random(seed)
-    search = AZSearch(NumpyNet(net), rng=rng)
+    search = AZSearch(NumpyNet(net), heuristic_mix=cfg.get("heuristic_mix", 0.0), rng=rng)
     obs, legal, pis, zs, qs, results = [], [], [], [], [], []
     for _ in range(games):
         vs_champ = rng.random() < cfg["champ_frac"]
@@ -292,7 +309,7 @@ def _selfplay_worker(args):
 
 
 def _eval_worker(args):
-    state_dict, hidden, seed, games, sims = args
+    state_dict, hidden, seed, games, sims, mix = args
     torch.set_num_threads(1)
     from ..strategies import champion_bot
 
@@ -301,7 +318,7 @@ def _eval_worker(args):
     rng = random.Random(seed)
     score = 0.0
     for g in range(games):
-        bot = AZBot(net=net, sims=sims, seed=rng.randrange(2**31)) if sims > 0 else RLBot(net=net)
+        bot = AZBot(net=net, sims=sims, heuristic_mix=mix, seed=rng.randrange(2**31)) if sims > 0 else RLBot(net=net)
         bots = [bot, champion_bot()] if g % 2 == 0 else [champion_bot(), bot]
         seat = g % 2
         s = GameState(COLONIST_1V1, seed=seed * 100_003 + g // 2)
@@ -319,37 +336,40 @@ def _wilson(p: float, n: int) -> tuple:
     return c - h, c + h
 
 
-def evaluate(net: Net, games: int, sims: int, workers: int, seed: int) -> tuple:
+def evaluate(net: Net, games: int, sims: int, workers: int, seed: int, mix: float = 0.0) -> tuple:
     _single_threaded_blas()
     sd = {k: v.clone() for k, v in net.state_dict().items()}
     per = [games // workers // 2 * 2] * workers
     with mp.get_context("spawn").Pool(workers) as pool:
-        parts = pool.map(_eval_worker, [(sd, net.hidden, seed + i, per[i], sims) for i in range(workers)])
+        parts = pool.map(_eval_worker, [(sd, net.hidden, seed + i, per[i], sims, mix) for i in range(workers)])
     sc = sum(p[0] for p in parts)
     n = sum(p[1] for p in parts)
     return sc / n, n
 
 
-def _train_steps(net, opt, buf, steps: int, batch: int, value_mix: float) -> tuple:
+def _losses(net, buf, idx, value_mix: float) -> tuple:
     obs, legal, pis, zs, qs = buf
+    b = len(idx)
+    mask = torch.zeros(b, NUM_ACTIONS, dtype=torch.bool)
+    target = torch.zeros(b, NUM_ACTIONS)
+    for r, i in enumerate(idx.tolist()):
+        mask[r, legal[i]] = True
+        target[r, legal[i]] = torch.tensor(pis[i])
+    logits, v = net(obs[idx].float(), mask)
+    lp = torch.log_softmax(logits, -1).masked_fill(~mask, 0.0)
+    loss_p = -(target * lp).sum(1).mean()
+    vt = (1 - value_mix) * zs[idx] + value_mix * qs[idx]
+    return loss_p, F.mse_loss(v, vt)
+
+
+def _train_steps(net, opt, buf, steps: int, batch: int, value_mix: float) -> tuple:
     net.train()
-    n = len(legal)
+    n = len(buf[1])
     tot_p = tot_v = 0.0
     for _ in range(steps):
-        idx = torch.randint(0, n, (batch,))
-        mask = torch.zeros(batch, NUM_ACTIONS, dtype=torch.bool)
-        target = torch.zeros(batch, NUM_ACTIONS)
-        for r, i in enumerate(idx.tolist()):
-            mask[r, legal[i]] = True
-            target[r, legal[i]] = torch.tensor(pis[i])
-        logits, v = net(obs[idx].float(), mask)
-        lp = torch.log_softmax(logits, -1).masked_fill(~mask, 0.0)
-        loss_p = -(target * lp).sum(1).mean()
-        vt = (1 - value_mix) * zs[idx] + value_mix * qs[idx]
-        loss_v = F.mse_loss(v, vt)
-        loss = loss_p + loss_v
+        loss_p, loss_v = _losses(net, buf, torch.randint(0, n, (batch,)), value_mix)
         opt.zero_grad()
-        loss.backward()
+        (loss_p + loss_v).backward()
         opt.step()
         tot_p += loss_p.item()
         tot_v += loss_v.item()
@@ -363,36 +383,61 @@ def train(
     hours: float,
     games_per_iter: int,
     workers: int,
-    sims: int = 64,
-    fast_sims: int = 16,
+    sims: int = 96,
+    fast_sims: int = 24,
     full_frac: float = 0.25,
     champ_frac: float = 0.25,
     temp_moves: int = 12,
-    buffer_size: int = 400_000,
-    reuse: float = 4.0,
+    buffer_size: int = 300_000,
+    reuse: float = 3.0,
     batch: int = 512,
-    lr: float = 3e-4,
+    lr: float = 1e-4,
     value_mix: float = 0.5,
+    heuristic_mix: float = 0.5,
+    mix_decay_iters: int = 40,
     eval_every: int = 5,
     eval_games: int = 400,
     eval_sims: int = 32,
     seed: int = 0,
 ) -> Net:
+    """Self-play loop. ``heuristic_mix`` blends the hand-written evaluation into leaf values and
+    decays linearly to 0 over ``mix_decay_iters`` iterations while the value head learns."""
     _single_threaded_blas()
     net = load_net(init)
-    opt = torch.optim.AdamW(net.parameters(), lr=lr, weight_decay=1e-4)
-    cfg = dict(sims=sims, fast_sims=fast_sims, full_frac=full_frac, champ_frac=champ_frac, temp_moves=temp_moves)
+    opt = torch.optim.AdamW(net.parameters(), lr=lr, weight_decay=1e-3)
     deadline = time.time() + hours * 3600
     buf = None
     ctx = mp.get_context("spawn")
-    it = 0
+    best = -1.0
+
+    def mix_at(it: int) -> float:
+        return heuristic_mix * max(0.0, 1 - it / mix_decay_iters) if mix_decay_iters else heuristic_mix
+
+    def run_eval(it: int) -> None:
+        nonlocal best
+        for name, s_, m in (("policy", 0, 0.0), (f"az({eval_sims})", eval_sims, mix_at(it))):
+            sc, n = evaluate(net, eval_games, s_, workers, 900_000 + it, m)
+            lo, hi = _wilson(sc, n)
+            print(f"iter {it}: {name} vs champion {sc:.1%} ({lo:.1%}-{hi:.1%}, {n} games, mix {m:.2f})", flush=True)
+        save_net(net, out.replace(".pt", f"_it{it}.pt"))
+        if sc > best:
+            best = sc
+            save_net(net, out.replace(".pt", "_best.pt"))
+
     if eval_every:
-        sc, n = evaluate(net, eval_games, eval_sims, workers, 900_000)
-        lo, hi = _wilson(sc, n)
-        print(f"iter 0: az({eval_sims}) vs champion {sc:.1%} ({lo:.1%}-{hi:.1%}, {n} games)", flush=True)
+        run_eval(0)
+    it = 0
     while time.time() < deadline:
         it += 1
         t0 = time.time()
+        cfg = dict(
+            sims=sims,
+            fast_sims=fast_sims,
+            full_frac=full_frac,
+            champ_frac=champ_frac,
+            temp_moves=temp_moves,
+            heuristic_mix=mix_at(it - 1),
+        )
         sd = {k: v.clone() for k, v in net.state_dict().items()}
         per = [games_per_iter // workers + (i < games_per_iter % workers) for i in range(workers)]
         with ctx.Pool(workers) as pool:
@@ -408,6 +453,11 @@ def train(
             torch.cat([p[4] for p in parts]),
         ]
         res = [r for p in parts for r in p[5]]
+        with torch.no_grad():
+            k = torch.randperm(len(new[1]))[:4096]
+            fresh_p, fresh_v = (x.item() for x in _losses(net, new, k, value_mix))
+            fresh_z = F.mse_loss(net(new[0][k].float(), torch.ones(len(k), NUM_ACTIONS, dtype=torch.bool))[1],
+                                 new[3][k]).item()  # fmt: skip
         if buf is None:
             buf = new
         else:
@@ -423,14 +473,12 @@ def train(
         champ = f", vs champion in self-play {sum(res) / len(res):.1%} of {len(res)}" if res else ""
         print(
             f"iter {it}: {games_per_iter} games, {len(new[1])} positions (buffer {len(buf[1])}){champ}; "
-            f"policy loss {lp:.3f} value loss {lv:.3f}; play {t1 - t0:.0f}s train {time.time() - t1:.0f}s",
+            f"unseen: policy {fresh_p:.3f} value {fresh_v:.3f} result-mse {fresh_z:.3f}; "
+            f"train: policy {lp:.3f} value {lv:.3f}; play {t1 - t0:.0f}s train {time.time() - t1:.0f}s",
             flush=True,
         )
         if eval_every and it % eval_every == 0:
-            sc, n = evaluate(net, eval_games, eval_sims, workers, 900_000 + it)
-            lo, hi = _wilson(sc, n)
-            print(f"iter {it}: az({eval_sims}) vs champion {sc:.1%} ({lo:.1%}-{hi:.1%}, {n} games)", flush=True)
-            save_net(net, out.replace(".pt", f"_it{it}.pt"))
+            run_eval(it)
     return net
 
 
@@ -441,10 +489,12 @@ def main(argv=None) -> None:
     ap.add_argument("--hours", type=float, default=4.0)
     ap.add_argument("--games-per-iter", type=int, default=400)
     ap.add_argument("--workers", type=int, default=mp.cpu_count())
-    ap.add_argument("--sims", type=int, default=64)
-    ap.add_argument("--fast-sims", type=int, default=16)
+    ap.add_argument("--sims", type=int, default=96)
+    ap.add_argument("--fast-sims", type=int, default=24)
     ap.add_argument("--champ-frac", type=float, default=0.25)
-    ap.add_argument("--lr", type=float, default=3e-4)
+    ap.add_argument("--lr", type=float, default=1e-4)
+    ap.add_argument("--heuristic-mix", type=float, default=0.5)
+    ap.add_argument("--mix-decay-iters", type=int, default=40)
     ap.add_argument("--eval-every", type=int, default=5)
     ap.add_argument("--eval-games", type=int, default=400)
     ap.add_argument("--eval-sims", type=int, default=32)
@@ -453,8 +503,8 @@ def main(argv=None) -> None:
     torch.set_num_threads(max(1, mp.cpu_count()))
     train(
         a.init, a.out, a.hours, a.games_per_iter, a.workers, sims=a.sims, fast_sims=a.fast_sims,
-        champ_frac=a.champ_frac, lr=a.lr, eval_every=a.eval_every, eval_games=a.eval_games,
-        eval_sims=a.eval_sims, seed=a.seed,
+        champ_frac=a.champ_frac, lr=a.lr, heuristic_mix=a.heuristic_mix, mix_decay_iters=a.mix_decay_iters,
+        eval_every=a.eval_every, eval_games=a.eval_games, eval_sims=a.eval_sims, seed=a.seed,
     )  # fmt: skip
 
 

@@ -70,7 +70,7 @@ def _outcome(s, p) -> float:
 
 # --------------------------------------------------------------- behaviour cloning
 def _bc_worker(args):
-    seed, games, teacher = args
+    seed, games, teacher, keep = args
     torch.set_num_threads(1)
     rng = random.Random(seed)
     chunks, legal, acts, z = [], [], [], []
@@ -82,7 +82,7 @@ def _bc_worker(args):
             p = s.decider()
             a = bots[p].decide(s)
             legal_idx = [ACTION_INDEX[x] for x in s.legal_actions() if x in ACTION_INDEX]
-            if len(legal_idx) > 1 and a in ACTION_INDEX:
+            if len(legal_idx) > 1 and a in ACTION_INDEX and (keep >= 1 or rng.random() < keep):
                 obs.append(encode(s, p))
                 legal.append(legal_idx)
                 acts.append(ACTION_INDEX[a])
@@ -94,10 +94,17 @@ def _bc_worker(args):
 
 
 def behaviour_clone(
-    games: int, out: str, workers: int, epochs: int, hidden: int, seed: int = 0, teacher: str = "tracker"
+    games: int,
+    out: str,
+    workers: int,
+    epochs: int,
+    hidden: int,
+    seed: int = 0,
+    teacher: str = "tracker",
+    keep: float = 1.0,
 ) -> Net:
     t0 = time.time()
-    chunks = [(seed + i, games // workers + (i < games % workers), teacher) for i in range(workers)]
+    chunks = [(seed + i, games // workers + (i < games % workers), teacher, keep) for i in range(workers)]
     with mp.get_context("spawn").Pool(workers) as pool:
         parts = pool.map(_bc_worker, chunks)
     obs = torch.cat([p[0] for p in parts])
@@ -374,6 +381,7 @@ def main(argv=None) -> None:
     b.add_argument("--seed", type=int, default=0)
     b.add_argument("--out", default="models/bc.pt")
     b.add_argument("--teacher", default="tracker", choices=("tracker", "champion"))
+    b.add_argument("--keep", type=float, default=1.0, help="fraction of decisions recorded (decorrelates value data)")
     d = sub.add_parser("dagger", help="DAgger: relabel the learner's own states with the tracker's moves")
     d.add_argument("--init", default="models/bc.pt")
     d.add_argument("--out", default="models/dagger.pt")
@@ -395,7 +403,7 @@ def main(argv=None) -> None:
     a = ap.parse_args(argv)
     torch.set_num_threads(max(1, mp.cpu_count()))
     if a.cmd == "bc":
-        behaviour_clone(a.games, a.out, a.workers, a.epochs, a.hidden, a.seed, a.teacher)
+        behaviour_clone(a.games, a.out, a.workers, a.epochs, a.hidden, a.seed, a.teacher, a.keep)
     elif a.cmd == "dagger":
         dagger(a.init, a.out, a.rounds, a.games, a.workers, a.epochs, a.seed, a.teacher)
     else:
