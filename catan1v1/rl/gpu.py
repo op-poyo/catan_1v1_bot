@@ -531,8 +531,9 @@ def ppo(args) -> None:
         stats = []
         for _ in range(args.epochs):
             order = torch.randperm(len(flat), device=DEV)
-            for i in range(0, len(order), args.batch):
-                b = order[i : i + args.batch]
+            n_mb = max(1, len(order) // args.batch)  # equal-size minibatches; the remainder is dropped
+            for i in range(n_mb):
+                b = order[i * args.batch : (i + 1) * args.batch]
                 with torch.autocast(DEV.type, dtype=torch.float16, enabled=DEV.type == "cuda"):
                     logits, v = net(Of[b], Mf[b])
                 logp_all = torch.log_softmax(logits, -1)
@@ -547,6 +548,8 @@ def ppo(args) -> None:
                 ent = (ent * nonforced[b]).sum() / nonforced[b].sum().clamp(min=1)
                 warm = update <= args.value_warmup
                 loss = (0.0 if warm else 1.0) * (pl - args.ent * ent) + args.vf * vl
+                if not torch.isfinite(loss):
+                    continue
                 opt.zero_grad(set_to_none=True)
                 loss.backward()
                 nn.utils.clip_grad_norm_(net.parameters(), 1.0)
