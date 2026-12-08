@@ -23,8 +23,10 @@ import torch
 from torch import nn
 
 from .. import strategies
+from ..board import TOPOLOGY
 from ..fast import vec
 from ..rules import COLONIST_1V1
+from .netbot import board_features
 
 RULES = dataclasses.replace(COLONIST_1V1, player_trades=False)
 DEV = torch.device("cuda" if torch.cuda.is_available() else "cpu")
@@ -40,45 +42,205 @@ def baseline_params() -> np.ndarray:
 
 
 # ------------------------------------------------------------------ network
+# obs layout (see rl/encoding.py): hexes 19x8, vertices 54x10, edges 72x2, then 70 global features
+_NH, _NV, _NE = 19, 54, 72
+_HEX_END, _V_END, _E_END = _NH * 8, _NH * 8 + _NV * 10, _NH * 8 + _NV * 10 + _NE * 2
+_G = vec.OBS_SIZE - _E_END
+# action layout (see rl/action_space.py)
+_N_DEV_ROLL_DISCARD, _N_TAIL = 29, 83
+
+
+XFEAT_SIZE = _NV * (5 + 1 + 1 + 2) + 5 + 5 + 6
+
+
+def _sum_adjacency() -> dict:
+    T = TOPOLOGY
+    vh, vv, ve = np.zeros((_NV, _NH)), np.zeros((_NV, _NV)), np.zeros((_NV, _NE))
+    for v in range(_NV):
+        vh[v, list(T.vertex_hexes[v])] = 1
+        vv[v, list(T.vertex_neighbors[v])] = 1
+        ve[v, list(T.vertex_edges[v])] = 1
+    return {"Svh": vh.astype(np.float32), "Svv": vv.astype(np.float32), "Sve": ve.astype(np.float32)}
+
+
 class PVNet(nn.Module):
-    def __init__(self, hidden: int = 512, blocks: int = 3) -> None:
+    def __init__(self, hidden: int = 512, blocks: int = 3, xfeat: bool = False) -> None:
         super().__init__()
-        self.hidden, self.blocks = hidden, blocks
-        self.register_buffer("mean", torch.zeros(vec.OBS_SIZE))
-        self.register_buffer("std", torch.ones(vec.OBS_SIZE))
-        self.inp = nn.Linear(vec.OBS_SIZE, hidden)
+        self.hidden, self.blocks, self.xfeat = hidden, blocks, xfeat
+        n_in = vec.OBS_SIZE + (XFEAT_SIZE if xfeat else 0)
+        self.register_buffer("mean", torch.zeros(n_in))
+        self.register_buffer("std", torch.ones(n_in))
+        if xfeat:
+            for k, m in _sum_adjacency().items():
+                self.register_buffer(k, torch.from_numpy(m), persistent=False)
+        self.inp = nn.Linear(n_in, hidden)
         self.res = nn.ModuleList(
             nn.ModuleList([nn.Linear(hidden, hidden), nn.Linear(hidden, hidden)]) for _ in range(blocks)
         )
         self.pi = nn.Linear(hidden, vec.NUM_ACTIONS)
         self.v = nn.Linear(hidden, 1)
 
+    def features(self, obs: torch.Tensor) -> torch.Tensor:
+        obs = obs.float()
+        if not self.xfeat:
+            return obs
+        S = {k: getattr(self, k) for k in ("Svh", "Svv", "Sve")}
+        return board_features(obs, S, lambda xs: torch.cat(xs, -1))
+
     def forward(self, obs: torch.Tensor, mask: torch.Tensor):
-        h = torch.relu(self.inp((obs.float() - self.mean) / self.std))
+        h = torch.relu(self.inp((self.features(obs) - self.mean) / self.std))
         for a, b in self.res:
             h = torch.relu(h + b(torch.relu(a(h))))
         logits = self.pi(h).float().masked_fill(~mask, -1e9)
         return logits, torch.tanh(self.v(h).float()).squeeze(-1)
 
 
-def save(net: PVNet, path: str, extra: dict | None = None) -> None:
+def _adjacency():
+    """Mean-aggregation matrices over the fixed board graph (rows sum to 1)."""
+    T = TOPOLOGY
+    nv, nh, ne = T.num_vertices, T.num_hexes, T.num_edges
+    vv, vh, ve = np.zeros((nv, nv)), np.zeros((nv, nh)), np.zeros((nv, ne))
+    for v in range(nv):
+        vv[v, list(T.vertex_neighbors[v])] = 1
+        vh[v, list(T.vertex_hexes[v])] = 1
+        ve[v, list(T.vertex_edges[v])] = 1
+    ev = np.zeros((ne, nv))
+    for e, (a, b) in enumerate(T.edge_vertices):
+        ev[e, [a, b]] = 1
+    hv = vh.T.copy()
+
+    def norm(m):
+        return (m / m.sum(1, keepdims=True)).astype(np.float32)
+
+    return {"Avv": norm(vv), "Avh": norm(vh), "Ave": norm(ve), "Ahv": norm(hv), "Aev": norm(ev)}
+
+
+class Block(nn.Module):
+    """One round of message passing: every vertex, hex, edge and the global vector update at once.
+
+    No LayerNorm: under fp16 autocast it runs in fp32 and dominated the step time.
+
+    Each source is projected once and then averaged over the fixed adjacency (project-then-aggregate).
+    """
+
+    def __init__(self, d: int) -> None:
+        super().__init__()
+        self.d = d
+        self.p_v = nn.Linear(d, 4 * d)  # vertex: self, to neighbours, to hexes, to edges
+        self.p_h = nn.Linear(d, 2 * d, bias=False)  # hex: self, to vertices
+        self.p_e = nn.Linear(d, 2 * d, bias=False)  # edge: self, to vertices
+        self.p_g = nn.Linear(d, 4 * d)  # global: to vertices, hexes, edges, self
+        self.p_pool = nn.Linear(3 * d, d, bias=False)
+        self.v_out, self.h_out, self.e_out, self.g_out = (nn.Linear(d, d) for _ in range(4))
+        for m in (self.v_out, self.h_out, self.e_out, self.g_out):  # residual branches start as identity
+            nn.init.zeros_(m.weight)
+            nn.init.zeros_(m.bias)
+
+    def forward(self, v, h, e, g, A):
+        # entity-major tensors: v (54, B, d), h (19, B, d), e (72, B, d), g (B, d)
+        d = self.d
+        pv, ph, pe, pg = self.p_v(v), self.p_h(h), self.p_e(e), self.p_g(g)
+        pool = self.p_pool(torch.cat([pv[..., :d].mean(0), ph[..., :d].mean(0), pe[..., :d].mean(0)], -1))
+
+        def agg(m, x):
+            return (m @ x.reshape(x.shape[0], -1)).view(m.shape[0], *x.shape[1:])
+
+        uv = pv[..., :d] + agg(A["Avv"], pv[..., d : 2 * d]) + agg(A["Avh"], ph[..., d:]) + agg(A["Ave"], pe[..., d:])
+        uh = ph[..., :d] + agg(A["Ahv"], pv[..., 2 * d : 3 * d])
+        ue = pe[..., :d] + agg(A["Aev"], pv[..., 3 * d :])
+        v = v + self.v_out(torch.relu(uv + pg[None, :, :d]))
+        h = h + self.h_out(torch.relu(uh + pg[None, :, d : 2 * d]))
+        e = e + self.e_out(torch.relu(ue + pg[None, :, 2 * d : 3 * d]))
+        g = g + self.g_out(torch.relu(pg[:, 3 * d :] + pool))
+        return v, h, e, g
+
+
+class GraphNet(nn.Module):
+    """Message passing over the board graph; settlement/city/road/robber logits come from their own node."""
+
+    arch = "graph"
+
+    def __init__(self, d: int = 96, layers: int = 5) -> None:
+        super().__init__()
+        self.d, self.layers = d, layers
+        self.register_buffer("mean", torch.zeros(vec.OBS_SIZE))
+        self.register_buffer("std", torch.ones(vec.OBS_SIZE))
+        for k, m in _adjacency().items():
+            self.register_buffer(k, torch.from_numpy(m), persistent=False)
+        self.emb_h, self.emb_v, self.emb_e, self.emb_g = (
+            nn.Linear(8, d), nn.Linear(10, d), nn.Linear(2, d), nn.Linear(_G, d)
+        )  # fmt: skip
+        self.pos_h = nn.Parameter(torch.randn(_NH, d) * 0.02)
+        self.pos_v = nn.Parameter(torch.randn(_NV, d) * 0.02)
+        self.pos_e = nn.Parameter(torch.randn(_NE, d) * 0.02)
+        self.blocks = nn.ModuleList(Block(d) for _ in range(layers))
+        self.head_v = nn.Linear(d, 2)
+        self.head_e = nn.Linear(d, 1)
+        self.head_h = nn.Linear(d, 1)
+        self.head_g = nn.Linear(d, _N_DEV_ROLL_DISCARD + _N_TAIL)
+        self.value1, self.value2 = nn.Linear(d, d), nn.Linear(d, 1)
+
+    def forward(self, obs: torch.Tensor, mask: torch.Tensor):
+        x = (obs.float() - self.mean) / self.std
+        b = x.shape[0]
+        h = self.emb_h(x[:, :_HEX_END].view(b, _NH, 8).transpose(0, 1)) + self.pos_h[:, None]
+        v = self.emb_v(x[:, _HEX_END:_V_END].view(b, _NV, 10).transpose(0, 1)) + self.pos_v[:, None]
+        e = self.emb_e(x[:, _V_END:_E_END].view(b, _NE, 2).transpose(0, 1)) + self.pos_e[:, None]
+        g = self.emb_g(x[:, _E_END:])
+        A = {k: getattr(self, k).to(v.dtype) for k in ("Avv", "Avh", "Ave", "Ahv", "Aev")}
+        for blk in self.blocks:
+            v, h, e, g = blk(v, h, e, g, A)
+        lv, le, lh, lg = (
+            self.head_v(v).transpose(0, 1),
+            self.head_e(e)[..., 0].T,
+            self.head_h(h)[..., 0].T,
+            self.head_g(g),
+        )
+        k = _N_DEV_ROLL_DISCARD
+        logits = torch.cat([lv[..., 0], le, lv[..., 1], lg[:, :k], lh, lg[:, k:]], -1).float()
+        val = torch.tanh(self.value2(torch.relu(self.value1(g))).float()).squeeze(-1)
+        return logits.masked_fill(~mask, -1e9), val
+
+
+def make_net(arch: str = "mlp", **kw) -> nn.Module:
+    if arch == "graph":
+        return GraphNet(kw.get("d", 96), kw.get("layers", 5))
+    return PVNet(kw.get("hidden", 512), kw.get("blocks", 3), arch == "mlpx")
+
+
+def _config(net) -> dict:
+    if getattr(net, "arch", "mlp") == "graph":
+        return {"arch": "graph", "d": net.d, "layers": net.layers}
+    return {"arch": "mlpx" if net.xfeat else "mlp", "hidden": net.hidden, "blocks": net.blocks}
+
+
+def save(net, path: str, extra: dict | None = None) -> None:
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    torch.save({"hidden": net.hidden, "blocks": net.blocks, "state_dict": net.state_dict(), **(extra or {})}, path)
+    torch.save({**_config(net), "state_dict": net.state_dict(), **(extra or {})}, path)
     export_npz(net, os.path.splitext(path)[0] + ".npz")
 
 
-def load(path: str) -> PVNet:
+def load(path: str):
     ck = torch.load(path, map_location="cpu", weights_only=True)
-    net = PVNet(ck["hidden"], ck["blocks"])
+    net = make_net(ck.get("arch", "mlp"), **{k: ck[k] for k in ("hidden", "blocks", "d", "layers") if k in ck})
     net.load_state_dict(ck["state_dict"])
     return net.to(DEV)
 
 
-def export_npz(net: PVNet, path: str) -> None:
+def export_npz(net, path: str) -> None:
     def t(x):
         return x.detach().float().cpu().numpy()
 
+    if getattr(net, "arch", "mlp") == "graph":
+        d = {k: t(x) for k, x in net.state_dict().items()}
+        d.update({k: t(getattr(net, k)) for k in ("Avv", "Avh", "Ave", "Ahv", "Aev")})
+        d["arch_graph"] = np.int64(net.layers)
+        np.savez(path, **d)
+        return
+
     d = {"blocks": np.int64(net.blocks), "mean": t(net.mean), "std": t(net.std)}
+    if net.xfeat:
+        d.update({k: t(getattr(net, k)) for k in ("Svh", "Svv", "Sve")})
     d["inp.w"], d["inp.b"] = t(net.inp.weight).T, t(net.inp.bias)
     for i, (a, b) in enumerate(net.res):
         d[f"b{i}.0.w"], d[f"b{i}.0.b"] = t(a.weight).T, t(a.bias)
@@ -89,7 +251,7 @@ def export_npz(net: PVNet, path: str) -> None:
 
 
 @torch.no_grad()
-def act(net: PVNet, obs: np.ndarray, mask: np.ndarray, greedy: bool = False):
+def act(net, obs: np.ndarray, mask: np.ndarray, greedy: bool = False):
     o = torch.from_numpy(obs).to(DEV, non_blocking=True)
     m = torch.from_numpy(mask).to(DEV, non_blocking=True)
     with torch.autocast(DEV.type, dtype=torch.float16, enabled=DEV.type == "cuda"):
@@ -197,10 +359,12 @@ def train_bc(args) -> None:
     t0 = time.time()
     obs, mask, acts, z = collect_bc(args.samples, seed=args.seed)
     print(f"collected {len(obs)} positions in {time.time() - t0:.0f}s, finished-game share {np.mean(~np.isnan(z)):.2f}")
-    net = PVNet(args.hidden, args.blocks).to(DEV)
-    sub = obs[:: max(1, len(obs) // 200000)].astype(np.float32)
-    net.mean.copy_(torch.from_numpy(sub.mean(0)))
-    net.std.copy_(torch.from_numpy(sub.std(0) + 0.05))
+    net = make_net(args.arch, hidden=args.hidden, blocks=args.blocks, d=args.d, layers=args.layers).to(DEV)
+    sub = obs[:: max(1, len(obs) // 200000)]
+    with torch.no_grad():
+        f = net.features(torch.from_numpy(sub).to(DEV)) if hasattr(net, "features") else torch.from_numpy(sub).float()
+        net.mean.copy_(f.mean(0))
+        net.std.copy_(f.std(0) + 0.05)
     n = len(obs)
     perm = np.random.default_rng(1).permutation(n)
     val_idx, tr_idx = perm[:50000], perm[50000:]
@@ -249,7 +413,11 @@ OPP_SELF, OPP_POOL, OPP_CHAMP, OPP_BASE = 0, 1, 2, 3
 
 def ppo(args) -> None:
     torch.backends.cuda.matmul.allow_tf32 = True
-    net = load(args.init) if args.init else PVNet(args.hidden, args.blocks).to(DEV)
+    net = (
+        load(args.init)
+        if args.init
+        else make_net(args.arch, hidden=args.hidden, blocks=args.blocks, d=args.d, layers=args.layers).to(DEV)
+    )
     opt = torch.optim.Adam(net.parameters(), lr=args.lr, eps=1e-5)
     rng = np.random.default_rng(args.seed)
     N, T = args.envs, args.steps
@@ -428,6 +596,9 @@ def main(argv=None) -> None:
     b.add_argument("--samples", type=int, default=3_000_000)
     b.add_argument("--hidden", type=int, default=512)
     b.add_argument("--blocks", type=int, default=3)
+    b.add_argument("--arch", choices=("mlp", "mlpx", "graph"), default="mlp")
+    b.add_argument("--d", type=int, default=96)
+    b.add_argument("--layers", type=int, default=5)
     b.add_argument("--epochs", type=int, default=6)
     b.add_argument("--batch", type=int, default=4096)
     b.add_argument("--lr", type=float, default=2e-3)
@@ -439,6 +610,9 @@ def main(argv=None) -> None:
     p.add_argument("--out", default="models/ppo.pt")
     p.add_argument("--hidden", type=int, default=512)
     p.add_argument("--blocks", type=int, default=3)
+    p.add_argument("--arch", choices=("mlp", "mlpx", "graph"), default="mlp")
+    p.add_argument("--d", type=int, default=96)
+    p.add_argument("--layers", type=int, default=5)
     p.add_argument("--hours", type=float, default=8.0)
     p.add_argument("--envs", type=int, default=2048)
     p.add_argument("--steps", type=int, default=128)
