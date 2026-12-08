@@ -411,6 +411,33 @@ def train_bc(args) -> None:
 OPP_SELF, OPP_POOL, OPP_CHAMP, OPP_BASE = 0, 1, 2, 3
 
 
+def _gae(V, L, D, DONE, boot, g, lam):
+    """GAE over interleaved two-seat games; only learner rows (L) get advantages."""
+    T, N = V.shape
+    adv = np.zeros((T, N), np.float32)
+    nv, ng = boot.copy(), np.zeros((N, 2), np.float32)
+    ar = np.arange(N)
+    for t in range(T - 1, -1, -1):
+        dn = DONE[t] >= 0
+        if dn.any():
+            w = DONE[t][dn]
+            r0 = np.where(w == 0, 1.0, np.where(w == 1, -1.0, 0.0))
+            nv[dn, 0], nv[dn, 1] = r0, -r0
+            ng[dn] = 0.0
+            term = dn
+        else:
+            term = np.zeros(N, bool)
+        d = D[t].astype(np.int64)
+        gam = np.where(term, 1.0, g)
+        delta = gam * nv[ar, d] - V[t]
+        a_t = delta + gam * lam * ng[ar, d]
+        lm = L[t]
+        adv[t, lm] = a_t[lm]
+        nv[ar[lm], d[lm]] = V[t, lm]
+        ng[ar[lm], d[lm]] = a_t[lm]
+    return adv
+
+
 def ppo(args) -> None:
     torch.backends.cuda.matmul.allow_tf32 = True
     net = (
@@ -445,7 +472,23 @@ def ppo(args) -> None:
         mask_buf = torch.from_numpy(mask_buf).pin_memory().numpy()
     log = open(args.log, "a") if args.log else None
     t_start, decisions, games = time.time(), 0, 0
-    recent = {k: [] for k in range(4)}
+    recent = {k: [] for k in range(5)}
+    arena = None
+    if args.jv_envs > 0:
+        from ..external import jv_arena, jv_torch
+
+        NJ = args.jv_envs
+        arena = jv_arena.Arena(NJ, seed=args.seed + 77, threads=4)
+        jv_net = jv_torch.load(device=DEV)
+        jseat = rng.integers(0, 2, size=NJ)
+        jOB = torch.zeros((T, NJ, vec.OBS_SIZE), dtype=torch.float16, device=DEV)
+        jM = torch.zeros((T, NJ, vec.NUM_ACTIONS), dtype=torch.bool, device=DEV)
+        jA = torch.zeros((T, NJ), dtype=torch.long, device=DEV)
+        jLP = torch.zeros((T, NJ), device=DEV)
+        jV = np.zeros((T, NJ), np.float32)
+        jL = np.zeros((T, NJ), bool)
+        jD = np.zeros((T, NJ), np.int8)
+        jDONE = np.full((T, NJ), -1, np.int8)
     update = 0
     best = -1.0
     while time.time() - t_start < args.hours * 3600:
@@ -489,6 +532,36 @@ def ppo(args) -> None:
                 env.reset(env.all[fin])
                 opp[fin] = rng.choice(4, size=len(fin), p=probs)
                 seat[fin] = rng.integers(0, 2, size=len(fin))
+            if arena is not None:
+                jobs, jmask = arena.observe()
+                jdec = arena.player.astype(np.int64)
+                jl = jdec == jseat
+                jacts = np.zeros(NJ, np.int32)
+                jOB[t].zero_()
+                li = np.flatnonzero(jl)
+                if len(li):
+                    a, lp, v, o, m, at = act(net, jobs[li], jmask[li])
+                    jacts[li] = jv_arena.OURS_TO_JV[a]
+                    idx = torch.from_numpy(li).to(DEV)
+                    jOB[t, idx] = o.half()
+                    jM[t, idx] = m
+                    jA[t, idx] = at
+                    jLP[t, idx] = lp
+                    jV[t, li] = v.float().cpu().numpy()
+                oi = np.flatnonzero(~jl)
+                if len(oi):
+                    with torch.no_grad():
+                        lg, _ = jv_net(torch.from_numpy(arena.jv_obs[oi]).to(DEV))
+                    ok = torch.from_numpy(arena.jv_mask[oi].astype(bool)).to(DEV)
+                    jacts[oi] = lg.masked_fill(~ok, -1e9).argmax(-1).int().cpu().numpy()
+                jL[t], jD[t] = jl, jdec
+                jout = arena.step(jacts)
+                jDONE[t] = jout
+                decisions += len(li)
+                for j in np.flatnonzero(jout >= 0):
+                    games += 1
+                    recent[4].append(1.0 if jout[j] == jseat[j] else (0.5 if jout[j] == 2 else 0.0))
+                    jseat[j] = rng.integers(0, 2)
         # bootstrap values for both seats of the final positions
         with torch.no_grad():
             boot = np.zeros((N, 2), np.float32)
@@ -498,34 +571,30 @@ def ppo(args) -> None:
                 with torch.autocast(DEV.type, dtype=torch.float16, enabled=DEV.type == "cuda"):
                     _, vb = net(torch.from_numpy(ob).to(DEV), ones)
                 boot[:, p] = vb.float().cpu().numpy()
-        adv = np.zeros((T, N), np.float32)
-        nv, ng = boot.copy(), np.zeros((N, 2), np.float32)
-        ar = np.arange(N)
-        g, lam = args.gamma, args.lam
-        for t in range(T - 1, -1, -1):
-            dn = DONE[t] >= 0
-            if dn.any():
-                w = DONE[t][dn]
-                r0 = np.where(w == 0, 1.0, np.where(w == 1, -1.0, 0.0))
-                nv[dn, 0], nv[dn, 1] = r0, -r0
-                ng[dn] = 0.0
-                term = dn
-            else:
-                term = np.zeros(N, bool)
-            d = D[t].astype(np.int64)
-            gam = np.where(term, 1.0, g)
-            delta = gam * nv[ar, d] - V[t]
-            a_t = delta + gam * lam * ng[ar, d]
-            lm = L[t]
-            adv[t, lm] = a_t[lm]
-            nv[ar[lm], d[lm]] = V[t, lm]
-            ng[ar[lm], d[lm]] = a_t[lm]
+        adv = _gae(V, L, D, DONE, boot, args.gamma, args.lam)
         ret = adv + V
         flat = torch.from_numpy(np.flatnonzero(L.reshape(-1))).to(DEV)
         ADV = torch.from_numpy(adv.reshape(-1)).to(DEV)[flat]
         RET = torch.from_numpy(ret.reshape(-1)).to(DEV)[flat]
         Of, Mf = OB.view(T * N, -1)[flat], M.view(T * N, -1)[flat]
         Af, LPf = Aa.view(-1)[flat], LP.view(-1)[flat]
+        if arena is not None:
+            jboot = np.zeros((NJ, 2), np.float32)
+            with torch.no_grad():
+                ob = arena.observe_as(np.arange(NJ), jseat.astype(np.int32))
+                ones = torch.ones((NJ, vec.NUM_ACTIONS), dtype=torch.bool, device=DEV)
+                with torch.autocast(DEV.type, dtype=torch.float16, enabled=DEV.type == "cuda"):
+                    _, vb = net(torch.from_numpy(ob).to(DEV), ones)
+            jboot[np.arange(NJ), jseat] = vb.float().cpu().numpy()
+            jadv = _gae(jV, jL, jD, jDONE, jboot, args.gamma, args.lam)
+            jflat = torch.from_numpy(np.flatnonzero(jL.reshape(-1))).to(DEV)
+            ADV = torch.cat([ADV, torch.from_numpy(jadv.reshape(-1)).to(DEV)[jflat]])
+            RET = torch.cat([RET, torch.from_numpy((jadv + jV).reshape(-1)).to(DEV)[jflat]])
+            Of = torch.cat([Of, jOB.view(T * NJ, -1)[jflat]])
+            Mf = torch.cat([Mf, jM.view(T * NJ, -1)[jflat]])
+            Af = torch.cat([Af, jA.view(-1)[jflat]])
+            LPf = torch.cat([LPf, jLP.view(-1)[jflat]])
+            flat = torch.arange(len(ADV), device=DEV)
         nonforced = Mf.sum(-1) > 1
         net.train()
         stats = []
@@ -565,7 +634,7 @@ def ppo(args) -> None:
         line = (
             f"upd {update} {el / 60:.0f}m dec {decisions / 1e6:.1f}M ({decisions / el:.0f}/s) games {games} "
             f"pl {s[0]:.3f} vl {s[1]:.3f} ent {s[2]:.2f} kl {s[3]:.4f} | train win vs pool {rates[1]:.3f} "
-            f"champ {rates[2]:.3f} base {rates[3]:.3f}"
+            f"champ {rates[2]:.3f} base {rates[3]:.3f} jv {rates[4]:.3f}"
         )
         print(line, flush=True)
         if log:
@@ -633,6 +702,7 @@ def main(argv=None) -> None:
     p.add_argument("--p-pool", type=float, default=0.3)
     p.add_argument("--p-champ", type=float, default=0.15)
     p.add_argument("--p-base", type=float, default=0.05)
+    p.add_argument("--jv-envs", type=int, default=0, help="extra games vs jvstokes's net, refereed by its engine")
     p.add_argument("--snapshot-every", type=int, default=10)
     p.add_argument("--pool-size", type=int, default=20)
     p.add_argument("--eval-every", type=int, default=25)
