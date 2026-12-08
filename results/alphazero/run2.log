@@ -1,0 +1,11 @@
+iter 0: policy vs champion 26.2% (22.2%-30.8%, 400 games, mix 0.00)
+iter 0: az(32) vs champion 38.5% (33.9%-43.4%, 400 games, mix 1.00)
+iter 1: 400 games, 14744 positions (buffer 14744), vs champion in self-play 30.1% of 93; unseen: policy 1.892 value 0.621 result-mse 1.000; train: policy 1.624 value 0.494; play 229s train 1s
+iter 2: 400 games, 14673 positions (buffer 29417), vs champion in self-play 25.8% of 97; unseen: policy 1.600 value 0.391 result-mse 0.790; train: policy 1.499 value 0.262; play 229s train 2s
+iter 3: 400 games, 14241 positions (buffer 43658), vs champion in self-play 17.8% of 107; unseen: policy 1.592 value 0.275 result-mse 0.698; train: policy 1.473 value 0.180; play 5836s train 2s
+iter 4: 400 games, 14719 positions (buffer 58377), vs champion in self-play 15.8% of 101; unseen: policy 1.591 value 0.233 result-mse 0.646; train: policy 1.481 value 0.154; play 227s train 2s
+iter 5: 400 games, 14785 positions (buffer 73162), vs champion in self-play 22.1% of 104; unseen: policy 1.602 value 0.232 result-mse 0.670; train: policy 1.488 value 0.143; play 226s train 1s
+iter 5: policy vs champion 16.5% (13.2%-20.5%, 400 games, mix 0.00)
+iter 5: az(32) vs champion 27.0% (22.9%-31.6%, 400 games, mix 0.92)
+iter 6: 400 games, 14550 positions (buffer 87712), vs champion in self-play 15.2% of 105; unseen: policy 1.619 value 0.212 result-mse 0.640; train: policy 1.495 value 0.136; play 225s train 2s
+iter 7: 400 games, 14978 positions (buffer 102690), vs champion in self-play 17.0% of 94; unseen: policy 1.597 value 0.230 result-mse 0.671; train: policy 1.514 value 0.135; play 230s train 2s
