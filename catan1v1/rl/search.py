@@ -17,7 +17,7 @@ import torch
 from ..fast import vec
 from . import gpu
 
-SCRATCH_BASE = 1 << 18
+SCRATCH_BASE = 1 << 17
 
 
 @torch.no_grad()
@@ -30,7 +30,9 @@ def _value(net, env, ids, players):
 
 
 @torch.no_grad()
-def search(net, env, roots: np.ndarray, k: int = 8, c: int = 16, depth: int = 40, temp: float = 0.0):
+def search(
+    net, env, roots: np.ndarray, k: int = 8, c: int = 16, depth: int = 40, temp: float = 0.0, return_q: bool = False
+):
     """Return the chosen action for each root game id (all must be at a decision)."""
     obs, mask, dec = env.observe(roots)
     o = torch.from_numpy(obs).to(gpu.DEV)
@@ -85,7 +87,8 @@ def search(net, env, roots: np.ndarray, k: int = 8, c: int = 16, depth: int = 40
         score[live] = _value(net, env, scratch[live], me[live])
     q = score.reshape(B, kk, c).mean(-1)
     q[~valid] = -9.0
-    return cand[np.arange(B), q.argmax(1)]
+    best = cand[np.arange(B), q.argmax(1)]
+    return (best, cand, q) if return_q else best
 
 
 def search_match(
@@ -157,7 +160,120 @@ class SearchBot:
         return index_to_action(a if a in idx else idx[0])
 
 
+def expert_iteration(a) -> None:
+    """Search plays both seats; the net learns the search's move and the game result (expert iteration)."""
+    import time
+
+    from torch import nn
+
+    torch.backends.cuda.matmul.allow_tf32 = True
+    net = gpu.load(a.init).to(gpu.DEV).eval()
+    opt = torch.optim.AdamW(net.parameters(), lr=a.lr, weight_decay=1e-4)
+    env = vec.VecEnv(a.envs, rules=gpu.RULES, jv=True, seed=a.seed, base=gpu.TRAIN_BASE)
+    cap = a.buffer
+    OB = np.zeros((cap, vec.OBS_SIZE), np.float16)
+    MK = np.zeros((cap, vec.NUM_ACTIONS), bool)
+    AC = np.zeros(cap, np.int64)
+    Z = np.zeros(cap, np.float32)
+    size = head = 0
+    champ = ("heur", gpu.champion_params())
+    t0 = time.time()
+    best = -1.0
+    for it in range(1, a.iters + 1):
+        if time.time() - t0 > a.hours * 3600:
+            break
+        env.reset()
+        t_it = time.time()
+        g_obs, g_mask, g_act, g_dec, g_id = [], [], [], [], []
+        active = np.ones(a.envs, bool)
+        winners = np.full(a.envs, 2)
+        while active.any():
+            ids = env.all[active]
+            obs, mask, dec = env.observe(ids)
+            acts = search(net, env, ids, a.k, a.c, a.depth)
+            g_obs.append(obs.astype(np.float16))
+            g_mask.append(mask.astype(bool))
+            g_act.append(acts.copy())
+            g_dec.append(dec.copy())
+            g_id.append(ids.copy())
+            out = env.step(ids, acts)
+            assert (out != -2).all(), "illegal action"
+            fin = out >= 0
+            winners[ids[fin] - gpu.TRAIN_BASE] = out[fin]
+            active[ids[fin] - gpu.TRAIN_BASE] = False
+        obs = np.concatenate(g_obs)
+        mask = np.concatenate(g_mask)
+        acts = np.concatenate(g_act)
+        dec = np.concatenate(g_dec)
+        w = winners[np.concatenate(g_id) - gpu.TRAIN_BASE]
+        z = np.where(w == 2, 0.0, np.where(w == dec, 1.0, -1.0)).astype(np.float32)
+        n = len(obs)
+        at = (head + np.arange(n)) % cap
+        OB[at], MK[at], AC[at], Z[at] = obs, mask, acts, z
+        head = (head + n) % cap
+        size = min(cap, size + n)
+        t_play = time.time() - t_it
+        net.train()
+        stats = []
+        for _ in range(int(a.reuse * n / a.batch)):
+            b = np.random.randint(0, size, a.batch)
+            o = torch.from_numpy(OB[b]).to(gpu.DEV).float()
+            m = torch.from_numpy(MK[b]).to(gpu.DEV)
+            y = torch.from_numpy(AC[b]).to(gpu.DEV)
+            zz = torch.from_numpy(Z[b]).to(gpu.DEV)
+            with torch.autocast(gpu.DEV.type, dtype=torch.float16, enabled=gpu.DEV.type == "cuda"):
+                logits, v = net(o, m)
+            lp = nn.functional.cross_entropy(logits.float(), y)
+            lv = ((v.float() - zz) ** 2).mean()
+            loss = lp + a.vf * lv
+            if not torch.isfinite(loss):
+                continue
+            opt.zero_grad(set_to_none=True)
+            loss.backward()
+            nn.utils.clip_grad_norm_(net.parameters(), 1.0)
+            opt.step()
+            stats.append((lp.item(), lv.item(), (logits.argmax(-1) == y).float().mean().item()))
+        net.eval()
+        lp_, lv_, acc_ = np.mean(stats, 0) if stats else (np.nan,) * 3
+        el = (time.time() - t0) / 60
+        print(
+            f"iter {it} {el:.0f}m: {a.envs} games, {n} positions in {t_play:.0f}s, buffer {size}, "
+            f"policy-ce {lp_:.3f} agree {acc_:.3f} value-mse {lv_:.3f}",
+            flush=True,
+        )
+        gpu.save(net, a.out)
+        if it % a.eval_every == 0:
+            r = gpu.match(("net", net, True), champ, 2000, seed=1234)
+            print(f"eval iter {it}: plain net vs champion {gpu.fmt(r)}", flush=True)
+            if r["rate"] > best:
+                best = r["rate"]
+                gpu.save(net, a.out.replace(".pt", "_best.pt"))
+            gpu.save(net, a.out.replace(".pt", f"_it{it}.pt"))
+            gpu.export_npz(net, a.out.replace(".pt", f"_it{it}.npz"))
+
+
 def main(argv=None) -> None:
+    import sys
+
+    argv = sys.argv[1:] if argv is None else argv
+    if argv and argv[0] == "exit":
+        ap = argparse.ArgumentParser(prog="python -m catan1v1.rl.search exit")
+        ap.add_argument("--init", required=True)
+        ap.add_argument("--out", default="models/exit.pt")
+        ap.add_argument("--envs", type=int, default=512)
+        ap.add_argument("--k", type=int, default=3)
+        ap.add_argument("--c", type=int, default=32)
+        ap.add_argument("--depth", type=int, default=10)
+        ap.add_argument("--lr", type=float, default=5e-5)
+        ap.add_argument("--vf", type=float, default=0.5)
+        ap.add_argument("--batch", type=int, default=1024)
+        ap.add_argument("--reuse", type=float, default=4.0, help="training samples per new position")
+        ap.add_argument("--buffer", type=int, default=1_000_000)
+        ap.add_argument("--iters", type=int, default=10_000)
+        ap.add_argument("--hours", type=float, default=10.0)
+        ap.add_argument("--eval-every", type=int, default=2)
+        ap.add_argument("--seed", type=int, default=0)
+        return expert_iteration(ap.parse_args(argv[1:]))
     ap = argparse.ArgumentParser(prog="python -m catan1v1.rl.search")
     ap.add_argument("--model", required=True)
     ap.add_argument("--games", type=int, default=400)
