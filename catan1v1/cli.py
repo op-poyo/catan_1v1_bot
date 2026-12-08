@@ -11,7 +11,7 @@ from .simulate import match, win_rate_interval
 
 
 def _bot(name: str, think: float, seed: int, model: str | None = None):
-    if name == "rl":
+    if name in ("rl", "az"):
         return make_bot(name, path=model)
     if name == "mcts":
         return make_bot(name, time_limit=think, seed=seed)

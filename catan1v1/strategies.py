@@ -7,7 +7,9 @@ drives the Python ``HeuristicBot`` and the C simulator (``catan1v1.fast``).
 
 from __future__ import annotations
 
+import json
 import math
+import os
 import random
 from dataclasses import asdict
 
@@ -121,3 +123,20 @@ def to_params(d: dict) -> list:
     from . import fast
 
     return fast.params(to_weights(d), d["accept_margin"], int(round(d["max_proposals"])), d["allow_trades"] > 0.5)
+
+
+CHAMPION_PATH = os.path.join(os.path.dirname(__file__), "..", "results", "overnight", "champion.json")
+
+
+def champion() -> dict:
+    """The overnight search's best strategy (falls back to the baseline if the file is missing)."""
+    if not os.path.exists(CHAMPION_PATH):
+        return baseline()
+    with open(CHAMPION_PATH) as f:
+        return {k: float(v) for k, v in json.load(f)["params"].items()}
+
+
+def champion_bot() -> HeuristicBot:
+    bot = to_bot(champion())
+    bot.name = "champion"
+    return bot
