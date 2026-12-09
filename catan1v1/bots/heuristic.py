@@ -51,7 +51,24 @@ class HeuristicBot(Bot):
         if ph == Phase.SETUP_SETTLEMENT:
             prod = production(state, p, ignore_robber=True)
             spots = state.settlement_spots(p, setup=True)
-            return Action(A.PLACE_SETTLEMENT, max(spots, key=lambda v: vertex_value(state, v, prod, self.w)))
+            owned = sum(1 for x in state.vertex_owner if x == p)
+
+            if owned or self.w.pair_planning <= 0:
+                return Action(A.PLACE_SETTLEMENT, max(spots, key=lambda v: vertex_value(state, v, prod, self.w)))
+            # First pick: find the best pair (each member scored with the other's
+            # production in place), then play the stronger member now.
+            best_pair, bij = -1e18, (spots[0], spots[min(1, len(spots) - 1)])
+            for i, v1 in enumerate(spots):
+                for v2 in spots[i + 1 :]:
+                    if T.vertex_distance[v1][v2] < 2:
+                        continue
+                    prod1 = [prod[r] + state.board.vertex_pips[v1][r] for r in range(5)]
+                    prod2 = [prod[r] + state.board.vertex_pips[v2][r] for r in range(5)]
+                    x = vertex_value(state, v1, prod2, self.w) + vertex_value(state, v2, prod1, self.w)
+                    if x > best_pair:
+                        best_pair, bij = x, (v1, v2)
+            play = max(bij, key=lambda v: vertex_value(state, v, prod, self.w))
+            return Action(A.PLACE_SETTLEMENT, play)
         if ph == Phase.SETUP_ROAD:
             edges = [e for e in T.vertex_edges[state.last_setup_vertex] if state.edge_owner[e] == -1]
             return Action(A.PLACE_ROAD, best_road(state, p, edges, w=self.w))

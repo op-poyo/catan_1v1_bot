@@ -46,6 +46,7 @@ class Weights:
     monopoly_min: float = 3.0
     extra_road_priority: float = 0.0  # >0: also consider roads while settlement spots are open
     knight_eager: float = 0.0  # >0: play knights before rolling even when not robbed
+    pair_planning: float = 0.0  # >0: joint pair eval of first setup pick (measured weaker than greedy)
 
     def as_vector(self) -> list:
         out = []

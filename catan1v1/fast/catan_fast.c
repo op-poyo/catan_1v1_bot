@@ -13,7 +13,7 @@
 #define NH 19
 #define NV 54
 #define NE 72
-#define NPARAMS 26
+#define NPARAMS 27
 #define ACTION_INTS 13
 
 enum { SETUP_SETTLEMENT, SETUP_ROAD, PRE_ROLL, DISCARD, MOVE_ROBBER, MAIN, ROAD_BUILDING, DECIDE_TRADE, GAME_OVER };
@@ -63,7 +63,7 @@ typedef struct {
 typedef struct {
     double res[5], new_bonus, generic_port, specific_port, port_scarcity, settle_prio, city_prio, road_prio, dev_prio, spot_scale,
         missing_pen, road_decay, robber_self, hand_card, overflow_pen, steal_bonus, mono_min, extra_road,
-        knight_eager, accept_margin, max_props, allow_trades;
+        knight_eager, pair_planning, accept_margin, max_props, allow_trades;
 } Params;
 
 typedef struct {
@@ -967,9 +967,33 @@ static Action decide(const State *s, const Params *w) {
         double prod[5];
         production(s, p, 1, prod);
         n = settlement_spots(s, p, 1, tmp);
+        int owned = 0;
+        for (int v = 0; v < NV; v++) owned += s->vo[v] == p;
         int bv = tmp[0];
-        double best = vertex_value(s, bv, prod, w);
-        for (int i = 1; i < n; i++) {
+        double best = -1e9;
+        if (!owned && w->pair_planning > 0) {
+            /* First pick: find the best pair (sum of values, each member scored with
+             * the other's production in place), then play the stronger member now. */
+            double vals[NV];
+            for (int i = 0; i < n; i++) vals[i] = vertex_value(s, tmp[i], prod, w);
+            double pair_best = -1e9, v1v = 0.0, v2v = 0.0;
+            int bi = 0, bj = 0;
+            for (int i = 0; i < n; i++)
+                for (int j = i + 1; j < n; j++) {
+                    if (DIST[tmp[i]][tmp[j]] < 2) continue;
+                    double prodi[5], prodj[5];
+                    for (int r = 0; r < 5; r++) {
+                        prodi[r] = prod[r] + s->vertex_pips[tmp[i]][r];
+                        prodj[r] = prod[r] + s->vertex_pips[tmp[j]][r];
+                    }
+                    double x = vertex_value(s, tmp[i], prodj, w) + vertex_value(s, tmp[j], prodi, w);
+                    if (x > pair_best) pair_best = x, bi = i, bj = j;
+                }
+            v1v = vals[bi], v2v = vals[bj];
+            bv = v1v >= v2v ? tmp[bi] : tmp[bj];
+            return act0(A_SETTLE, bv, 0);
+        }
+        for (int i = 0; i < n; i++) {
             double x = vertex_value(s, tmp[i], prod, w);
             if (x > best) best = x, bv = tmp[i];
         }
