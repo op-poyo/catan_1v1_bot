@@ -31,6 +31,7 @@ class Weights:
     new_resource_bonus: float = 1.4
     generic_port: float = 1.5
     specific_port: float = 0.35
+    port_scarcity: float = 5.0  # pips-equivalent value of a 2:1 port when you produce none of its resource
     settlement_priority: float = 1.3
     city_priority: float = 1.25
     road_priority: float = 0.9
@@ -68,6 +69,24 @@ class Weights:
 DEFAULT_WEIGHTS = Weights()
 
 
+def island_pips(state: GameState) -> list:
+    """Total pip count per resource over the whole island."""
+    out = [0] * 5
+    b = state.board
+    for h in range(NUM_HEXES):
+        r = b.hex_resource[h]
+        if r != DESERT:
+            out[r] += pips(b.hex_number[h])
+    return out
+
+
+def island_scarcity(state: GameState, resource: int) -> float:
+    """How scarce ``resource`` is on this island: 1 at average, >1 in a drought, <1 when abundant."""
+    ip = island_pips(state)
+    mean = sum(ip) / 5.0
+    return min(2.0, max(0.5, mean / max(1.0, float(ip[resource]))))
+
+
 def production(state: GameState, p: int, ignore_robber: bool = False) -> list:
     """Expected pips per resource (out of 36) for player ``p``."""
     prod = [0.0] * 5
@@ -96,7 +115,12 @@ def vertex_value(state: GameState, v: int, prod, w: Weights = DEFAULT_WEIGHTS) -
     if port == GENERIC_PORT:
         score += w.generic_port
     elif port >= 0:
-        score += w.specific_port * (prod[port] + vp[port])
+        # A 2:1 port both dumps surplus production and insures against a drought
+        # of its resource. The insurance scales with how rare the resource is on
+        # this island and how little of it the player already produces.
+        total = sum(prod)
+        insurance = w.port_scarcity * island_scarcity(state, port) * total / ((1.0 + prod[port]) * 20.0)
+        score += w.specific_port * (prod[port] + vp[port] + insurance)
     return score
 
 

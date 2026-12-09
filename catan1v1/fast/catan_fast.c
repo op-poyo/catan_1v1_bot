@@ -13,7 +13,7 @@
 #define NH 19
 #define NV 54
 #define NE 72
-#define NPARAMS 25
+#define NPARAMS 26
 #define ACTION_INTS 13
 
 enum { SETUP_SETTLEMENT, SETUP_ROAD, PRE_ROLL, DISCARD, MOVE_ROBBER, MAIN, ROAD_BUILDING, DECIDE_TRADE, GAME_OVER };
@@ -61,7 +61,7 @@ typedef struct {
 } Action;
 
 typedef struct {
-    double res[5], new_bonus, generic_port, specific_port, settle_prio, city_prio, road_prio, dev_prio, spot_scale,
+    double res[5], new_bonus, generic_port, specific_port, port_scarcity, settle_prio, city_prio, road_prio, dev_prio, spot_scale,
         missing_pen, road_decay, robber_self, hand_card, overflow_pen, steal_bonus, mono_min, extra_road,
         knight_eager, accept_margin, max_props, allow_trades;
 } Params;
@@ -581,6 +581,17 @@ static void production(const State *s, int p, int ignore_robber, double *prod) {
     }
 }
 
+static double island_scarcity(const State *s, int resource) {
+    int ip[5] = {0};
+    double mean = 0.0;
+    for (int h = 0; h < NH; h++)
+        if (s->hex_res[h] != DESERT) ip[s->hex_res[h]] += pips(s->hex_num[h]);
+    for (int r = 0; r < 5; r++) mean += ip[r];
+    mean /= 5.0;
+    double m = mean / (ip[resource] > 1 ? ip[resource] : 1.0);
+    return m < 0.5 ? 0.5 : m > 2.0 ? 2.0 : m;
+}
+
 static double vertex_value(const State *s, int v, const double *prod, const Params *w) {
     const int *vp = s->vertex_pips[v];
     double score = 0.0;
@@ -591,7 +602,12 @@ static double vertex_value(const State *s, int v, const double *prod, const Para
         }
     int port = s->vertex_port[v];
     if (port == GENERIC_PORT) score += w->generic_port;
-    else if (port >= 0) score += w->specific_port * (prod[port] + vp[port]);
+    else if (port >= 0) {
+        double total = 0.0;
+        for (int r = 0; r < 5; r++) total += prod[r];
+        double insurance = w->port_scarcity * island_scarcity(s, port) * total / ((1.0 + prod[port]) * 20.0);
+        score += w->specific_port * (prod[port] + vp[port] + insurance);
+    }
     return score;
 }
 
