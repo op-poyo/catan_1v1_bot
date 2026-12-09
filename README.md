@@ -36,6 +36,51 @@ catan1v1 bench heuristic heuristic --rules standard
 
 Seats alternate between games so neither bot always moves first.
 
+## Live advice on Colonist.io
+
+A Chrome extension shows our strongest network's suggested move while you play a 1v1 game on
+[Colonist.io](https://colonist.io): the top moves, a win estimate and a mini map with the move highlighted.
+It only reads the game data Colonist sends to your browser; it never makes moves for you.
+
+The model is `models/hex2_u425.pt` (a board-graph network trained by self-play; it beat jvstokes's released network
+in about 41% of 1,000 games). It was trained without player trades, so it gives no advice on trade offers.
+
+**Use it only in private games with people who know about it.** Assistance tools in games against other people
+are likely against Colonist's terms even in private rooms, and could get your account banned.
+
+### Setup (once)
+
+Needs Python 3.10+, a C++17 compiler (Linux or macOS; on Windows use WSL) and Chrome.
+
+```bash
+git clone https://github.com/op-poyo/catan_1v1_bot.git catan-1v1-bot
+git clone https://github.com/jvstokes/catan.git jvstokes-catan    # next to catan-1v1-bot: its game engine is used
+bash jvstokes-catan/engine/build.sh                               # builds jvstokes-catan/engine/libcatan.so
+cd catan-1v1-bot
+pip install -e ".[colonist]" numpy                                # or: uv pip install -e ".[colonist]" numpy
+```
+
+If `jvstokes-catan` is elsewhere, set `JVSTOKES_DIR=/path/to/jvstokes-catan`.
+
+Then load the extension: open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick
+the `extension/colonist` folder.
+
+### Each game
+
+1. Start the local helper and leave it running (it listens on `127.0.0.1:8765` only):
+
+   ```bash
+   python -m catan1v1.colonist.server            # --model path/to/other.pt to try another checkpoint
+   ```
+
+2. Open or reload the Colonist game tab. The advisor panel appears top right; drag it by its title, `–` hides it.
+
+Room settings that match the training rules: 2 players, base map, **15 VP**, **discard limit 9**, balanced dice,
+friendly robber. The panel warns when the room differs. Other settings still work, but the advice is less reliable.
+
+The panel covers setup, rolling, building, bank and port trades, dev cards, the robber, discards and Road Building.
+The opponent's hidden dev cards are filled in with the most common cards left in the deck.
+
 ## Rules
 
 Rules live in `catan1v1/rules.py` as a frozen `Rules` dataclass with two presets:
@@ -106,6 +151,8 @@ catan1v1/
   server/         FastAPI app and static web UI
   simulate.py     bot-vs-bot matches
   cli.py          `catan1v1 serve|bench`
+  colonist/       live Colonist.io advisor: protocol decoding, state conversion, local helper
+extension/colonist/  Chrome extension for the advisor panel
 tests/
 ```
 

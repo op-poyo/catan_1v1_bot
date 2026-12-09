@@ -1,0 +1,12 @@
+{
+  "manifest_version": 3,
+  "name": "Catan 1v1 advisor for Colonist",
+  "version": "0.1.0",
+  "description": "Shows the catan-1v1-bot model's suggested move on Colonist.io. Listens only; never sends game actions.",
+  "host_permissions": ["http://127.0.0.1:8765/*"],
+  "background": {"service_worker": "background.js"},
+  "content_scripts": [
+    {"matches": ["https://colonist.io/*"], "js": ["page.js"], "world": "MAIN", "run_at": "document_start"},
+    {"matches": ["https://colonist.io/*"], "js": ["content.js"], "run_at": "document_start"}
+  ]
+}

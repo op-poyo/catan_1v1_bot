@@ -17,6 +17,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=8", "httpx>=0.27", "ruff>=0.5"]
 rl = ["torch>=2.2"]
+colonist = ["torch>=2.2", "msgpack>=1.0"]
 
 [project.scripts]
 catan1v1 = "catan1v1.cli:main"
