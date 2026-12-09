@@ -80,6 +80,10 @@ friendly robber. The panel warns when the room differs. Other settings still wor
 
 The panel covers setup, rolling, building, bank and port trades, dev cards, the robber, discards and Road Building.
 The opponent's hidden dev cards are filled in with the most common cards left in the deck.
+All of these, plus the end of the game, have been checked in a full live game against a Colonist bot.
+
+To debug, set `CATAN_ADVISOR_TRACE=advice.jsonl` before starting the helper: it appends each update's phase,
+errors and top moves (no game data) to that file.
 
 ## Rules
 

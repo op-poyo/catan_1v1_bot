@@ -8,6 +8,8 @@ from __future__ import annotations
 
 import argparse
 import base64
+import json
+import os
 import threading
 
 import uvicorn
@@ -27,6 +29,7 @@ def create_app(model: str = DEFAULT_MODEL) -> FastAPI:
     adv = Advisor(model)
     game = ColonistGame()
     lock = threading.Lock()
+    trace = os.environ.get("CATAN_ADVISOR_TRACE")  # optional: append one line of advice per update (no game data)
     last: dict = {"ok": False, "error": "waiting for a Colonist game (open or reload the game tab)"}
 
     @app.post("/frames")
@@ -46,6 +49,15 @@ def create_app(model: str = DEFAULT_MODEL) -> FastAPI:
                         last["svg"] = render(game, (last.get("moves") or [None])[0])
                     except Exception as e:  # the panel still works without the map
                         last["svg_error"] = str(e)
+                if trace:
+                    with open(trace, "a") as f:
+                        keep = ("ok", "error", "win", "my_turn", "legal_mismatch", "svg_error")
+                        row = {k: last.get(k) for k in keep}
+                        gs = game.gs or {}
+                        cs, ps = gs.get("currentState", {}), gs.get("playerStates", {})
+                        row["state"] = [cs.get("turnState"), {c: ps[c].get("actionState") for c in ps}]
+                        row["moves"] = [(m["text"], m["p"]) for m in last.get("moves", [])[:3]]
+                        f.write(json.dumps(row) + "\n")
             return last
 
     @app.get("/health")

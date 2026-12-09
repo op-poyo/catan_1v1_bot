@@ -304,13 +304,17 @@ class ColonistGame:
             for c in self._devs(col)[1]:
                 if c in DEV:
                     played[self.seat(col), DEV[c]] += 1
+        me, op = self.seat(self.me), self.seat(self.opp)
+        resolving = None
         if self.special:  # the card being resolved: treat it as still in hand so the model picks its resources
             q, k = self.seat(self.turn_col), D.YOP if self.special == "yop" else D.MONO
             if played[q, k] > 0:
                 played[q, k] -= 1
-                dev[q][k] += 1
-        me, op = self.seat(self.me), self.seat(self.opp)
+            dev[q][k] += 1
+            resolving = (q, k)
         pool = D.DEV_DECK - dev[me] - dev_new[me] - played[0] - played[1]
+        if resolving and resolving[0] == op:
+            pool[resolving[1]] = max(0, pool[resolving[1]] - 1)
         hidden = len(self._devs(self.opp)[0])
         hidden_new = 0
         if self.turn_col == self.opp:
@@ -354,7 +358,7 @@ class ColonistGame:
             ]
             st["last_settle"] = lone[0] if len(lone) == 1 else -1
         start_used = len(self._turn_start.get(self.turn_col, ([], []))[1])
-        st["dev_played"] = int(len(self._devs(self.turn_col)[1]) - bool(self.special) > start_used)
+        st["dev_played"] = 0 if self.special else int(len(self._devs(self.turn_col)[1]) > start_used)
         st["free_roads"] = self.free_roads
         rolled = bool(gs.get("diceState", {}).get("diceThrown"))
         st["ret_phase"] = D.P_MAIN if rolled else D.P_PRE_ROLL
