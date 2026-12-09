@@ -52,7 +52,7 @@ def save(net, path: str, extra: dict | None = None) -> None:
 
 
 def load(path: str) -> HexNet:
-    ck = torch.load(path, map_location="cpu", weights_only=True)
+    ck = torch.load(path, map_location="cpu", weights_only=False)  # our own checkpoints (meta has numpy scalars)
     net = make(**ck["cfg"])
     net.load_state_dict(ck["state_dict"])
     return net.to(DEV)
@@ -74,7 +74,70 @@ def act(net, obs: np.ndarray, mask: np.ndarray, greedy: bool = False):
     return a.int().cpu().numpy(), lp, v, o, m, a
 
 
-def evaluate(net, opp: str, games: int, seed: int = 0, jv_net=None) -> dict:
+class Search:
+    """Rollout search in jvstokes's engine: try the net's top ``k`` moves, each over ``c`` determinized
+    continuations of ``depth`` sampled net moves (common random numbers across candidates), then score
+    with game results or the value head, from the root player's view."""
+
+    def __init__(self, net, roots: int, k: int = 3, c: int = 16, depth: int = 10, seed: int = 0):
+        self.net, self.R, self.k, self.c, self.depth = net, roots, k, c, depth
+        self.env = E.VecEnv(roots * k * c, seed=seed, threads=8)
+        self.calls = 0
+
+    @torch.no_grad()
+    def __call__(self, src, idx: np.ndarray) -> np.ndarray:
+        R = self.R
+        idx = np.asarray(idx)
+        out = np.zeros(len(idx), np.int32)
+        for s0 in range(0, len(idx), R):
+            out[s0 : s0 + R] = self._batch(src, idx[s0 : s0 + R])
+        return out
+
+    def _batch(self, src, idx):
+        k, c, R = self.k, self.c, self.R
+        B = len(idx)
+        mask = src.mask[idx].astype(bool)
+        o = torch.from_numpy(src.obs[idx]).to(DEV)
+        lg, _ = forward(self.net, o, torch.from_numpy(mask).to(DEV))
+        cand = lg.topk(k, -1).indices.cpu().numpy()
+        valid = np.arange(k)[None, :] < mask.sum(1)[:, None]
+        cand = np.where(valid, cand, cand[:, :1])
+        pad = np.concatenate([np.arange(B), np.zeros(R - B, np.int64)])
+        S = src.get_flat_states(idx[pad])
+        root = src.player[idx[pad]].astype(np.int64)
+        n = R * k * c
+        self.calls += 1
+        rb = np.repeat(np.arange(R), k * c)
+        rc = np.tile(np.arange(c), R * k)
+        seeds = (self.calls * 1_000_003 + rb * 977 + rc).astype(np.uint64)
+        self.env.set_states(np.arange(n, dtype=np.int32), np.repeat(S, k * c, 0), seeds, np.repeat(root, k * c))
+        a0 = np.repeat(cand[pad], c, axis=1).reshape(-1)
+        rp = np.repeat(root, k * c)
+        val = np.full(n, np.nan, np.float32)
+
+        def finish(done, info):
+            new = (done > 0) & np.isnan(val)
+            w = info[:, 0]
+            val[new] = np.where(w[new] == rp[new], 1.0, np.where((w[new] == 0) | (w[new] == 1), -1.0, 0.0))
+
+        _, _, _, done, info = self.env.step(a0)
+        finish(done, info)
+        for _ in range(self.depth):
+            a = act(self.net, self.env.obs, self.env.mask)[0]
+            _, _, _, done, info = self.env.step(a)
+            finish(done, info)
+        left = np.isnan(val)
+        if left.any():
+            m = torch.from_numpy(self.env.mask).to(DEV).bool()
+            _, v = forward(self.net, torch.from_numpy(self.env.obs).to(DEV), m)
+            v = v.cpu().numpy()
+            val[left] = np.where(self.env.player[left] == rp[left], v[left], -v[left])
+        q = val.reshape(R, k, c).mean(2)[:B]
+        q = np.where(valid, q, -np.inf)
+        return cand[np.arange(B), q.argmax(1)]
+
+
+def evaluate(net, opp: str, games: int, seed: int = 0, jv_net=None, search: Search | None = None) -> dict:
     """Greedy ``net`` vs ``opp`` ('champ' or 'jv'); one game per env, seats alternate by env."""
     ar = jv_arena.Arena(games, seed=10_000 + seed, threads=8, base=EVAL_ARENA_BASE)
     seat = np.arange(games) % 2
@@ -87,7 +150,7 @@ def evaluate(net, opp: str, games: int, seed: int = 0, jv_net=None) -> dict:
         acts = np.zeros(games, np.int32)
         i = np.flatnonzero(mine)
         if len(i):
-            acts[i] = act(net, ar.jv_obs[i], ar.jv_mask[i], greedy=True)[0]
+            acts[i] = search(ar.env, i) if search else act(net, ar.jv_obs[i], ar.jv_mask[i], greedy=True)[0]
         o = np.flatnonzero(~mine)
         if len(o):
             if opp == "champ":
@@ -264,7 +327,7 @@ def train(args) -> None:
             rc = evaluate(net, "champ", args.eval_games, seed=update)
             rj = evaluate(net, "jv", args.eval_games, seed=update, jv_net=jv_net)
             emit(f"eval upd {update}: vs champion {fmt(rc)} | vs jvstokes {fmt(rj)}")
-            meta = {"update": update, "vs_champion": rc["rate"], "vs_jv": rj["rate"]}
+            meta = {"update": update, "vs_champion": float(rc["rate"]), "vs_jv": float(rj["rate"])}
             save(net, args.out, meta)
             save(net, os.path.splitext(args.out)[0] + f"_u{update}.pt", meta)
             if rj["rate"] + 0.1 * rc["rate"] > best:
@@ -310,11 +373,19 @@ def main(argv=None) -> None:
     e.add_argument("--model", required=True)
     e.add_argument("--games", type=int, default=1000)
     e.add_argument("--seed", type=int, default=0)
+    e.add_argument("--search", help="k,c,depth for rollout search (default: plain greedy net)")
+    e.add_argument("--opp", default="champ,jv")
     a = ap.parse_args(argv)
     if a.cmd == "eval":
-        net = load(a.model)
-        print("vs champion", fmt(evaluate(net, "champ", a.games, a.seed)))
-        print("vs jvstokes", fmt(evaluate(net, "jv", a.games, a.seed, _JVNet().eval())))
+        net = load(a.model).eval()
+        sr = None
+        if a.search:
+            k, c, depth = map(int, a.search.split(","))
+            sr = Search(net, min(a.games, 256), k, c, depth, seed=a.seed)
+        for o in a.opp.split(","):
+            t = time.time()
+            r = evaluate(net, o, a.games, a.seed, _JVNet().eval() if o == "jv" else None, sr)
+            print(f"vs {o}", fmt(r), f"{time.time() - t:.0f}s", flush=True)
         return
     train(a)
 
