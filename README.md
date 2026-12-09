@@ -36,6 +36,11 @@ catan1v1 bench heuristic heuristic --rules standard
 
 Seats alternate between games so neither bot always moves first.
 
+Measured strength (pure Python, about 1 ms per MCTS iteration, so 0.3 s think time is ~260 iterations and
+1.0 s is ~870): at 400 iterations MCTS wins 62% of games against the heuristic (15/24, seats alternating);
+at 100 iterations it's about even. It searches every decision, including setup, discards and trades.
+Rollouts deeper than the default 2 turns score worse, not better.
+
 ## Live advice on Colonist.io
 
 A Chrome extension shows our strongest network's suggested move while you play a 1v1 game on

@@ -13,12 +13,11 @@ import random
 import time
 
 from ..game import Action, GameState, Phase
-from ..game import ActionType as A
 from .analysis import win_probability
 from .base import Bot
 from .heuristic import HeuristicBot
 
-_HEURISTIC_PHASES = (Phase.SETUP_SETTLEMENT, Phase.SETUP_ROAD, Phase.DISCARD, Phase.DECIDE_TRADE)
+_HEURISTIC_PHASES: tuple = ()  # every phase is searched; the heuristic is only the rollout policy
 
 
 class _Node:
@@ -45,7 +44,7 @@ class MCTSBot(Bot):
         exploration: float = 1.0,
         prior_weight: float = 0.5,
         seed: int | None = None,
-        search_setup: bool = False,
+        search_setup: bool = True,
     ) -> None:
         self.time_limit = time_limit
         self.iterations = iterations
@@ -61,7 +60,7 @@ class MCTSBot(Bot):
 
     @staticmethod
     def _actions(state: GameState) -> list:
-        return [a for a in state.legal_actions() if a.kind != A.PROPOSE_TRADE]
+        return list(state.legal_actions())
 
     def decide(self, state: GameState) -> Action:
         if state.phase in _HEURISTIC_PHASES and not (
@@ -73,11 +72,6 @@ class MCTSBot(Bot):
             best = actions[0]
         else:
             best = self._search(state, actions)
-        if best.kind == A.END_TURN:
-            # Before ending the turn, try a 1v1 trade toward our build goal.
-            prop = self.heuristic.suggest_trade(state, state.current)
-            if prop is not None:
-                return prop
         return best
 
     def _search(self, root_state: GameState, root_actions: list) -> Action:
@@ -144,10 +138,10 @@ class MCTSBot(Bot):
             for a, pr in zip(acts, priors):
                 ch = node.children.get((player, a))
                 if ch is None or ch.visits == 0:
-                    q, n = 0.5, 0
+                    q, av = 0.5, 1
                 else:
-                    q, n = ch.value / ch.visits, ch.visits
-                u = q + self.c * pr * sqrt_total / (1 + n)
+                    q, av = ch.value / ch.visits, ch.avail
+                u = q + self.c * pr * sqrt_total / av
                 if u > best_u:
                     best_a, best_u = a, u
             ch = node.children.get((player, best_a))
