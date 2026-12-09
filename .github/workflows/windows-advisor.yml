@@ -1,0 +1,75 @@
+name: Windows advisor exe
+
+on:
+  push:
+    branches: [ai/bench-and-tuning]
+    paths:
+      - "catan1v1/**"
+      - "models/hex2_u425.pt"
+      - "packaging/**"
+      - ".github/workflows/windows-advisor.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  JVSTOKES_REF: 8ae3cfc147caf95c16d397a5f42f53ed874917e8
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: jvstokes/catan
+          ref: ${{ env.JVSTOKES_REF }}
+          path: jvstokes-catan
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Build jvstokes engine (MinGW)
+        shell: bash
+        run: |
+          g++ --version
+          g++ -D_USE_MATH_DEFINES -O3 -march=x86-64-v2 -std=c++17 -shared -static \
+            -o jvstokes-catan/engine/catan.dll jvstokes-catan/engine/catan.cpp
+      - name: Install
+        run: |
+          pip install torch --index-url https://download.pytorch.org/whl/cpu
+          pip install numpy fastapi uvicorn msgpack pyinstaller
+          pip install -e .
+      - name: Build exe
+        env:
+          JVSTOKES_DIR: jvstokes-catan
+        run: pyinstaller --noconfirm packaging/colonist_advisor.spec
+      - name: Self-test exe
+        shell: bash
+        run: |
+          dist/catan-colonist-advisor.exe --selftest
+          dist/catan-colonist-advisor.exe &
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:8765/health && break; sleep 2; done
+          curl -sf http://127.0.0.1:8765/health
+          curl -sf -X POST -H "Content-Type: application/json" -d '{"frames": [], "refresh": true}' \
+            http://127.0.0.1:8765/frames
+          taskkill //F //IM catan-colonist-advisor.exe || true
+      - name: Zip
+        shell: bash
+        run: |
+          mkdir out && cp dist/catan-colonist-advisor.exe out/ && cp -r extension/colonist out/extension
+          cp jvstokes-catan/LICENSE out/LICENSE-jvstokes-catan.txt
+          cd out && 7z a ../catan-colonist-advisor-windows.zip .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: catan-colonist-advisor-windows
+          path: catan-colonist-advisor-windows.zip
+      - name: Publish release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view advisor-windows >/dev/null 2>&1 || \
+            gh release create advisor-windows --target "$GITHUB_SHA" --prerelease \
+              --title "Colonist advisor for Windows" --notes "Built from ai/bench-and-tuning by CI."
+          gh release upload advisor-windows catan-colonist-advisor-windows.zip --clobber

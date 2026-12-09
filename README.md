@@ -48,12 +48,25 @@ in about 41% of 1,000 games). It was trained without player trades, so it gives 
 **Use it only in private games with people who know about it.** Assistance tools in games against other people
 are likely against Colonist's terms even in private rooms, and could get your account banned.
 
-### Setup (once)
+### Windows: one download, no install
+
+1. Download `catan-colonist-advisor-windows.zip` from the
+   [advisor-windows release](https://github.com/op-poyo/catan_1v1_bot/releases/tag/advisor-windows) and unzip it.
+2. Load the extension once: open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick
+   the unzipped `extension` folder.
+3. Each game, double-click `catan-colonist-advisor.exe` (Windows may ask you to confirm with
+   **More info → Run anyway**, since the file isn't signed), wait for "Ready", then open or reload the Colonist tab.
+   Close the window to stop it.
+
+The exe bundles Python, the model and jvstokes's engine, and is built and tested on GitHub's Windows machines by
+`.github/workflows/windows-advisor.yml`. The first start takes 10–20 s while it unpacks.
+
+### Setup from source (once)
 
 Needs Python 3.10+, a C++17 compiler (Linux or macOS; on Windows use WSL) and Chrome.
 
 ```bash
-git clone https://github.com/op-poyo/catan_1v1_bot.git catan-1v1-bot
+git clone -b ai/bench-and-tuning https://github.com/op-poyo/catan_1v1_bot.git catan-1v1-bot
 git clone https://github.com/jvstokes/catan.git jvstokes-catan    # next to catan-1v1-bot: its game engine is used
 bash jvstokes-catan/engine/build.sh                               # builds jvstokes-catan/engine/libcatan.so
 cd catan-1v1-bot
@@ -65,7 +78,7 @@ If `jvstokes-catan` is elsewhere, set `JVSTOKES_DIR=/path/to/jvstokes-catan`.
 Then load the extension: open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick
 the `extension/colonist` folder.
 
-### Each game
+### Each game (from source)
 
 1. Start the local helper and leave it running (it listens on `127.0.0.1:8765` only):
 
