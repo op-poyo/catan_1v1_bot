@@ -157,6 +157,20 @@ class Arena:
         mask[:, ok] = jm[:, OURS_TO_JV[ok]]
         return obs, mask
 
+    def heuristic(self, idx: np.ndarray, params: np.ndarray) -> np.ndarray:
+        """Our C heuristic's move (as a jvstokes action) for games ``idx``."""
+        idx = np.asarray(idx)
+        flats, traded = convert(self._states(idx), self.ports[idx])
+        ids = self.ours.all[idx]
+        for k in range(len(idx)):
+            self.ours.set_flat(int(ids[k]), flats[k], traded[k])
+        j = OURS_TO_JV[self.ours.heuristic(ids, params)]
+        jm = self.jv_mask[idx].astype(bool)
+        bad = (j < 0) | ~jm[np.arange(len(idx)), np.maximum(j, 0)]
+        if bad.any():
+            j[bad] = jm[bad].argmax(1)
+        return j.astype(np.int32)
+
     def observe_as(self, idx: np.ndarray, players: np.ndarray) -> np.ndarray:
         self.observe(idx)
         return self.ours.observe_as(self.ours.all[idx], players)
