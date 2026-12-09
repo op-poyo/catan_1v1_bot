@@ -192,6 +192,7 @@ def train(args) -> None:
     N, T = args.envs, args.steps
     ar = jv_arena.Arena(N, seed=args.seed, threads=8)
     champ = champion_params()
+    tnet = load(args.teacher).to(DEV).eval() if teacher and args.teacher else None
     jv_net = _JVNet().eval()
     probs = np.array([args.p_self, args.p_pool, args.p_champ, args.p_jv])
     probs /= probs.sum()
@@ -232,7 +233,7 @@ def train(args) -> None:
             a, lp, v, o, m, at = act(fast, obs, mask)  # full fixed-size batch keeps the compiled graph static
             a, lp, v, o, m, at = a[li], lp[idx], v[idx], o[idx], m[idx], at[idx]
             if teacher:
-                ta = ar.heuristic(li, champ)
+                ta = ar.heuristic(li, champ) if tnet is None else act(tnet, obs[li], mask[li])[0]
                 rnd = rng.random(len(li)) < args.eps
                 acc.append((a == ta).mean())
                 a = ta.copy()
@@ -352,6 +353,7 @@ def main(argv=None) -> None:
         p.add_argument("--batch", type=int, default=4096)
         p.add_argument("--lr", type=float, default=1e-3 if name == "bc" else 2e-4)
         p.add_argument("--eps", type=float, default=0.03, help="random moves mixed into the teacher's games")
+        p.add_argument("--teacher", help="bc: imitate this hexzero net (sampled moves) instead of the champion")
         p.add_argument("--clip", type=float, default=0.2)
         p.add_argument("--vf", type=float, default=0.5)
         p.add_argument("--ent", type=float, default=0.003)
