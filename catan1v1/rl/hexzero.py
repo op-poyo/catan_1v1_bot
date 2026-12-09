@@ -124,6 +124,7 @@ def train(args) -> None:
     teacher = args.cmd == "bc"
     net = load(args.init) if args.init else make(d=args.d, dg=2 * args.d, hid=args.d, blocks=args.blocks)
     opt = torch.optim.Adam(net.parameters(), lr=args.lr, eps=1e-5)
+    scaler = torch.amp.GradScaler(DEV.type, enabled=DEV.type == "cuda")
     rng = np.random.default_rng(args.seed)
     N, T = args.envs, args.steps
     ar = jv_arena.Arena(N, seed=args.seed, threads=8)
@@ -132,6 +133,7 @@ def train(args) -> None:
     probs = np.array([args.p_self, args.p_pool, args.p_champ, args.p_jv])
     probs /= probs.sum()
     pool = [copy.deepcopy(net).eval()]
+    fast = torch.compile(net) if args.compile else net
     opp = rng.choice(4, size=N, p=probs)
     seat = rng.integers(0, 2, size=N)
     OB = torch.zeros((T, N, OBS), dtype=torch.float16, device=DEV)
@@ -163,7 +165,9 @@ def train(args) -> None:
             learner = np.ones(N, bool) if teacher else (opp == SELF) | (dec == seat)
             acts = np.zeros(N, np.int32)
             li = np.flatnonzero(learner)
-            a, lp, v, o, m, at = act(net, obs[li], mask[li])
+            idx = torch.from_numpy(li).to(DEV)
+            a, lp, v, o, m, at = act(fast, obs, mask)  # full fixed-size batch keeps the compiled graph static
+            a, lp, v, o, m, at = a[li], lp[idx], v[idx], o[idx], m[idx], at[idx]
             if teacher:
                 ta = ar.heuristic(li, champ)
                 rnd = rng.random(len(li)) < args.eps
@@ -174,7 +178,6 @@ def train(args) -> None:
                     a[rnd] = (mk * rng.random(mk.shape)).argmax(1)
                 at = torch.from_numpy(ta).to(DEV).long()
             acts[li] = a
-            idx = torch.from_numpy(li).to(DEV)
             OB[t].zero_()
             OB[t, idx] = o.half()
             M[t, idx] = m
@@ -203,7 +206,7 @@ def train(args) -> None:
         # bootstrap: zero-sum, so the non-deciding seat's value is minus the decider's
         with torch.no_grad():
             m = torch.from_numpy(ar.jv_mask).to(DEV).bool()
-            _, vb = forward(net, torch.from_numpy(ar.jv_obs).to(DEV), m)
+            _, vb = forward(fast, torch.from_numpy(ar.jv_obs).to(DEV), m)
         vb = vb.cpu().numpy()
         dec = ar.player.astype(np.int64)
         boot = np.zeros((N, 2), np.float32)
@@ -221,7 +224,7 @@ def train(args) -> None:
             order = torch.randperm(len(flat), device=DEV)
             for i in range(max(1, len(order) // args.batch)):
                 b = order[i * args.batch : (i + 1) * args.batch]
-                logits, v = forward(net, Of[b], Mf[b])
+                logits, v = forward(fast, Of[b], Mf[b])
                 logp = torch.log_softmax(logits, -1)
                 lp = logp.gather(1, Af[b][:, None])[:, 0]
                 vl = ((v - RET[b]) ** 2).mean()
@@ -240,13 +243,15 @@ def train(args) -> None:
                 if not torch.isfinite(loss):
                     continue
                 opt.zero_grad(set_to_none=True)
-                loss.backward()
+                scaler.scale(loss).backward()
+                scaler.unscale_(opt)
                 nn.utils.clip_grad_norm_(net.parameters(), 1.0)
-                opt.step()
+                scaler.step(opt)  # skips the step on fp16 overflow
+                scaler.update()
                 stats.append((pl.item(), vl.item(), ent.item(), kl))
             if not teacher and np.mean([s[3] for s in stats[-8:]]) > args.target_kl:
                 break
-        s = np.mean(stats, 0)
+        s = np.mean(stats, 0) if stats else np.full(4, np.nan)
         el = time.time() - t0
         rates = {NAMES[k]: (np.mean(v[-2000:]) if v else float("nan")) for k, v in recent.items() if k != SELF}
         extra = f"acc vs champion {np.mean(acc):.3f}" if teacher else " ".join(f"{k} {v:.3f}" for k, v in rates.items())
@@ -280,7 +285,7 @@ def main(argv=None) -> None:
         p.add_argument("--hours", type=float, default=1.0)
         p.add_argument("--envs", type=int, default=1024)
         p.add_argument("--steps", type=int, default=64)
-        p.add_argument("--epochs", type=int, default=2 if name == "bc" else 3)
+        p.add_argument("--epochs", type=int, default=2)
         p.add_argument("--batch", type=int, default=4096)
         p.add_argument("--lr", type=float, default=1e-3 if name == "bc" else 2e-4)
         p.add_argument("--eps", type=float, default=0.03, help="random moves mixed into the teacher's games")
@@ -300,6 +305,7 @@ def main(argv=None) -> None:
         p.add_argument("--eval-games", type=int, default=1000)
         p.add_argument("--seed", type=int, default=0)
         p.add_argument("--log")
+        p.add_argument("--compile", type=int, default=0)
     e = sub.add_parser("eval")
     e.add_argument("--model", required=True)
     e.add_argument("--games", type=int, default=1000)
