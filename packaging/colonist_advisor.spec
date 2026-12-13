@@ -13,7 +13,7 @@ datas = [
     (os.path.join(jv, "engine", lib), "jvstokes-catan/engine"),
     (os.path.join(jv, "LICENSE"), "jvstokes-catan"),
 ]
-for f in ("__init__.py", "engine.py", "dcog.py", "vp_belief.py"):
+for f in ("__init__.py", "engine.py", "dcog.py", "vp_belief.py", "search.py"):
     datas.append((os.path.join(jv, "catan", f), "jvstokes-catan/catan"))
 
 a = Analysis(

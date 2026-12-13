@@ -26,7 +26,11 @@ def selftest() -> None:
     g = E.Game(seed=0)
     p, v, jm = adv._scores(g, int(g.decision))
     assert jm.any() and np.isfinite(p).all() and -1 <= v <= 1, (v, jm.sum())
-    print(f"selftest ok: torch {torch.__version__}, {int(jm.sum())} legal moves, value {v:+.2f}")
+    adv.sims = 32
+    sr = adv._search(g, int(g.decision))
+    assert sr["sims"] > 0 and abs(sr["p"].sum() - 1) < 1e-3, sr["sims"]
+    msg = f"torch {torch.__version__}, {int(jm.sum())} legal moves, value {v:+.2f}, search {sr['sims']} sims"
+    print(f"selftest ok: {msg}")
 
 
 def main() -> None:
