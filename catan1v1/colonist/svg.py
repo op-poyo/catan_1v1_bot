@@ -16,7 +16,28 @@ def _corner_xy(c: dict) -> tuple[float, float]:
     return x * S, (y - 1 if c["z"] == 0 else y + 1) * S
 
 
-def render(game: ColonistGame, move: dict | None) -> str:
+def _plan(board: dict, corners: dict, line: list[dict]) -> list[str]:
+    """The search's planned builds as dashed ghost pieces, numbered in order."""
+    out = []
+    for i, m in enumerate(line, 1):
+        if "edge" in m:
+            a, b = board["edge_nodes"][m["edge"]]
+            (x1, y1), (x2, y2) = _corner_xy(corners[str(a)]), _corner_xy(corners[str(b)])
+            x, y = (x1 + x2) / 2, (y1 + y2) / 2
+            out.append(f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" stroke="#80deea" '
+                       f'stroke-width="4" stroke-dasharray="3 3" stroke-linecap="round"/>')  # fmt: skip
+        elif "corner" in m:
+            x, y = _corner_xy(corners[str(m["corner"])])
+            out.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="8" fill="none" stroke="#80deea" stroke-width="2.5" '
+                       f'stroke-dasharray="3 2"/>')  # fmt: skip
+        else:
+            continue
+        out.append(f'<text x="{x + 7:.1f}" y="{y - 6:.1f}" font-size="10" font-weight="bold" fill="#e0f7fa" '
+                   f'stroke="#004d40" stroke-width="0.6">{i}</text>')  # fmt: skip
+    return out
+
+
+def render(game: ColonistGame, move: dict | None, line: list[dict] | None = None) -> str:
     ms = game.gs["mapState"]
     corners = ms["tileCornerStates"]
     out = []
@@ -47,6 +68,7 @@ def render(game: ColonistGame, move: dict | None) -> str:
         col = "#ffeb3b" if hi else PLAYER.get(e["owner"], "#000")
         out.append(f'<line x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" stroke="{col}" '
                    f'stroke-width="{6 if hi else 4}" stroke-linecap="round"/>')  # fmt: skip
+    out += _plan(board, corners, line or [])
     for k, c in corners.items():
         x, y = _corner_xy(c)
         if c.get("owner") is not None and c.get("buildingType"):

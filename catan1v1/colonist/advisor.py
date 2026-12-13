@@ -13,6 +13,43 @@ from .state import RES_NAME, TILE_NAME, ColonistGame, D, Info, Unsupported
 
 DEFAULT_MODEL = os.path.join(os.path.dirname(__file__), "..", "..", "models", "hex2_u425.pt")
 OBS_VERSION = 2
+DEFAULT_SIMS = int(os.environ.get("CATAN_ADVISOR_SIMS", "200"))
+LINE_KINDS = ("build_road", "build_settlement", "build_city")
+
+
+class _Evaluator:
+    """Our net as an evaluator for jvstokes's search (CPU, batched rows)."""
+
+    obs_version = OBS_VERSION
+
+    def __init__(self, net):
+        self.net = net
+
+    @torch.no_grad()
+    def __call__(self, obs, mask, n):
+        lg, v = self.net(torch.from_numpy(np.ascontiguousarray(obs[:n])))
+        return lg.float().numpy(), v.float().numpy()
+
+
+def main_line(tree: dict, player: int, first: int, max_len: int = 8, min_visits: int = 4) -> list[int]:
+    """``player``'s own moves along the most-visited path of one search tree that starts with ``first``
+    (dice nodes follow the likeliest roll)."""
+    par, act, kind, who, vis = (tree[k] for k in ("parent", "action", "kind", "player", "visits"))
+    children: dict[int, list[int]] = {}
+    for k in range(1, len(par)):
+        children.setdefault(int(par[k]), []).append(k)
+    node, out = 0, []
+    while len(out) < max_len and node in children:
+        opts = children[node]
+        if node == 0:
+            opts = [k for k in opts if act[k] == first] or opts
+        nxt = max(opts, key=lambda k: vis[k])
+        if vis[nxt] < min_visits and node != 0:
+            break
+        if kind[node] == 1 and who[node] == player:
+            out.append(int(act[nxt]))
+        node = nxt
+    return out
 
 
 def _pct(v: float) -> int:
@@ -20,12 +57,35 @@ def _pct(v: float) -> int:
 
 
 class Advisor:
-    def __init__(self, model: str = DEFAULT_MODEL, top: int = 4):
+    def __init__(self, model: str = DEFAULT_MODEL, top: int = 4, sims: int = DEFAULT_SIMS):
         ck = torch.load(model, map_location="cpu", weights_only=False)  # our own checkpoint (meta has numpy scalars)
         self.net = HexNet(**ck["cfg"])
         self.net.load_state_dict(ck["state_dict"])
         self.net.eval()
         self.top = top
+        self.sims = sims
+        self._pool = None
+
+    def _search(self, g: E.Game, player: int) -> dict:
+        """jvstokes's search with our net: visit shares, searched value and the main line for ``player``."""
+        from catan import search as S
+
+        if self._pool is None:
+            self._ev = _Evaluator(self.net)
+            self._pool = S.SearchPool(1, S.SearchConfig(sims=self.sims, threads=1, obs_version=OBS_VERSION))
+        pool = self._pool
+        pool.set_root(0, g, player)
+        pool.run(self._ev)
+        r, st = pool.result(0), pool.stats(0)
+        trees = [pool.tree(0, w) for w in range(max(1, int(st["worlds"])))]
+        trees = [t for t in trees if t is not None and len(t["visits"])]
+        best = max(trees, key=lambda t: int(t["visits"][0]), default=None)
+        return {
+            "p": r["policy"].astype(np.float64),
+            "v": float(st["root_search_value"]),
+            "line": main_line(best, player, int(r["action"])) if best is not None else [],
+            "sims": int(st["sims"]),
+        }
 
     @torch.no_grad()
     def _scores(self, g: E.Game, player: int, only: range | None = None):
@@ -55,17 +115,24 @@ class Advisor:
         g = E.Game(seed=0, config=cfg)
         g.set_state(st)
         only = {"yop": range(E.A_YOP, E.A_MONO), "mono": range(E.A_MONO, E.A_ROLL)}.get(game.special)
-        p, v, jm = self._scores(g, int(st["decision"]), only)
+        dec = int(st["decision"])
+        p, v, jm = self._scores(g, dec, only)
+        codec = D.ActionCodec(game.bmap)
+        if self.sims > 0 and only is None and st["phase"] != D.P_DISCARD and jm.sum() > 1:
+            sr = self._search(g, dec)
+            p, v = sr["p"], sr["v"]
+            out["sims"] = sr["sims"]
+            out["line"] = [d for d in (self.describe(game, codec.encode(a), a) for a in sr["line"])
+                           if d["kind"] in LINE_KINDS]  # fmt: skip
         me_decides = out["my_turn"]
         out["win"] = _pct(v if me_decides else -v)
         if st["phase"] == D.P_DISCARD:
-            moves = [self._discard(g, int(st["decision"]), int(st["discard_left"][st["decision"]]))]
+            moves = [self._discard(g, dec, int(st["discard_left"][dec]))]
         else:
             order = np.argsort(-p)[: self.top]
-            codec = D.ActionCodec(game.bmap)
             moves = []
             for a in order:
-                if not jm[a]:
+                if not jm[a] or p[a] <= 0:
                     break
                 j = int(a)
                 moves.append({"p": round(float(p[a]) * 100, 1), **self.describe(game, codec.encode(j), j)})

@@ -48,6 +48,7 @@
     body.innerHTML =
       `<div>${a.win == null ? "" : `<span class="win">${a.win}%</span> win chance`}</div><div class="n">${who}</div>` +
       a.moves.map((m, i) => `<div class="mv${i === 0 ? " top" : ""}">${esc(m.text)}<span class="pct">${m.p}%</span></div>`).join("") +
+      (a.line && a.line.length ? `<div class="n">Plan: ${a.line.map((m, i) => `${i + 1}. ${esc(m.text)}`).join(" · ")}</div>` : "") +
       (a.svg || "") +
       a.warnings.map((w) => `<div class="w">⚠ ${esc(w)}</div>`).join("") +
       (a.legal_mismatch || []).map((w) => `<div class="w">⚠ ${esc(w)}</div>`).join("") +

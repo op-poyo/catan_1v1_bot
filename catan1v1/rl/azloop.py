@@ -1,0 +1,152 @@
+"""Search-guided fine-tuning: our net + jvstokes's search plays games, the net learns what the search concluded.
+
+Each iteration: generate games with search choosing every move (``catan.azero.generate``), train the net
+towards softmax(prior logits + completed Q / tau) and the game result, save, evaluate. Resumes from the last
+finished iteration, so it can be killed and restarted at any point.
+
+  python -m catan1v1.rl.azloop --init models/hex2_u425.pt --dir runs/az1 --iters 30
+"""
+
+from __future__ import annotations
+
+import argparse
+import glob
+import json
+import os
+import time
+
+import numpy as np
+import torch
+from catan import azero as AZ  # noqa: E402  (jvstokes is on sys.path via .jvsearch)
+from catan import distill as DI  # noqa: E402
+
+from . import hexzero as H
+from . import jvsearch as J
+from .gpu import DEV
+
+
+def ckpt(d: str, it: int) -> str:
+    return os.path.join(d, f"net_{it:03d}.pt")
+
+
+def last_iter(d: str) -> int:
+    its = [int(os.path.basename(p)[4:7]) for p in glob.glob(os.path.join(d, "net_*.pt"))]
+    return max(its, default=0)
+
+
+def load_window(d: str, it: int, window: int, lam: float):
+    dirs = [os.path.join(d, f"games_{k:03d}") for k in range(max(1, it - window + 1), it + 1)]
+    a = AZ.load_rows(dirs, [lam])
+    tgt = DI.soft_targets(a["logits"].astype(np.float32), a["q"].astype(np.float64), a["mask"], TAU)
+    return (
+        torch.from_numpy(a["obs"]),
+        torch.from_numpy(a["mask"].astype(bool)),
+        torch.from_numpy(tgt.astype(np.float32)),
+        torch.from_numpy(a[f"G{lam:g}"].astype(np.float32)),
+    )
+
+
+TAU = 0.04
+
+
+def train(net, data, epochs: float, batch: int, lr: float, value_coef: float, seed: int) -> dict:
+    obs, mask, tgt, g = data
+    n = len(g)
+    opt = torch.optim.Adam(net.parameters(), lr=lr, eps=1e-5)
+    scaler = torch.amp.GradScaler(DEV.type, enabled=DEV.type == "cuda")
+    rng = np.random.default_rng(seed)
+    steps = max(1, int(epochs * n / batch))
+    net.train()
+    tot = np.zeros(3)
+    s = 0
+    while s < steps:
+        perm = torch.from_numpy(rng.permutation(n))
+        for b0 in range(0, n - batch + 1, batch):
+            if s >= steps:
+                break
+            j = perm[b0 : b0 + batch]
+            o, m = obs[j].to(DEV, non_blocking=True).float(), mask[j].to(DEV, non_blocking=True)
+            t, z = tgt[j].to(DEV, non_blocking=True), g[j].to(DEV, non_blocking=True)
+            lr_now = lr * min(1.0, (s + 1) / 200)
+            for pg in opt.param_groups:
+                pg["lr"] = lr_now
+            logits, v = H.forward(net, o, m)
+            logp = torch.log_softmax(logits, -1)
+            pol = -(t * logp.clamp(min=-30)).sum(-1).mean()
+            val = ((v - z) ** 2).mean()
+            loss = pol + value_coef * val
+            opt.zero_grad(set_to_none=True)
+            scaler.scale(loss).backward()
+            scaler.unscale_(opt)
+            torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
+            scaler.step(opt)
+            scaler.update()
+            tot += [loss.item(), pol.item(), val.item()]
+            s += 1
+    net.eval()
+    return {"rows": n, "steps": steps, "loss": tot[0] / steps, "pol": tot[1] / steps, "val": tot[2] / steps}
+
+
+def main(argv=None) -> None:
+    ap = argparse.ArgumentParser(prog="python -m catan1v1.rl.azloop")
+    ap.add_argument("--init", default="models/hex2_u425.pt")
+    ap.add_argument("--dir", required=True)
+    ap.add_argument("--iters", type=int, default=30)
+    ap.add_argument("--games", type=int, default=512, help="search games per iteration")
+    ap.add_argument("--sims", type=int, default=256)
+    ap.add_argument("--dets", type=int, default=4)
+    ap.add_argument("--window", type=int, default=3, help="iterations of games kept for training")
+    ap.add_argument("--epochs", type=float, default=2.0)
+    ap.add_argument("--batch", type=int, default=512)
+    ap.add_argument("--lr", type=float, default=1e-4)
+    ap.add_argument("--lam", type=float, default=1.0)
+    ap.add_argument("--value-coef", type=float, default=1.0)
+    ap.add_argument("--eval-games", type=int, default=1000)
+    ap.add_argument("--search-eval-every", type=int, default=5)
+    ap.add_argument("--search-eval-games", type=int, default=200)
+    a = ap.parse_args(argv)
+    os.makedirs(a.dir, exist_ok=True)
+    logf = open(os.path.join(a.dir, "log.txt"), "a")
+
+    def log(s: str) -> None:
+        line = f"[{time.strftime('%Y-%m-%d %H:%M:%S')}] {s}"
+        print(line, flush=True)
+        logf.write(line + "\n")
+        logf.flush()
+
+    start = last_iter(a.dir)
+    net = H.load(ckpt(a.dir, start) if start else a.init).eval()
+    log(f"start at iter {start + 1} ({'resumed' if start else 'init ' + a.init}), args {vars(a)}")
+    jv = None
+    best = json.load(open(os.path.join(a.dir, "best.json"))) if os.path.exists(os.path.join(a.dir, "best.json")) else {}
+    for it in range(start + 1, a.iters + 1):
+        t0 = time.time()
+        gcfg = AZ.GenConfig(sims=a.sims, dets=a.dets, num_envs=min(a.games, 512), search_threads=8, shard_games=a.games)
+        gen = AZ.generate(
+            J.TorchEvaluator(net), a.games, os.path.join(a.dir, f"games_{it:03d}"), gcfg, seed=it, log=log
+        )
+        t1 = time.time()
+        tr = train(net, load_window(a.dir, it, a.window, a.lam), a.epochs, a.batch, a.lr, a.value_coef, it)
+        H.save(net, ckpt(a.dir, it), {"iter": it})
+        t2 = time.time()
+        jv = jv or H._JVNet().eval()
+        r = H.evaluate(net, "jv", a.eval_games, seed=1000 + it, jv_net=jv)
+        msg = (
+            f"iter {it}: gen {gen['games']} games {gen['rows']} rows {gen['sims_per_s']} sims/s [{t1 - t0:.0f}s] | "
+            f"train {tr['rows']} rows loss {tr['loss']:.4f} pol {tr['pol']:.4f} val {tr['val']:.4f} [{t2 - t1:.0f}s] | "
+            f"plain vs jv {H.fmt(r)}"
+        )
+        if it % a.search_eval_every == 0:
+            n = a.search_eval_games
+            rs = J.match(J.search_player(net, n, f"sims={a.sims}"), J.make_player("jv", None, n), n, seed=2000 + it)
+            msg += f" | search{a.sims} vs jv {H.fmt(rs)}"
+        log(msg + f" [{time.time() - t0:.0f}s total]")
+        if r["rate"] > best.get("rate", 0):
+            best = {"iter": it, "rate": float(r["rate"]), "lo": float(r["lo"]), "hi": float(r["hi"])}
+            H.save(net, os.path.join(a.dir, "best.pt"), {"iter": it})
+            json.dump(best, open(os.path.join(a.dir, "best.json"), "w"))
+    log(f"DONE best {best}")
+
+
+if __name__ == "__main__":
+    main()
