@@ -76,3 +76,25 @@ def test_index_to_action_rejects_out_of_range():
     for i in (-1, NUM_ACTIONS):
         with pytest.raises(IndexError):
             index_to_action(i)
+
+
+def test_weights_round_trip_and_tuned_bot_plays(tmp_path):
+    from catan1v1.bots.analysis import DEFAULT_WEIGHTS, Weights
+    from catan1v1.tune import load, perturb, save
+
+    assert Weights.from_vector(DEFAULT_WEIGHTS.as_vector()) == DEFAULT_WEIGHTS
+    import random
+
+    w = perturb(DEFAULT_WEIGHTS, random.Random(0), 0.3)
+    path = tmp_path / "w.json"
+    save(w, str(path))
+    assert load(str(path)) == w
+    res = play_game([HeuristicBot(weights=w), HeuristicBot()], seed=3)
+    assert res.turns > 0
+
+
+def test_parallel_match_matches_serial():
+    serial = match(HeuristicBot(), HeuristicBot(accept_margin=0.0), 4, seed=7)
+    parallel = match(HeuristicBot(), HeuristicBot(accept_margin=0.0), 4, seed=7, workers=2)
+    assert serial[:3] == parallel[:3]
+    assert [r.turns for r in serial[3]] == [r.turns for r in parallel[3]]

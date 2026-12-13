@@ -13,16 +13,15 @@ import random
 import time
 
 from ..game import Action, GameState, Phase
-from ..game import ActionType as A
 from .analysis import win_probability
 from .base import Bot
 from .heuristic import HeuristicBot
 
-_HEURISTIC_PHASES = (Phase.SETUP_SETTLEMENT, Phase.SETUP_ROAD, Phase.DISCARD, Phase.DECIDE_TRADE)
+_HEURISTIC_PHASES: tuple = ()  # every phase is searched; the heuristic is only the rollout policy
 
 
 class _Node:
-    __slots__ = ("children", "visits", "value", "avail", "player")
+    __slots__ = ("children", "visits", "value", "avail", "player", "guess")
 
     def __init__(self, player: int) -> None:
         self.children: dict = {}
@@ -30,6 +29,7 @@ class _Node:
         self.value = 0.0
         self.avail = 1
         self.player = player
+        self.guess = None
 
 
 class MCTSBot(Bot):
@@ -44,7 +44,7 @@ class MCTSBot(Bot):
         exploration: float = 1.0,
         prior_weight: float = 0.5,
         seed: int | None = None,
-        search_setup: bool = False,
+        search_setup: bool = True,
     ) -> None:
         self.time_limit = time_limit
         self.iterations = iterations
@@ -60,7 +60,7 @@ class MCTSBot(Bot):
 
     @staticmethod
     def _actions(state: GameState) -> list:
-        return [a for a in state.legal_actions() if a.kind != A.PROPOSE_TRADE]
+        return list(state.legal_actions())
 
     def decide(self, state: GameState) -> Action:
         if state.phase in _HEURISTIC_PHASES and not (
@@ -72,11 +72,6 @@ class MCTSBot(Bot):
             best = actions[0]
         else:
             best = self._search(state, actions)
-        if best.kind == A.END_TURN:
-            # Before ending the turn, try a 1v1 trade toward our build goal.
-            prop = self.heuristic.suggest_trade(state, state.current)
-            if prop is not None:
-                return prop
         return best
 
     def _search(self, root_state: GameState, root_actions: list) -> Action:
@@ -105,7 +100,7 @@ class MCTSBot(Bot):
         }
         return best
 
-    def prior(self, state: GameState, actions: list) -> list:
+    def prior(self, state: GameState, actions: list, guess: Action | None = None) -> list:
         """Prior over ``actions``: mass ``prior_weight`` on the heuristic's move, rest uniform.
 
         Override (or pass a learned policy) to plug in an RL prior, AlphaZero-style.
@@ -113,7 +108,8 @@ class MCTSBot(Bot):
         n = len(actions)
         if n == 1:
             return [1.0]
-        guess = self.rollout_policy.decide(state)
+        if guess is None:
+            guess = self.rollout_policy.decide(state)
         if guess not in actions:
             return [1.0 / n] * n
         rest = (1.0 - self.prior_weight) / n
@@ -127,7 +123,10 @@ class MCTSBot(Bot):
         while not s.is_over and depth < self.max_tree_depth:
             acts = self._actions(s)
             player = s.decider()
-            priors = self.prior(s, acts)
+            # The heuristic's pick barely changes between samples, so cache it per node.
+            if node.guess is None and len(acts) > 1:
+                node.guess = self.rollout_policy.decide(s)
+            priors = self.prior(s, acts, node.guess)
             total = 0
             for a in acts:
                 child = node.children.get((player, a))
@@ -139,10 +138,10 @@ class MCTSBot(Bot):
             for a, pr in zip(acts, priors):
                 ch = node.children.get((player, a))
                 if ch is None or ch.visits == 0:
-                    q, n = 0.5, 0
+                    q, av = 0.5, 1
                 else:
-                    q, n = ch.value / ch.visits, ch.visits
-                u = q + self.c * pr * sqrt_total / (1 + n)
+                    q, av = ch.value / ch.visits, ch.avail
+                u = q + self.c * pr * sqrt_total / av
                 if u > best_u:
                     best_a, best_u = a, u
             ch = node.children.get((player, best_a))

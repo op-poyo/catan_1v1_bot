@@ -10,8 +10,17 @@ class Bot:
 
     name = "bot"
 
+    #: Set to True to receive ``new_game``/``observe`` calls for every action.
+    observes = False
+
     def decide(self, state: GameState) -> Action:  # pragma: no cover - interface
         raise NotImplementedError
+
+    def new_game(self, state: GameState, seat: int) -> None:
+        """Called once before the first action of a game."""
+
+    def observe(self, before: GameState, action: Action, after: GameState) -> None:
+        """Called after every action (either player's). Use only public information."""
 
 
 class RandomBot(Bot):

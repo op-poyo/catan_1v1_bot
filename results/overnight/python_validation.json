@@ -1,0 +1,114 @@
+[
+ {
+  "bot": "champion",
+  "opponent": "heuristic",
+  "games": 2000,
+  "wins": 1254,
+  "losses": 746,
+  "draws": 0,
+  "rate": 0.627,
+  "ci": [
+   0.6055806556007678,
+   0.6479323965287019
+  ],
+  "avg_turns": 72.087
+ },
+ {
+  "bot": "champion",
+  "opponent": "tracker",
+  "games": 2000,
+  "wins": 1274,
+  "losses": 726,
+  "draws": 0,
+  "rate": 0.637,
+  "ci": [
+   0.6156810968560525,
+   0.6577936129214069
+  ],
+  "avg_turns": 71.703
+ },
+ {
+  "bot": "champion",
+  "opponent": "random",
+  "games": 200,
+  "wins": 200,
+  "losses": 0,
+  "draws": 0,
+  "rate": 1.0,
+  "ci": [
+   0.9811539940816791,
+   1.0
+  ],
+  "avg_turns": 60.97
+ },
+ {
+  "bot": "champion",
+  "opponent": "mcts",
+  "games": 200,
+  "wins": 106,
+  "losses": 94,
+  "draws": 0,
+  "rate": 0.53,
+  "ci": [
+   0.46091557335361155,
+   0.5979536662912893
+  ],
+  "avg_turns": 74.88
+ },
+ {
+  "bot": "champion",
+  "opponent": "rl",
+  "games": 2000,
+  "wins": 1663,
+  "losses": 337,
+  "draws": 0,
+  "rate": 0.8315,
+  "ci": [
+   0.8144630449417345,
+   0.8472659060891254
+  ],
+  "avg_turns": 73.4025
+ },
+ {
+  "bot": "champion+tracking",
+  "opponent": "heuristic",
+  "games": 2000,
+  "wins": 1247,
+  "losses": 753,
+  "draws": 0,
+  "rate": 0.6235,
+  "ci": [
+   0.6020477911210265,
+   0.6444786808316469
+  ],
+  "avg_turns": 72.2495
+ },
+ {
+  "bot": "champion+tracking",
+  "opponent": "tracker",
+  "games": 2000,
+  "wins": 1262,
+  "losses": 738,
+  "draws": 0,
+  "rate": 0.631,
+  "ci": [
+   0.6096196641053765,
+   0.6518780510832892
+  ],
+  "avg_turns": 71.919
+ },
+ {
+  "bot": "champion+tracking",
+  "opponent": "rl",
+  "games": 2000,
+  "wins": 1659,
+  "losses": 341,
+  "draws": 0,
+  "rate": 0.8295,
+  "ci": [
+   0.8123899452828722,
+   0.8453466742183897
+  ],
+  "avg_turns": 73.4635
+ }
+]

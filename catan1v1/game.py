@@ -259,30 +259,20 @@ class GameState:
         return True
 
     def settlement_spots(self, p: int, setup: bool = False) -> list:
+        if setup:
+            return [v for v in range(NUM_VERTICES) if self._vertex_free(v)]
         eo = self.edge_owner
-        out = []
-        for v in range(NUM_VERTICES):
-            if not self._vertex_free(v):
-                continue
-            if not setup and not any(eo[e] == p for e in T.vertex_edges[v]):
-                continue
-            out.append(v)
-        return out
+        near = {v for e in range(NUM_EDGES) if eo[e] == p for v in T.edge_vertices[e]}
+        return [v for v in sorted(near) if self._vertex_free(v)]
 
     def road_spots(self, p: int) -> list:
         eo, vo = self.edge_owner, self.vertex_owner
-        out = []
+        # A road may start from our building, or from the free end of one of our roads.
+        hubs = {v for v in range(NUM_VERTICES) if vo[v] == p}
         for e in range(NUM_EDGES):
-            if eo[e] != -1:
-                continue
-            for v in T.edge_vertices[e]:
-                if vo[v] == p:
-                    out.append(e)
-                    break
-                if vo[v] == -1 and any(eo[e2] == p for e2 in T.vertex_edges[v] if e2 != e):
-                    out.append(e)
-                    break
-        return out
+            if eo[e] == p:
+                hubs.update(v for v in T.edge_vertices[e] if vo[v] == -1)
+        return sorted({e for v in hubs for e in T.vertex_edges[v] if eo[e] == -1})
 
     def city_spots(self, p: int) -> list:
         return [v for v in range(NUM_VERTICES) if self.vertex_owner[v] == p and self.vertex_level[v] == 1]

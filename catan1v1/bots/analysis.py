@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass, fields
 
 from ..board import NUM_HEXES, NUM_VERTICES
 from ..board import TOPOLOGY as T
@@ -22,6 +23,71 @@ from ..game import GameState, Phase
 RES_WEIGHT = (1.0, 1.0, 0.8, 1.1, 1.1)  # wood, brick, sheep, wheat, ore
 
 
+@dataclass(frozen=True)
+class Weights:
+    """Tunable constants behind the heuristic's placement, build and trade choices."""
+
+    res: tuple = RES_WEIGHT
+    new_resource_bonus: float = 1.4
+    generic_port: float = 1.5
+    specific_port: float = 0.35
+    port_scarcity: float = 5.0  # pips-equivalent value of a 2:1 port when you produce none of its resource
+    settlement_priority: float = 1.3
+    city_priority: float = 1.25
+    road_priority: float = 0.9
+    dev_priority: float = 0.7
+    spot_value_scale: float = 30.0
+    missing_penalty: float = 0.5
+    road_decay: float = 0.5
+    robber_self_penalty: float = 1.5
+    hand_card_value: float = 0.3
+    overflow_penalty: float = 0.6
+    robber_steal_bonus: float = 0.5
+    monopoly_min: float = 3.0
+    extra_road_priority: float = 0.0  # >0: also consider roads while settlement spots are open
+    knight_eager: float = 0.0  # >0: play knights before rolling even when not robbed
+    pair_planning: float = 0.0  # >0: joint pair eval of first setup pick (measured weaker than greedy)
+
+    def as_vector(self) -> list:
+        out = []
+        for f in fields(self):
+            v = getattr(self, f.name)
+            out.extend(v if isinstance(v, tuple) else [v])
+        return out
+
+    @classmethod
+    def from_vector(cls, vec) -> Weights:
+        vec = list(vec)
+        kw = {}
+        for f in fields(cls):
+            if f.name == "res":
+                kw["res"], vec = tuple(vec[:5]), vec[5:]
+            else:
+                kw[f.name], vec = vec[0], vec[1:]
+        return cls(**kw)
+
+
+DEFAULT_WEIGHTS = Weights()
+
+
+def island_pips(state: GameState) -> list:
+    """Total pip count per resource over the whole island."""
+    out = [0] * 5
+    b = state.board
+    for h in range(NUM_HEXES):
+        r = b.hex_resource[h]
+        if r != DESERT:
+            out[r] += pips(b.hex_number[h])
+    return out
+
+
+def island_scarcity(state: GameState, resource: int) -> float:
+    """How scarce ``resource`` is on this island: 1 at average, >1 in a drought, <1 when abundant."""
+    ip = island_pips(state)
+    mean = sum(ip) / 5.0
+    return min(2.0, max(0.5, mean / max(1.0, float(ip[resource]))))
+
+
 def production(state: GameState, p: int, ignore_robber: bool = False) -> list:
     """Expected pips per resource (out of 36) for player ``p``."""
     prod = [0.0] * 5
@@ -38,25 +104,30 @@ def production(state: GameState, p: int, ignore_robber: bool = False) -> list:
     return prod
 
 
-def vertex_value(state: GameState, v: int, prod) -> float:
+def vertex_value(state: GameState, v: int, prod, w: Weights = DEFAULT_WEIGHTS) -> float:
     """How good a settlement on ``v`` is for a player that already produces ``prod``."""
     vp = state.board.vertex_pips[v]
     score = 0.0
     for r in range(5):
         if vp[r]:
-            bonus = 1.4 if prod[r] == 0 else 1.0
-            score += vp[r] * RES_WEIGHT[r] * bonus
+            bonus = w.new_resource_bonus if prod[r] == 0 else 1.0
+            score += vp[r] * w.res[r] * bonus
     port = state.board.vertex_port[v]
     if port == GENERIC_PORT:
-        score += 1.5
+        score += w.generic_port
     elif port >= 0:
-        score += 0.35 * (prod[port] + vp[port])
+        # A 2:1 port both dumps surplus production and insures against a drought
+        # of its resource. The insurance scales with how rare the resource is on
+        # this island and how little of it the player already produces.
+        total = sum(prod)
+        insurance = w.port_scarcity * island_scarcity(state, port) * total / ((1.0 + prod[port]) * 20.0)
+        score += w.specific_port * (prod[port] + vp[port] + insurance)
     return score
 
 
-def city_value(state: GameState, v: int) -> float:
+def city_value(state: GameState, v: int, w: Weights = DEFAULT_WEIGHTS) -> float:
     vp = state.board.vertex_pips[v]
-    return sum(vp[r] * RES_WEIGHT[r] for r in range(5))
+    return sum(vp[r] * w.res[r] for r in range(5))
 
 
 def open_vertices(state: GameState) -> list:
@@ -71,13 +142,13 @@ def network_vertices(state: GameState, p: int) -> set:
     return out
 
 
-def best_road(state: GameState, p: int, edges: list, prod=None):
+def best_road(state: GameState, p: int, edges: list, prod=None, w: Weights = DEFAULT_WEIGHTS):
     """Pick the road that best extends toward valuable open settlement spots."""
     if not edges:
         return None
     if prod is None:
         prod = production(state, p, ignore_robber=True)
-    targets = [(v, vertex_value(state, v, prod)) for v in open_vertices(state)]
+    targets = [(v, vertex_value(state, v, prod, w)) for v in open_vertices(state)]
     if not targets:
         return edges[0]
     net = network_vertices(state, p)
@@ -86,51 +157,55 @@ def best_road(state: GameState, p: int, edges: list, prod=None):
     for e in edges:
         a, b = T.edge_vertices[e]
         tip = b if a in net else a
-        score = max(val * (0.5 ** dist[tip][t]) for t, val in targets)
+        score = max(val * (w.road_decay ** dist[tip][t]) for t, val in targets)
         if score > best_score:
             best, best_score = e, score
     return best
 
 
-def build_options(state: GameState, p: int) -> list:
+def build_options(state: GameState, p: int, w: Weights = DEFAULT_WEIGHTS) -> list:
     """Candidate build goals: (priority, name, cost, target)."""
     pl = state.players[p]
     opts = []
     prod = production(state, p, ignore_robber=True)
     spots = state.settlement_spots(p) if pl.settlements_left > 0 else []
     if spots:
-        v = max(spots, key=lambda x: vertex_value(state, x, prod))
-        opts.append((1.3 + vertex_value(state, v, prod) / 30, "settlement", SETTLEMENT_COST, v))
+        val = {x: vertex_value(state, x, prod, w) for x in spots}
+        v = max(spots, key=val.__getitem__)
+        opts.append((w.settlement_priority + val[v] / w.spot_value_scale, "settlement", SETTLEMENT_COST, v))
     if pl.cities_left > 0:
         cities = state.city_spots(p)
         if cities:
-            v = max(cities, key=lambda x: city_value(state, x))
-            opts.append((1.25 + city_value(state, v) / 30, "city", CITY_COST, v))
-    if not spots and pl.roads_left > 0 and pl.settlements_left > 0:
-        e = best_road(state, p, state.road_spots(p), prod)
+            val = {x: city_value(state, x, w) for x in cities}
+            v = max(cities, key=val.__getitem__)
+            opts.append((w.city_priority + val[v] / w.spot_value_scale, "city", CITY_COST, v))
+    needs_road = not spots and pl.settlements_left > 0
+    if pl.roads_left > 0 and (needs_road or w.extra_road_priority > 0):
+        e = best_road(state, p, state.road_spots(p), prod, w)
         if e is not None:
-            opts.append((0.9, "road", ROAD_COST, e))
+            opts.append((w.road_priority if needs_road else w.extra_road_priority, "road", ROAD_COST, e))
     if state.dev_deck:
-        opts.append((0.7, "dev", DEV_COST, None))
+        opts.append((w.dev_priority, "dev", DEV_COST, None))
     return opts
 
 
-def choose_target(state: GameState, p: int, hand=None):
+def choose_target(state: GameState, p: int, hand=None, w: Weights = DEFAULT_WEIGHTS):
     hand = state.players[p].hand if hand is None else hand
-    opts = build_options(state, p)
+    opts = build_options(state, p, w)
     if not opts:
         return None
-    return max(opts, key=lambda o: o[0] / (1 + 0.5 * missing_cards(hand, o[2])))
+    return max(opts, key=lambda o: o[0] / (1 + w.missing_penalty * missing_cards(hand, o[2])))
 
 
-def hand_utility(state: GameState, p: int, hand) -> float:
+def hand_utility(state: GameState, p: int, hand, w: Weights = DEFAULT_WEIGHTS, opts=None) -> float:
     """Value of a hand of cards for player ``p`` given what they can build."""
-    opts = build_options(state, p)
+    if opts is None:
+        opts = build_options(state, p, w)
     best = 0.0
     for prio, _, cost, _ in opts:
         best = max(best, prio * 4 / (1 + missing_cards(hand, cost)))
     n = sum(hand)
-    return best + 0.3 * n - 0.6 * max(0, n - state.rules.discard_limit)
+    return best + w.hand_card_value * n - w.overflow_penalty * max(0, n - state.rules.discard_limit)
 
 
 def score(state: GameState, p: int) -> float:
