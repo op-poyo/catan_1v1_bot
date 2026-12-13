@@ -11,11 +11,13 @@ import time
 
 import numpy as np
 import torch
-from catan import search as S  # noqa: E402  (jvstokes is on sys.path via ..external.jvstokes)
 
 from ..external.jvstokes import E
 from . import hexzero as H
 from .gpu import DEV, wilson
+
+# isort: split
+from catan import search as S  # jvstokes is on sys.path via ..external.jvstokes
 
 
 class TorchEvaluator:

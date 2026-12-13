@@ -17,12 +17,14 @@ import time
 
 import numpy as np
 import torch
-from catan import azero as AZ  # noqa: E402  (jvstokes is on sys.path via .jvsearch)
-from catan import distill as DI  # noqa: E402
 
 from . import hexzero as H
 from . import jvsearch as J
 from .gpu import DEV
+
+# isort: split
+from catan import azero as AZ  # jvstokes is on sys.path via .jvsearch
+from catan import distill as DI
 
 
 def ckpt(d: str, it: int) -> str:
