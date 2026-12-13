@@ -7,6 +7,7 @@ import pytest
 JV_DIR = os.path.join(os.path.dirname(__file__), "..", "..", "jvstokes-catan")
 pytestmark = pytest.mark.skipif(not os.path.exists(os.path.join(JV_DIR, "engine", "libcatan.so")),
                                 reason="jvstokes/catan not checked out next to this repo")  # fmt: skip
+pytest.importorskip("torch")
 
 
 def test_arena_matches_python_bridge():
