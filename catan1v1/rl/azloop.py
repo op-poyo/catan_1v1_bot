@@ -13,6 +13,7 @@ import argparse
 import glob
 import json
 import os
+import shutil
 import time
 
 import numpy as np
@@ -121,6 +122,7 @@ def main(argv=None) -> None:
     ap.add_argument("--revert-margin", type=float, default=0.03, help="drop iterations this much below the best")
     ap.add_argument("--search-eval-every", type=int, default=5)
     ap.add_argument("--search-eval-games", type=int, default=200)
+    ap.add_argument("--prune-games", action="store_true", help="delete game shards older than the window")
     a = ap.parse_args(argv)
     os.makedirs(a.dir, exist_ok=True)
     logf = open(os.path.join(a.dir, "log.txt"), "a")
@@ -150,8 +152,8 @@ def main(argv=None) -> None:
             sims=a.sims,
             dets=a.dets,
             num_envs=min(a.games, 512),
-            search_threads=8,
-            shard_games=a.games,
+            search_threads=os.cpu_count() or 8,
+            shard_games=min(a.games, 256),
             opponent=a.opponent,
             opponent_frac=a.opponent_frac,
         )
@@ -159,9 +161,12 @@ def main(argv=None) -> None:
             J.TorchEvaluator(net), a.games, os.path.join(a.dir, f"games_{it:03d}"), gcfg, seed=it, log=log
         )
         t1 = time.time()
+        if a.prune_games:
+            for old in glob.glob(os.path.join(a.dir, f"games_{it - a.window:03d}")):
+                shutil.rmtree(old)
         tr = train(net, load_window(a.dir, it, a.window, a.lam), a.epochs, a.batch, a.lr, a.value_coef, it)
         t2 = time.time()
-        r = H.evaluate(net, "jv", a.eval_games, seed=1000 + it, jv_net=jv)
+        r = H.evaluate(net, "jv", a.eval_games, seed=1000, jv_net=jv)
         msg = (
             f"iter {it}: gen {gen['games']} games {gen['rows']} rows {gen['sims_per_s']} sims/s [{t1 - t0:.0f}s] | "
             f"train {tr['rows']} rows loss {tr['loss']:.4f} pol {tr['pol']:.4f} val {tr['val']:.4f} [{t2 - t1:.0f}s] | "
