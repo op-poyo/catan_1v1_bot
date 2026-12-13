@@ -94,9 +94,10 @@ def main() -> None:
         lines += [f"## 4. Champion (from `{ch['from_run']}`, pool score {ch['confirmed_pool_score']:.1%})", "",
                   "| Parameter | Baseline | Champion | Change |", "|---|---|---|---|"]  # fmt: skip
         for k in b:
-            ch_ = p[k] / b[k] - 1 if b[k] else float("inf") if p[k] else 0.0
+            pk = p.get(k, b[k])  # parameters added after the run keep their baseline value
+            ch_ = pk / b[k] - 1 if b[k] else float("inf") if pk else 0.0
             mark = f"{ch_:+.0%}" if math.isfinite(ch_) else "new"
-            lines.append(f"| {k} | {b[k]:.3g} | {p[k]:.3g} | {mark} |")
+            lines.append(f"| {k} | {b[k]:.3g} | {pk:.3g} | {mark} |")
         lines.append("")
 
     final = load("final")
