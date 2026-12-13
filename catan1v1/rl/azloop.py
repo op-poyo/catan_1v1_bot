@@ -25,6 +25,18 @@ from .gpu import DEV
 # isort: split
 from catan import azero as AZ  # jvstokes is on sys.path via .jvsearch
 from catan import distill as DI
+from catan import tournament as TN
+
+
+class _JVContestant:
+    """jvstokes's released net (our torch port) as the opponent for ``azero.generate``'s ``opponent="jv"``."""
+
+    def policy(self, num_envs: int, seed: int):
+        return J.plain_player(H._JVNet().eval())
+
+
+_load_contestant = TN.load_contestant
+TN.load_contestant = lambda spec: _JVContestant() if spec == "jv" else _load_contestant(spec)
 
 
 def ckpt(d: str, it: int) -> str:
@@ -103,7 +115,10 @@ def main(argv=None) -> None:
     ap.add_argument("--lr", type=float, default=1e-4)
     ap.add_argument("--lam", type=float, default=1.0)
     ap.add_argument("--value-coef", type=float, default=1.0)
+    ap.add_argument("--opponent", default="", help="'jv' or a jvstokes contestant spec, for some games")
+    ap.add_argument("--opponent-frac", type=float, default=0.0)
     ap.add_argument("--eval-games", type=int, default=1000)
+    ap.add_argument("--revert-margin", type=float, default=0.03, help="drop iterations this much below the best")
     ap.add_argument("--search-eval-every", type=int, default=5)
     ap.add_argument("--search-eval-games", type=int, default=200)
     a = ap.parse_args(argv)
@@ -119,19 +134,33 @@ def main(argv=None) -> None:
     start = last_iter(a.dir)
     net = H.load(ckpt(a.dir, start) if start else a.init).eval()
     log(f"start at iter {start + 1} ({'resumed' if start else 'init ' + a.init}), args {vars(a)}")
-    jv = None
-    best = json.load(open(os.path.join(a.dir, "best.json"))) if os.path.exists(os.path.join(a.dir, "best.json")) else {}
+    jv = H._JVNet().eval()
+    best_path = os.path.join(a.dir, "best.json")
+    if os.path.exists(best_path):
+        best = json.load(open(best_path))
+    else:
+        r = H.evaluate(net, "jv", a.eval_games, seed=1000, jv_net=jv)
+        best = {"iter": 0, "rate": float(r["rate"]), "lo": float(r["lo"]), "hi": float(r["hi"])}
+        H.save(net, os.path.join(a.dir, "best.pt"), {"iter": 0})
+        json.dump(best, open(best_path, "w"))
+        log(f"iter 0: plain vs jv {H.fmt(r)}")
     for it in range(start + 1, a.iters + 1):
         t0 = time.time()
-        gcfg = AZ.GenConfig(sims=a.sims, dets=a.dets, num_envs=min(a.games, 512), search_threads=8, shard_games=a.games)
+        gcfg = AZ.GenConfig(
+            sims=a.sims,
+            dets=a.dets,
+            num_envs=min(a.games, 512),
+            search_threads=8,
+            shard_games=a.games,
+            opponent=a.opponent,
+            opponent_frac=a.opponent_frac,
+        )
         gen = AZ.generate(
             J.TorchEvaluator(net), a.games, os.path.join(a.dir, f"games_{it:03d}"), gcfg, seed=it, log=log
         )
         t1 = time.time()
         tr = train(net, load_window(a.dir, it, a.window, a.lam), a.epochs, a.batch, a.lr, a.value_coef, it)
-        H.save(net, ckpt(a.dir, it), {"iter": it})
         t2 = time.time()
-        jv = jv or H._JVNet().eval()
         r = H.evaluate(net, "jv", a.eval_games, seed=1000 + it, jv_net=jv)
         msg = (
             f"iter {it}: gen {gen['games']} games {gen['rows']} rows {gen['sims_per_s']} sims/s [{t1 - t0:.0f}s] | "
@@ -142,11 +171,15 @@ def main(argv=None) -> None:
             n = a.search_eval_games
             rs = J.match(J.search_player(net, n, f"sims={a.sims}"), J.make_player("jv", None, n), n, seed=2000 + it)
             msg += f" | search{a.sims} vs jv {H.fmt(rs)}"
-        log(msg + f" [{time.time() - t0:.0f}s total]")
-        if r["rate"] > best.get("rate", 0):
+        if r["rate"] > best["rate"]:
             best = {"iter": it, "rate": float(r["rate"]), "lo": float(r["lo"]), "hi": float(r["hi"])}
             H.save(net, os.path.join(a.dir, "best.pt"), {"iter": it})
             json.dump(best, open(os.path.join(a.dir, "best.json"), "w"))
+        elif r["rate"] < best["rate"] - a.revert_margin:
+            net = H.load(os.path.join(a.dir, "best.pt")).eval()
+            msg += f" | reverted to iter {best['iter']}"
+        H.save(net, ckpt(a.dir, it), {"iter": it})
+        log(msg + f" [{time.time() - t0:.0f}s total]")
     log(f"DONE best {best}")
 
 
