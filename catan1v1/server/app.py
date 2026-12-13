@@ -32,17 +32,18 @@ class NewGame(BaseModel):
 
 
 def available_bots() -> list:
-    """Bots the UI can offer; ``rl`` only when torch and a trained model are present."""
+    """Bots the UI can offer; ``rl`` and ``az`` only when torch and their trained models are present."""
     names = sorted(BOTS)
     try:
         import torch  # noqa: F401
 
+        from ..rl.alphazero import DEFAULT_AZ_MODEL
         from ..rl.model import DEFAULT_MODEL
 
-        if not os.path.exists(DEFAULT_MODEL):
-            names.remove("rl")
+        missing = {"rl": DEFAULT_MODEL, "az": DEFAULT_AZ_MODEL}
+        names = [n for n in names if not (n in missing and not os.path.exists(missing[n]))]
     except ImportError:
-        names.remove("rl")
+        names = [n for n in names if n not in ("rl", "az")]
     return names
 
 
