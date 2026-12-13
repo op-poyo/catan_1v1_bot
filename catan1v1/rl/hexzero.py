@@ -48,7 +48,8 @@ def make(**cfg) -> HexNet:
 
 def save(net, path: str, extra: dict | None = None) -> None:
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
-    torch.save({"cfg": net.cfg, "state_dict": net.state_dict(), **(extra or {})}, path)
+    torch.save({"cfg": net.cfg, "state_dict": net.state_dict(), **(extra or {})}, path + ".tmp")
+    os.replace(path + ".tmp", path)
 
 
 def load(path: str) -> HexNet:
