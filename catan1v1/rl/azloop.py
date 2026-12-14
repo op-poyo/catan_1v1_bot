@@ -50,15 +50,40 @@ def last_iter(d: str) -> int:
 
 
 def load_window(d: str, it: int, window: int, lam: float):
+    """Training tensors for the last ``window`` iterations, built shard by shard into preallocated arrays.
+
+    Only the arrays training needs are read, and targets are computed per shard, so peak RAM stays near
+    the size of the result (~7.5 KB/row) instead of several times it.
+    """
     dirs = [os.path.join(d, f"games_{k:03d}") for k in range(max(1, it - window + 1), it + 1)]
-    a = AZ.load_rows(dirs, [lam])
-    tgt = DI.soft_targets(a["logits"].astype(np.float32), a["q"].astype(np.float64), a["mask"], TAU)
-    return (
-        torch.from_numpy(a["obs"]),
-        torch.from_numpy(a["mask"].astype(bool)),
-        torch.from_numpy(tgt.astype(np.float32)),
-        torch.from_numpy(a[f"G{lam:g}"].astype(np.float32)),
-    )
+    shards = [p for x in dirs for p in AZ.shard_files(x)]
+    if not shards:
+        raise FileNotFoundError(f"no game shards in {', '.join(dirs)}")
+    sizes = []
+    for p in shards:
+        with np.load(p) as zf:
+            sizes.append(len(zf["action"]))
+    n = sum(sizes)
+    with np.load(shards[0]) as zf:
+        n_obs, n_act = zf["obs"].shape[1], zf["mask"].shape[1]
+    obs = np.empty((n, n_obs), np.float16)
+    mask = np.empty((n, n_act), bool)
+    tgt = np.empty((n, n_act), np.float32)
+    g = np.empty(n, np.float32)
+    i = 0
+    for p, k in zip(shards, sizes):
+        with np.load(p) as zf:
+            a = {key: zf[key] for key in ("obs", "mask", "logits", "q", "action", "decider", "game", "ply", "z")}
+        m = a["mask"].astype(bool)
+        b = AZ.played_q(a["q"], a["action"])
+        g[i : i + k] = AZ.td_targets(b, a["z"], a["decider"], a["game"], a["ply"], lam)
+        q = np.where(m, np.nan_to_num(a["q"]), 0).astype(np.float16)
+        tgt[i : i + k] = DI.soft_targets(a["logits"].astype(np.float32), q.astype(np.float64), m, TAU)
+        obs[i : i + k] = a["obs"]
+        mask[i : i + k] = m
+        i += k
+        del a, m, b, q
+    return torch.from_numpy(obs), torch.from_numpy(mask), torch.from_numpy(tgt), torch.from_numpy(g)
 
 
 TAU = 0.04
