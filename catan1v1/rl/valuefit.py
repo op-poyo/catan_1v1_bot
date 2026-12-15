@@ -146,18 +146,24 @@ KEYS = ("obs", "mask", "logits0", "target", "setup", "turn", "game")
 
 
 def load_rows(dirs: list[str]) -> dict:
-    parts = []
-    for d in dirs:
-        for p in sorted(glob.glob(os.path.join(d, "shard_*.npz"))):
-            if ".tmp" in p:
-                continue
-            with np.load(p) as zf:
-                r = {k: zf[k] for k in KEYS}
-            r["game"] = r["game"] + 1_000_000_000 * len(parts)
-            parts.append(r)
-    if not parts:
+    paths = [p for d in dirs for p in sorted(glob.glob(os.path.join(d, "shard_*.npz"))) if ".tmp" not in p]
+    if not paths:
         raise FileNotFoundError(f"no shards in {dirs}")
-    return {k: np.concatenate([p[k] for p in parts]) for k in KEYS}
+    sizes = []
+    for p in paths:
+        with np.load(p) as zf:
+            sizes.append(len(zf["target"]))
+            if len(sizes) == 1:
+                spec = {k: (zf[k].shape[1:], zf[k].dtype) for k in KEYS}
+    out = {k: np.empty((sum(sizes), *shp), dt) for k, (shp, dt) in spec.items()}
+    at = 0
+    for i, (p, n) in enumerate(zip(paths, sizes)):
+        with np.load(p) as zf:
+            for k in KEYS:
+                out[k][at : at + n] = zf[k]
+        out["game"][at : at + n] += 1_000_000_000 * i
+        at += n
+    return out
 
 
 @torch.no_grad()
