@@ -1,4 +1,4 @@
-# catan-1v1-bot
+# catan_1v1_bot
 
 A 1v1 Settlers of Catan engine and bot in Python, with a browser UI to play against it.
 
@@ -50,9 +50,6 @@ It only reads the game data Colonist sends to your browser; it never makes moves
 The model is `models/hex2_u425.pt` (a board-graph network trained by self-play; it beat jvstokes's released network
 in about 41% of 1,000 games). It was trained without player trades, so it gives no advice on trade offers.
 
-**Use it only in private games with people who know about it.** Assistance tools in games against other people
-are likely against Colonist's terms even in private rooms, and could get your account banned.
-
 ### Windows: one download, no install
 
 1. Download `catan-colonist-advisor-windows.zip` from the
@@ -71,10 +68,10 @@ The exe bundles Python, the model and jvstokes's engine, and is built and tested
 Needs Python 3.10+, a C++17 compiler (Linux or macOS; on Windows use WSL) and Chrome.
 
 ```bash
-git clone -b ai/bench-and-tuning https://github.com/op-poyo/catan_1v1_bot.git catan-1v1-bot
-git clone https://github.com/jvstokes/catan.git jvstokes-catan    # next to catan-1v1-bot: its game engine is used
+git clone https://github.com/op-poyo/catan_1v1_bot.git
+git clone https://github.com/jvstokes/catan.git jvstokes-catan    # next to catan_1v1_bot: its game engine is used
 bash jvstokes-catan/engine/build.sh                               # builds jvstokes-catan/engine/libcatan.so
-cd catan-1v1-bot
+cd catan_1v1_bot
 pip install -e ".[colonist]" numpy                                # or: uv pip install -e ".[colonist]" numpy
 ```
 
