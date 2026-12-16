@@ -125,11 +125,12 @@ def ports_of(node_port: np.ndarray) -> np.ndarray:
 class Arena:
     """``n`` jvstokes-refereed games; our side observes them through slots ``base..base+n-1`` of our C pool."""
 
-    def __init__(self, n: int, seed: int = 0, threads: int = 4, base: int = ARENA_BASE, rules=None):
+    def __init__(self, n: int, seed: int = 0, threads: int = 4, base: int = ARENA_BASE, rules=None,
+                 priv: bool = False):
         from ..rl import gpu
 
         self.n = n
-        self.env = E.VecEnv(n, seed=seed, threads=threads)
+        self.env = E.VecEnv(n, seed=seed, threads=threads, priv=priv)
         self.jv_obs, self.jv_mask, self.player = self.env.reset()
         self.ours = vec.VecEnv(n, rules=rules or gpu.RULES, jv=True, threads=threads, base=base)
         self.ports = np.zeros((n, 18), np.int32)

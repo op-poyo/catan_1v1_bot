@@ -23,6 +23,7 @@ from torch import nn
 
 from ..external import jv_arena, jv_torch
 from ..external.jv_torch import HexNet
+from . import hexplus as HP
 from .gpu import DEV, _gae, champion_params, wilson
 
 E = jv_torch.E
@@ -34,7 +35,7 @@ EVAL_ARENA_BASE = jv_arena.ARENA_BASE + 8192
 
 
 def make(**cfg) -> HexNet:
-    net = HexNet(**cfg)
+    net = HP.HexPlus(**cfg)
     for m in (net.o_node, net.o_edge, net.o_tile, net.heads["o_glob"], net.heads["o_value"]):
         nn.init.zeros_(m.weight)
         nn.init.zeros_(m.bias)
@@ -52,10 +53,14 @@ def save(net, path: str, extra: dict | None = None) -> None:
     os.replace(path + ".tmp", path)
 
 
-def load(path: str) -> HexNet:
+def load(path: str, **extra) -> HexNet:
+    """``extra`` (e.g. ``attn=(3, 6), aux=True``) upgrades an older checkpoint; new parts start at zero."""
     ck = torch.load(path, map_location="cpu", weights_only=False)  # our own checkpoints (meta has numpy scalars)
-    net = make(**ck["cfg"])
-    net.load_state_dict(ck["state_dict"])
+    cfg = {**ck["cfg"], **{k: v for k, v in extra.items() if v}}
+    net = make(**cfg)
+    missing, unexpected = net.load_state_dict(ck["state_dict"], strict=not extra)
+    assert not unexpected, unexpected
+    assert all(k.startswith(("attn.", "o_aux", "o_node_aux", "o_edge_aux")) for k in missing), missing
     return net.to(DEV)
 
 
@@ -186,12 +191,17 @@ class _JVNet(nn.Module):
 def train(args) -> None:
     torch.backends.cuda.matmul.allow_tf32 = True
     teacher = args.cmd == "bc"
-    net = load(args.init) if args.init else make(d=args.d, dg=2 * args.d, hid=args.d, blocks=args.blocks)
+    attn = tuple(int(x) for x in args.attn.split(",") if x)
+    if args.init:
+        net = load(args.init, attn=attn, aux=args.aux > 0)
+    else:
+        net = make(d=args.d, dg=2 * args.d, hid=args.d, blocks=args.blocks, attn=attn, aux=args.aux > 0)
+    use_aux = net.has_aux and args.aux > 0 and not teacher
     opt = torch.optim.Adam(net.parameters(), lr=args.lr, eps=1e-5)
     scaler = torch.amp.GradScaler(DEV.type, enabled=DEV.type == "cuda")
     rng = np.random.default_rng(args.seed)
     N, T = args.envs, args.steps
-    ar = jv_arena.Arena(N, seed=args.seed, threads=8)
+    ar = jv_arena.Arena(N, seed=args.seed, threads=8, priv=use_aux)
     champ = champion_params()
     tnet = load(args.teacher).to(DEV).eval() if teacher and args.teacher else None
     jv_net = _JVNet().eval()
@@ -209,6 +219,8 @@ def train(args) -> None:
     L = np.zeros((T, N), bool)
     D = np.zeros((T, N), np.int8)
     DONE = np.full((T, N), -1, np.int8)
+    DEVC = np.zeros((T, N, HP.N_DEV), np.int64)
+    TURN = np.zeros((T, N), np.int64)
     log = open(args.log, "a") if args.log else None
     t0, decisions, games, update, best = time.time(), 0, 0, 0, -1.0
     recent = {k: [] for k in range(4)}
@@ -222,10 +234,15 @@ def train(args) -> None:
     emit(json.dumps(vars(args)))
     while time.time() - t0 < args.hours * 3600:
         update += 1
+        if use_aux:
+            net.aux_detach = update <= args.aux_warmup
         pool_net = pool[rng.integers(len(pool))]
         net.eval()
         acc = []
+        finals = {}
         for t in range(T):
+            if use_aux:
+                DEVC[t], TURN[t] = HP.opp_dev_class(ar.env.priv), ar.env.turn
             obs, mask, dec = ar.jv_obs, ar.jv_mask, ar.player.astype(np.int64)
             learner = np.ones(N, bool) if teacher else (opp == SELF) | (dec == seat)
             acts = np.zeros(N, np.int32)
@@ -260,6 +277,9 @@ def train(args) -> None:
                     acts[sel] = act(pool_net if kind == POOL else jv_net, obs[sel], mask[sel], greedy=kind == JV)[0]
             out = ar.step(acts)
             DONE[t] = out
+            if use_aux:
+                for j in np.flatnonzero(out >= 0):
+                    finals[(t, int(j))] = ar.env.final[j].copy()
             decisions += len(li)
             fin = np.flatnonzero(out >= 0)
             games += len(fin)
@@ -283,13 +303,24 @@ def train(args) -> None:
         RET = torch.from_numpy(ret.reshape(-1)).to(DEV)[flat]
         Of, Mf = OB.view(T * N, -1)[flat], M.view(T * N, -1)[flat]
         Af, LPf = Aa.view(-1)[flat], LP.view(-1)[flat]
+        if use_aux:
+            tg = HP.end_targets(DONE, D.astype(np.int64), TURN, finals)
+            tg["dev"] = DEVC
+            TG = {k: torch.from_numpy(v.reshape(T * N, *v.shape[2:])).to(DEV)[flat] for k, v in tg.items()}
         net.train()
         stats = []
         for _ in range(args.epochs):
             order = torch.randperm(len(flat), device=DEV)
             for i in range(max(1, len(order) // args.batch)):
                 b = order[i * args.batch : (i + 1) * args.batch]
-                logits, v = forward(fast, Of[b], Mf[b])
+                if use_aux:
+                    with torch.autocast(DEV.type, dtype=torch.float16, enabled=DEV.type == "cuda"):
+                        logits, v, aux = fast(Of[b], aux=True)
+                    logits, v = logits.float().masked_fill(~Mf[b], -1e9), v.float()
+                    al = HP.aux_loss(aux, {k: x[b] for k, x in TG.items()})
+                else:
+                    logits, v = forward(fast, Of[b], Mf[b])
+                    al = torch.zeros((), device=DEV)
                 logp = torch.log_softmax(logits, -1)
                 lp = logp.gather(1, Af[b][:, None])[:, 0]
                 vl = ((v - RET[b]) ** 2).mean()
@@ -304,7 +335,7 @@ def train(args) -> None:
                     pl = pl - args.ent * ent
                     with torch.no_grad():
                         kl = (LPf[b] - lp).mean().item()
-                loss = pl + args.vf * vl
+                loss = pl + args.vf * vl + args.aux * al
                 if not torch.isfinite(loss):
                     continue
                 opt.zero_grad(set_to_none=True)
@@ -313,15 +344,15 @@ def train(args) -> None:
                 nn.utils.clip_grad_norm_(net.parameters(), 1.0)
                 scaler.step(opt)  # skips the step on fp16 overflow
                 scaler.update()
-                stats.append((pl.item(), vl.item(), ent.item(), kl))
+                stats.append((pl.item(), vl.item(), ent.item(), kl, al.item()))
             if not teacher and np.mean([s[3] for s in stats[-8:]]) > args.target_kl:
                 break
-        s = np.mean(stats, 0) if stats else np.full(4, np.nan)
+        s = np.mean(stats, 0) if stats else np.full(5, np.nan)
         el = time.time() - t0
         rates = {NAMES[k]: (np.mean(v[-2000:]) if v else float("nan")) for k, v in recent.items() if k != SELF}
         extra = f"acc vs champion {np.mean(acc):.3f}" if teacher else " ".join(f"{k} {v:.3f}" for k, v in rates.items())
         emit(f"upd {update} {el / 60:.0f}m dec {decisions / 1e6:.1f}M ({decisions / el:.0f}/s) games {games} "
-             f"pl {s[0]:.3f} vl {s[1]:.3f} ent {s[2]:.2f} kl {s[3]:.4f} | {extra}")  # fmt: skip
+             f"pl {s[0]:.3f} vl {s[1]:.3f} ent {s[2]:.2f} kl {s[3]:.4f} aux {s[4]:.3f} | {extra}")  # fmt: skip
         if update % args.snapshot_every == 0:
             pool.append(copy.deepcopy(net).eval())
             pool = pool[-args.pool_size :]
@@ -372,6 +403,9 @@ def main(argv=None) -> None:
         p.add_argument("--seed", type=int, default=0)
         p.add_argument("--log")
         p.add_argument("--compile", type=int, default=0)
+    p.add_argument("--attn", default="", help="add global attention after these blocks, e.g. 3,6")
+    p.add_argument("--aux", type=float, default=0.0, help="weight of the extra prediction heads (jvstokes: 0.25)")
+    p.add_argument("--aux-warmup", type=int, default=0, help="first N updates train only the extra heads")
     e = sub.add_parser("eval")
     e.add_argument("--model", required=True)
     e.add_argument("--games", type=int, default=1000)

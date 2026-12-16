@@ -52,9 +52,20 @@ def plain_player(net):
 
 
 def search_player(net, n: int, spec: str = ""):
-    sp = S.SearchPlayer(TorchEvaluator(net), search_config(spec), max_searches=n)
+    """``belief=1`` in ``spec`` feeds the net's hand guess (hidden VP cards) to the search's hand sampling."""
+    kv = dict(x.split("=") for x in filter(None, spec.split(",")))
+    belief = int(kv.pop("belief", 0)) and getattr(net, "has_aux", False)
+    sp = S.SearchPlayer(TorchEvaluator(net), search_config(",".join(f"{k}={v}" for k, v in kv.items())), max_searches=n)
 
     def f(env, obs, mask, idx):
+        if belief:
+            from .hexplus import vp_belief
+
+            o = torch.from_numpy(np.ascontiguousarray(obs[idx])).to(DEV)
+            with torch.autocast(DEV.type, dtype=torch.float16, enabled=DEV.type == "cuda"):
+                probs = vp_belief(net, o)
+            for j, p in enumerate(probs):
+                sp.pool.set_vp_belief(j, p)
         return sp(env, obs, mask, idx)
 
     f.sp = sp
