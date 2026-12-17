@@ -7,6 +7,8 @@ python -m catan1v1.rl.jvsearch match --a "search:sims=256" --b jv --games 400
 from __future__ import annotations
 
 import argparse
+import copy
+import os
 import time
 
 import numpy as np
@@ -21,18 +23,36 @@ from catan import search as S  # jvstokes is on sys.path via ..external.jvstokes
 
 
 class TorchEvaluator:
-    """(obs, mask, n) -> (logits, values) for jvstokes's SearchPool, from a torch net with the same interface."""
+    """(obs, mask, n) -> (logits, values) for jvstokes's SearchPool, from a torch net with the same interface.
+
+    On CUDA it runs a half-precision copy of the net through ``torch.compile``: a 512-sim search over 512 games
+    takes 4.6 s instead of 7.7 s on a T4, and plays even with the eager path (50.6%, 1,200 games at 64 sims).
+    The first calls compile (~15-45 s per new batch shape).
+    ``CATAN_EVAL_COMPILE=0`` keeps the eager fp16-autocast path."""
 
     obs_version = 2
 
-    def __init__(self, net):
+    def __init__(self, net, fast: bool | None = None):
         self.net = net.eval()
+        if fast is None:
+            fast = DEV.type == "cuda" and os.environ.get("CATAN_EVAL_COMPILE", "1") != "0"
+        self.fn = None
+        if fast:
+            half = copy.deepcopy(self.net).to(DEV).half().eval()
+            try:
+                self.fn = torch.compile(half, dynamic=True)
+            except Exception as e:  # noqa: BLE001
+                print(f"torch.compile unavailable ({e!r}); using eager half precision", flush=True)
+                self.fn = half
 
     @torch.no_grad()
     def __call__(self, obs, mask, n):
         o = torch.from_numpy(np.ascontiguousarray(obs[:n])).to(DEV)
-        with torch.autocast(DEV.type, dtype=torch.float16, enabled=DEV.type == "cuda"):
-            lg, v = self.net(o)
+        if self.fn is not None:
+            lg, v = self.fn(o.half())[:2]
+        else:
+            with torch.autocast(DEV.type, dtype=torch.float16, enabled=DEV.type == "cuda"):
+                lg, v = self.net(o)[:2]
         return lg.float().cpu().numpy(), v.float().cpu().numpy()
 
 
@@ -51,11 +71,12 @@ def plain_player(net):
     return f
 
 
-def search_player(net, n: int, spec: str = ""):
+def search_player(net, n: int, spec: str = "", threads: int = 8):
     """``belief=1`` in ``spec`` feeds the net's hand guess (hidden VP cards) to the search's hand sampling."""
     kv = dict(x.split("=") for x in filter(None, spec.split(",")))
     belief = int(kv.pop("belief", 0)) and getattr(net, "has_aux", False)
-    sp = S.SearchPlayer(TorchEvaluator(net), search_config(",".join(f"{k}={v}" for k, v in kv.items())), max_searches=n)
+    cfg = search_config(",".join(f"{k}={v}" for k, v in kv.items()), threads=threads)
+    sp = S.SearchPlayer(TorchEvaluator(net), cfg, max_searches=n)
 
     def f(env, obs, mask, idx):
         if belief:
@@ -72,18 +93,18 @@ def search_player(net, n: int, spec: str = ""):
     return f
 
 
-def make_player(kind: str, net, n: int):
+def make_player(kind: str, net, n: int, threads: int = 8):
     """'plain', 'search[:k=v,...]', 'jv', 'jvsearch[:k=v,...]' (jv = jvstokes's released net)."""
     name, _, spec = kind.partition(":")
     if name.startswith("jv"):
         net = H._JVNet().eval()
         name = name[2:] or "plain"
-    return plain_player(net) if name == "plain" else search_player(net, n, spec)
+    return plain_player(net) if name == "plain" else search_player(net, n, spec, threads)
 
 
-def match(a, b, games: int, seed: int = 0, log=None) -> dict:
+def match(a, b, games: int, seed: int = 0, log=None, threads: int = 8) -> dict:
     """Play ``a`` vs ``b`` with seats alternating by game; returns a's score."""
-    env = E.VecEnv(games, seed=seed, threads=8)
+    env = E.VecEnv(games, seed=seed, threads=threads)
     obs, mask, player = env.reset()
     seat = (np.arange(games) % 2).astype(np.int32)
     res = np.full(games, -9)

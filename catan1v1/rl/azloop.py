@@ -2,13 +2,17 @@
 
 gen:   every move is chosen by jvstokes's Gumbel search with our net. Most moves use a cheap search (--fast sims);
        with probability --p-full a move gets a full search (--sims) and becomes a training row (q, visits, prior).
-       A fraction of games (--opp-frac) has jvstokes's raw net in one seat, for opponent variety.
+       Moves where the cheap search overrode the net's top move also get a full search (--p-disagree).
+       A fraction of games (--opp-frac) puts an opponent in one seat, drawn by --opp-mix from jvstokes's raw net,
+       our earlier kept checkpoints (the league) and jvstokes's four scripted bots, to stay generally strong.
 train: policy towards the prior sharpened by the completed search Q (pi' ~ exp(log p + Q / tau), as jvstokes),
        value towards TD(lambda) over the full searches' root values, ending at the result.
 loop:  gen -> train -> --eval-games check vs jvstokes's raw net, repeated; each round trains on the last --window
        rounds. Keeps the best net (best.pt); a round scoring more than --rollback below the best is discarded and the
        next round starts again from the best. Safe to rerun after a crash: it resumes from state.json, keeping
-       finished shards, checkpoints and scores. --student D,BLOCKS first distils --init into a bigger net (hexL: 96,8).
+       finished shards, checkpoints and scores. Every --search-every rounds it also plays --search-games with
+       --search-sims search on both sides, the score closest to the full-bot result.
+       --student D,BLOCKS first distils --init into a bigger net (hexL: 96,8).
 
   python -m catan1v1.rl.azloop loop --init models/plus_u4200.pt --dir runs/azk --rounds 6 --games 3072
   python -m catan1v1.rl.azloop loop --init models/plus_u4200.pt --dir runs/azL --student 96,8 --threads 24
@@ -41,46 +45,101 @@ from catan import search as S
 KEYS = ("obs", "mask", "logits", "q", "visits", "root", "decider", "game", "ply", "turn")
 
 
+def opponents(jv, league: list[str], mix: str) -> tuple[list, np.ndarray]:
+    """[(name, net or scripted-bot id)] and their sampling weights, from --opp-mix 'jv=..,league=..,bots=..'."""
+    w = {k: float(v) for k, v in (x.split("=") for x in mix.split(",") if x)}
+    if not league:
+        w["jv"] = w.get("jv", 0.0) + w.pop("league", 0.0)
+    opps, wt = [], []
+    for name, share in w.items():
+        if share <= 0:
+            continue
+        group = {"jv": [("jv", jv)], "league": [(f"league:{os.path.basename(p)}", H.load(p).eval()) for p in league],
+                 "bots": [(f"bot:{b}", E.BOTS[b]) for b in ("greedy", "devrush", "city", "road")]}[name]  # fmt: skip
+        opps += group
+        wt += [share / len(group)] * len(group)
+    wt = np.asarray(wt, np.float64)
+    return opps, wt / wt.sum()
+
+
+def masked_argmax(net, obs: np.ndarray, m: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    with torch.no_grad(), torch.autocast(DEV.type, dtype=torch.float16, enabled=DEV.type == "cuda"):
+        lg = net(torch.from_numpy(obs).to(DEV))[0].float().clamp(-60, 60)
+    lg = lg.cpu().numpy()
+    return np.where(m, lg, -np.inf).argmax(1), lg
+
+
 def gen_shard(
-    net, jv, fast, full, ev, n: int, seed: int, p_full: float, opp_frac: float, threads: int = 8
+    net,
+    opps,
+    opp_w,
+    fast,
+    full,
+    ev,
+    n: int,
+    seed: int,
+    p_full: float,
+    opp_frac: float,
+    p_disagree: float = 1.0,
+    threads: int = 8,
 ) -> tuple[dict, dict]:
+    """Full searches go to a random --p-full of moves plus, with prob --p-disagree, every move where the cheap
+    search picked something other than the net's top move (the positions the net has most to learn from)."""
     rng = np.random.default_rng(seed)
     env = E.VecEnv(n, seed=seed, threads=threads)
     obs, mask, player = env.reset()
-    jv_seat = np.where(rng.random(n) < opp_frac, rng.integers(0, 2, n), -1)
+    has_opp = rng.random(n) < opp_frac
+    opp_seat = np.where(has_opp, rng.integers(0, 2, n), -1)
+    opp_id = np.where(has_opp, rng.choice(len(opps), n, p=opp_w), -1)
     live, winner, ply = np.ones(n, bool), np.full(n, -1), np.zeros(n, np.int32)
-    rec = {k: [] for k in KEYS}
-    n_moves = n_full = 0
+    rec = {k: [] for k in KEYS + ("upgraded",)}
+    n_moves = n_full = n_dis = n_up = 0
     while live.any():
         m = mask.astype(bool)
         acts = m.argmax(1).astype(np.int32)
-        by_jv = live & (player == jv_seat)
-        if by_jv.any():
-            idx = np.flatnonzero(by_jv)
-            acts[idx] = H.act(jv, obs[idx], m[idx], greedy=True)[0]
-        free = live & ~by_jv & (m.sum(1) >= 2)
+        by_opp = live & (player == opp_seat)
+        for k in np.unique(opp_id[by_opp]):
+            idx = np.flatnonzero(by_opp & (opp_id == k))
+            o = opps[k][1]
+            acts[idx] = (
+                env.bot_actions_idx(o, idx) if isinstance(o, int) else H.act(o, obs[idx], m[idx], greedy=True)[0]
+            )
+        free = live & ~by_opp & (m.sum(1) >= 2)
         is_full = free & (rng.random(n) < p_full)
-        for pool, sel in ((full, is_full), (fast, free & ~is_full)):
-            idx = np.flatnonzero(sel)
-            if not len(idx):
-                continue
-            pool.set_roots_venv(env, idx)
-            pool.run(ev)
-            res = [pool.result(j) for j in range(len(idx))]
+        upgraded = np.zeros(n, bool)
+        fi = np.flatnonzero(free)
+        top = np.full(n, -1)
+        if len(fi):
+            top[fi], lg_free = masked_argmax(net, obs[fi], m[fi])
+            logits = np.zeros((n, lg_free.shape[1]), np.float32)
+            logits[fi] = lg_free
+        idx = np.flatnonzero(free & ~is_full)
+        if len(idx):
+            fast.set_roots_venv(env, idx)
+            fast.run(ev)
+            acts[idx] = [fast.result(j)["action"] for j in range(len(idx))]
+            dis = idx[acts[idx] != top[idx]]
+            n_dis += len(dis)
+            up = dis[rng.random(len(dis)) < p_disagree]
+            upgraded[up], is_full[up] = True, True
+            n_up += len(up)
+        idx = np.flatnonzero(is_full)
+        if len(idx):
+            full.set_roots_venv(env, idx)
+            full.run(ev)
+            res = [full.result(j) for j in range(len(idx))]
             acts[idx] = [r["action"] for r in res]
-            if pool is full:
-                with torch.no_grad(), torch.autocast(DEV.type, dtype=torch.float16, enabled=DEV.type == "cuda"):
-                    lg = net(torch.from_numpy(obs[idx]).to(DEV))[0]
-                rec["obs"].append(obs[idx].astype(np.float16))
-                rec["mask"].append(m[idx])
-                rec["logits"].append(lg.float().clamp(-60, 60).cpu().numpy().astype(np.float16))
-                rec["q"].append(np.stack([r["q"] for r in res]).astype(np.float16))
-                rec["visits"].append(np.stack([r["visits"] for r in res]).astype(np.int32))
-                rec["root"].append(np.array([pool.stats(j)["root_search_value"] for j in range(len(idx))], np.float32))
-                rec["decider"].append(player[idx].astype(np.int8))
-                rec["game"].append(idx.astype(np.int32))
-                rec["ply"].append(ply[idx].copy())
-                rec["turn"].append(np.asarray(env.turn)[idx].astype(np.int16))
+            rec["obs"].append(obs[idx].astype(np.float16))
+            rec["mask"].append(m[idx])
+            rec["logits"].append(logits[idx].astype(np.float16))
+            rec["q"].append(np.stack([r["q"] for r in res]).astype(np.float16))
+            rec["visits"].append(np.stack([r["visits"] for r in res]).astype(np.int32))
+            rec["root"].append(np.array([full.stats(j)["root_search_value"] for j in range(len(idx))], np.float32))
+            rec["decider"].append(player[idx].astype(np.int8))
+            rec["game"].append(idx.astype(np.int32))
+            rec["ply"].append(ply[idx].copy())
+            rec["turn"].append(np.asarray(env.turn)[idx].astype(np.int16))
+            rec["upgraded"].append(upgraded[idx].astype(np.int8))
         n_moves += int(free.sum())
         n_full += int(is_full.sum())
         obs, mask, player, done, info = env.step(acts)
@@ -92,30 +151,29 @@ def gen_shard(
     out = {k: np.concatenate(v) for k, v in rec.items()}
     w = winner[out["game"]]
     out["z"] = np.where(w == out["decider"], 1.0, np.where(w == 1 - out["decider"], -1.0, 0.0)).astype(np.float32)
-    js = jv_seat[out["game"]]
-    out["vs_jv"] = (js >= 0).astype(np.int8)
-    ours_won = [(winner[g] != jv_seat[g]) for g in range(n) if jv_seat[g] >= 0 and winner[g] >= 0]
-    info_d = {
-        "games": n,
-        "moves": n_moves,
-        "full": n_full,
-        "rows": len(out["z"]),
-        "vs_jv_games": len(ours_won),
-        "vs_jv_rate": float(np.mean(ours_won)) if ours_won else None,
-    }
+    out["opp"] = opp_id[out["game"]].astype(np.int8)
+    vs = {}
+    for k, (name, _) in enumerate(opps):
+        g = np.flatnonzero((opp_id == k) & (winner >= 0))
+        if len(g):
+            vs[name] = [len(g), round(float(np.mean(winner[g] != opp_seat[g])), 3)]
+    info_d = {"games": n, "moves": n_moves, "full": n_full, "disagree": n_dis, "upgraded": n_up,
+              "rows": len(out["z"]), "vs": vs}  # fmt: skip
     return out, info_d
 
 
 def gen(a) -> None:
     os.makedirs(a.out, exist_ok=True)
     net, jv = H.load(a.model).eval(), H._JVNet().eval()
+    opps, opp_w = opponents(jv, [p for p in a.league.split(",") if p], a.opp_mix)
     ev = TorchEvaluator(net)
     fast = S.SearchPool(a.envs, search_config(f"sims={a.fast}", threads=a.threads))
     full = S.SearchPool(a.envs, search_config(f"sims={a.sims}", threads=a.threads))
     k = len(glob.glob(os.path.join(a.out, "shard_*.npz")))
     while k * a.envs < a.games:
         t0 = time.time()
-        d, info = gen_shard(net, jv, fast, full, ev, a.envs, a.seed + 1000 * k, a.p_full, a.opp_frac, a.threads)
+        d, info = gen_shard(net, opps, opp_w, fast, full, ev, a.envs, a.seed + 1000 * k, a.p_full, a.opp_frac,
+                            a.p_disagree, a.threads)  # fmt: skip
         p = os.path.join(a.out, f"shard_{k:03d}")
         np.savez_compressed(p + ".tmp.npz", **d)
         os.replace(p + ".tmp.npz", p + ".npz")
@@ -133,7 +191,8 @@ def load_rows(dirs: list[str], lam: float, tau: float) -> dict:
             d = dict(np.load(p))
             d["game"] = d["game"].astype(np.int64) + (len(parts) + 1) * 1_000_000
             parts.append(d)
-    d = {k: np.concatenate([x[k] for x in parts]) for k in parts[0]}
+    keys = set.intersection(*(set(x) for x in parts))
+    d = {k: np.concatenate([x[k] for x in parts]) for k in keys}
     m = d["mask"]
     qc = DI.completed_q(d["q"].astype(np.float64), d["visits"], d["logits"].astype(np.float32), m, d["root"])
     d["pi"] = DI.soft_targets(d["logits"].astype(np.float32), qc, m, tau).astype(np.float16)
@@ -206,10 +265,18 @@ def run(cmd: list[str], log: str) -> None:
 
 
 def evaluate(a) -> None:
+    """Raw net vs jvstokes's raw net, or with --search N both sides searching N sims (closer to the full bot)."""
     net = H.load(a.model).eval().to(DEV)
-    r = H.evaluate(net, "jv", a.games, a.seed, H._JVNet().eval(), threads=a.threads)
-    r = {k: int(v) if k in ("n", "draws") else float(v) for k, v in r.items()}
-    print(a.model, "vs jv", H.fmt(r), flush=True)
+    if a.search:
+        from .jvsearch import make_player, match, search_player
+
+        ours = search_player(net, a.games, f"sims={a.search}", a.threads)
+        theirs = make_player(f"jvsearch:sims={a.search}", None, a.games, a.threads)
+        r = match(ours, theirs, a.games, a.seed, threads=a.threads)
+    else:
+        r = H.evaluate(net, "jv", a.games, a.seed, H._JVNet().eval(), threads=a.threads)
+    r = {k: int(v) if k in ("n", "draws", "secs") else float(v) for k, v in r.items()}
+    print(a.model, f"vs jv{f' (both {a.search}-sim search)' if a.search else ''}", H.fmt(r), flush=True)
     if a.out:
         with open(a.out, "w") as f:
             json.dump(r, f)
@@ -227,11 +294,12 @@ def loop(a) -> None:
             json.dump(st, f, indent=1)
         os.replace(sp + ".tmp", sp)
 
-    def score(model: str, tag: str) -> float:
-        out = os.path.join(a.dir, f"eval_{tag}.json")
+    def score(model: str, tag: str, search: int = 0) -> float:
+        out = os.path.join(a.dir, f"eval_{'s' if search else ''}{tag}.json")
         if not os.path.exists(out):
-            run(py + ["eval", "--model", model, "--games", str(a.eval_games), "--threads", str(a.threads),
-                      "--out", out], log)  # fmt: skip
+            games = a.search_games if search else a.eval_games
+            run(py + ["eval", "--model", model, "--games", str(games), "--threads", str(a.threads),
+                      "--search", str(search), "--out", out], log)  # fmt: skip
         return json.load(open(out))["rate"]
 
     init = a.init
@@ -250,15 +318,22 @@ def loop(a) -> None:
         st.update(best=init, best_rate=score(init, "r0"), cur=init)
         save_state()
         print(f"start {init}: {100 * st['best_rate']:.1f}% vs jv", flush=True)
+    if a.search_every and "search0" not in st:
+        st["search0"] = score(init, "r0", a.search_sims)
+        save_state()
+        print(f"start {init}: {100 * st['search0']:.1f}% vs jv, both {a.search_sims}-sim search", flush=True)
     for r in range(1, a.rounds + 1):
         key = str(r)
         if key in st["rounds"]:
             continue
         cur, out = st["cur"], os.path.join(a.dir, f"r{r}.pt")
         data = os.path.join(a.dir, f"r{r}")
+        past = [init] + [os.path.join(a.dir, f"r{i}.pt") for i in range(1, r) if st["rounds"][str(i)]["kept"]]
+        league = [x for x in past if x != cur][-a.league_size :] if a.league_size else []
         run(py + ["gen", "--model", cur, "--out", data, "--games", str(a.games), "--envs", str(a.envs),
                   "--sims", str(a.sims), "--fast", str(a.fast), "--p-full", str(a.p_full),
-                  "--opp-frac", str(a.opp_frac), "--seed", str(1000003 * r),
+                  "--opp-frac", str(a.opp_frac), "--opp-mix", a.opp_mix, "--league", ",".join(league),
+                  "--p-disagree", str(a.p_disagree), "--seed", str(1000003 * r),
                   "--threads", str(a.threads)], log)  # fmt: skip
         if not os.path.exists(out):
             dirs = [os.path.join(a.dir, f"r{i}") for i in range(max(1, r - a.window + 1), r + 1)]
@@ -272,9 +347,13 @@ def loop(a) -> None:
             st.update(best=os.path.join(a.dir, "best.pt"), best_rate=rate, best_round=r)
         st["cur"] = out if kept else st["best"]
         st["rounds"][key] = {"rate": rate, "kept": kept, "trained_from": cur}
+        srate = ""
+        if a.search_every and r % a.search_every == 0:
+            st["rounds"][key]["search_rate"] = score(out, f"r{r}", a.search_sims)
+            srate = f"; {100 * st['rounds'][key]['search_rate']:.1f}% with {a.search_sims}-sim search on both sides"
         save_state()
         print(f"round {r}: {100 * rate:.1f}% vs jv, best {100 * st['best_rate']:.1f}%"
-              f"{'' if kept else ' (rolled back)'}", flush=True)  # fmt: skip
+              f"{'' if kept else ' (rolled back)'}{srate}", flush=True)  # fmt: skip
 
 
 def main(argv=None) -> None:
@@ -289,13 +368,25 @@ def main(argv=None) -> None:
         p.add_argument("--sims", type=int, default=512, help="full search")
         p.add_argument("--fast", type=int, default=64, help="cheap search for unrecorded moves")
         p.add_argument("--p-full", type=float, default=0.25)
-        p.add_argument("--opp-frac", type=float, default=0.25, help="games with jvstokes's raw net in one seat")
+        p.add_argument("--opp-frac", type=float, default=0.25, help="games with an opponent from --opp-mix in one seat")
+        p.add_argument(
+            "--opp-mix",
+            default="jv=0.4,league=0.4,bots=0.2",
+            help="opponent shares: jvstokes's raw net, our earlier checkpoints, jvstokes's scripted bots",
+        )
+        p.add_argument(
+            "--p-disagree",
+            type=float,
+            default=1.0,
+            help="chance of a full search where the cheap search overrode the net's top move",
+        )
         p.add_argument("--threads", type=int, default=8, help="game-engine and search threads")
 
     g = sub.add_parser("gen")
     gen_args(g)
     g.add_argument("--out", required=True)
     g.add_argument("--seed", type=int, default=0)
+    g.add_argument("--league", default="", help="comma-separated earlier checkpoints to play against")
     t = sub.add_parser("train")
     t.add_argument("--model", required=True)
     t.add_argument("--data", nargs="+", required=True)
@@ -304,7 +395,11 @@ def main(argv=None) -> None:
     l_.add_argument("--init", required=True)
     l_.add_argument("--dir", required=True)
     l_.add_argument("--rounds", type=int, default=6)
-    l_.add_argument("--window", type=int, default=2)
+    l_.add_argument("--window", type=int, default=4, help="train on the data of the last N rounds")
+    l_.add_argument("--league-size", type=int, default=4, help="earlier kept checkpoints used as opponents")
+    l_.add_argument("--search-sims", type=int, default=256)
+    l_.add_argument("--search-every", type=int, default=2, help="every N rounds also score with search on both sides")
+    l_.add_argument("--search-games", type=int, default=1000)
     gen_args(l_, model=False)
     l_.add_argument("--eval-games", type=int, default=2000)
     l_.add_argument("--rollback", type=float, default=0.03, help="discard a round scoring this far below the best")
@@ -315,6 +410,7 @@ def main(argv=None) -> None:
     v.add_argument("--games", type=int, default=2000)
     v.add_argument("--seed", type=int, default=0)
     v.add_argument("--threads", type=int, default=8)
+    v.add_argument("--search", type=int, default=0, help="both sides search this many sims")
     v.add_argument("--out", default="")
     for p in (t, l_):
         p.add_argument("--epochs", type=float, default=2.0)
