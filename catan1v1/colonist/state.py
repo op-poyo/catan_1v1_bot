@@ -83,6 +83,8 @@ class ColonistGame:
         self.turn_col = None
         self.free_roads = 0
         self._turn_start: dict = {}
+        self.opp_dev_events: list[tuple[str, int]] = []  # opponent's ("buy" | "play" | "end", turn), for card timing
+        self._dev_seen: tuple[int, int] | None = None
 
     # ---- messages -------------------------------------------------------------------------------
     def feed(self, msg: dict) -> bool:
@@ -98,6 +100,7 @@ class ColonistGame:
             self.settings = dict(p.get("gameSettings") or {})
             self.bmap = None
             self._turn_key = None
+            self.opp_dev_events, self._dev_seen = [], None
         elif t == DIFF and isinstance(p, dict) and self.gs is not None:
             merge(self.gs, p.get("diff") or {})
         elif t == LEGAL_CORNERS:
@@ -179,6 +182,15 @@ class ColonistGame:
     def _track_turn(self) -> None:
         cs = self.gs["currentState"]
         key = (cs.get("completedTurns"), tuple(cs.get("currentTurnPlayerColors") or []))
+        prev = self._turn_key
+        h, u = map(len, self._devs(self.opp))
+        if self._dev_seen is not None:
+            t = int((prev or key)[0] or 0)
+            self.opp_dev_events += [("play", t)] * max(0, u - self._dev_seen[1])
+            self.opp_dev_events += [("buy", t)] * max(0, (h - self._dev_seen[0]) + (u - self._dev_seen[1]))
+        self._dev_seen = (h, u)
+        if prev is not None and prev[0] != key[0] and self.opp in prev[1]:
+            self.opp_dev_events.append(("end", int(prev[0] or 0)))
         if key != self._turn_key:
             self._turn_key = key
             self._turn_start = {c: self._devs(c) for c in self.order}

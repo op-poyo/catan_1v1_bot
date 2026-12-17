@@ -66,7 +66,7 @@ class Advisor:
         self.sims = sims
         self._pool = None
 
-    def _search(self, g: E.Game, player: int) -> dict:
+    def _search(self, g: E.Game, player: int, vp_belief=None) -> dict:
         """jvstokes's search with our net: visit shares, searched value and the main line for ``player``."""
         from catan import search as S
 
@@ -74,6 +74,7 @@ class Advisor:
             self._ev = _Evaluator(self.net)
             self._pool = S.SearchPool(1, S.SearchConfig(sims=self.sims, threads=1, obs_version=OBS_VERSION))
         pool = self._pool
+        pool.set_vp_belief(0, vp_belief)
         pool.set_root(0, g, player)
         pool.run(self._ev)
         r, st = pool.result(0), pool.stats(0)
@@ -119,7 +120,7 @@ class Advisor:
         p, v, jm = self._scores(g, dec, only)
         codec = D.ActionCodec(game.bmap)
         if self.sims > 0 and only is None and st["phase"] != D.P_DISCARD and jm.sum() > 1:
-            sr = self._search(g, dec)
+            sr = self._search(g, dec, self._vp_belief(game, g, out["notes"]))
             p, v = sr["p"], sr["v"]
             out["sims"] = sr["sims"]
             out["line"] = [d for d in (self.describe(game, codec.encode(a), a) for a in sr["line"])
@@ -140,6 +141,17 @@ class Advisor:
         out["legal_mismatch"] = self._check_legal(game, st, jm)
         out["ok"] = True
         return out
+
+    @staticmethod
+    def _vp_belief(game: ColonistGame, g: E.Game, notes: list):
+        """Odds of how many of the opponent's hidden dev cards are VP cards, from how long each went unplayed."""
+        from catan import vp_belief as B
+
+        b = B.game_belief(g, game.seat(game.me), B.card_ages(game.opp_dev_events))
+        if b is not None:
+            odds = ", ".join(f"{k}: {_pct(2 * x - 1)}%" for k, x in enumerate(b))
+            notes.append(f"opponent's VP cards, odds from card timing: {odds}")
+        return b
 
     def _discard(self, g: E.Game, player: int, n: int) -> dict:
         """Colonist discards all cards at once; the engine one at a time, so chain the model's picks."""
