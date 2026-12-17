@@ -20,6 +20,7 @@ import time
 import numpy as np
 import torch
 from torch import nn
+from torch.nn import functional as F
 
 from ..external import jv_arena, jv_torch
 from ..external.jv_torch import HexNet
@@ -232,7 +233,7 @@ def train(args) -> None:
             log.flush()
 
     emit(json.dumps(vars(args)))
-    while time.time() - t0 < args.hours * 3600:
+    while time.time() - t0 < args.hours * 3600 and not (args.updates and update >= args.updates):
         update += 1
         if use_aux:
             net.aux_detach = update <= args.aux_warmup
@@ -323,7 +324,11 @@ def train(args) -> None:
                     al = torch.zeros((), device=DEV)
                 logp = torch.log_softmax(logits, -1)
                 lp = logp.gather(1, Af[b][:, None])[:, 0]
-                vl = ((v - RET[b]) ** 2).mean()
+                if args.vloss == "bce":  # log-loss on P(win) = (v + 1) / 2, as jvstokes trains it
+                    pw = ((v + 1) / 2).clamp(1e-4, 1 - 1e-4)
+                    vl = F.binary_cross_entropy(pw, ((RET[b] + 1) / 2).clamp(0, 1))
+                else:
+                    vl = ((v - RET[b]) ** 2).mean()
                 ent = -(logp.exp() * logp.clamp(min=-30)).sum(-1).mean()
                 if teacher:
                     pl = -lp.mean()
@@ -379,6 +384,7 @@ def main(argv=None) -> None:
         p.add_argument("--d", type=int, default=64)
         p.add_argument("--blocks", type=int, default=6)
         p.add_argument("--hours", type=float, default=1.0)
+        p.add_argument("--updates", type=int, default=0, help="stop after this many updates (0: no limit)")
         p.add_argument("--envs", type=int, default=1024)
         p.add_argument("--steps", type=int, default=64)
         p.add_argument("--epochs", type=int, default=2)
@@ -388,6 +394,7 @@ def main(argv=None) -> None:
         p.add_argument("--teacher", help="bc: imitate this hexzero net (sampled moves) instead of the champion")
         p.add_argument("--clip", type=float, default=0.2)
         p.add_argument("--vf", type=float, default=0.5)
+        p.add_argument("--vloss", choices=("se", "bce"), default="se", help="value loss: squared error or log-loss")
         p.add_argument("--ent", type=float, default=0.003)
         p.add_argument("--gamma", type=float, default=0.999)
         p.add_argument("--lam", type=float, default=0.95)
