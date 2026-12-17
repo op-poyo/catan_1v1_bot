@@ -144,9 +144,11 @@ class Search:
         return cand[np.arange(B), q.argmax(1)]
 
 
-def evaluate(net, opp: str, games: int, seed: int = 0, jv_net=None, search: Search | None = None) -> dict:
+def evaluate(
+    net, opp: str, games: int, seed: int = 0, jv_net=None, search: Search | None = None, threads: int = 8
+) -> dict:
     """Greedy ``net`` vs ``opp`` ('champ' or 'jv'); one game per env, seats alternate by env."""
-    ar = jv_arena.Arena(games, seed=10_000 + seed, threads=8, base=EVAL_ARENA_BASE)
+    ar = jv_arena.Arena(games, seed=10_000 + seed, threads=threads, base=EVAL_ARENA_BASE)
     seat = np.arange(games) % 2
     res = np.full(games, -1)
     champ = champion_params()
@@ -202,7 +204,7 @@ def train(args) -> None:
     scaler = torch.amp.GradScaler(DEV.type, enabled=DEV.type == "cuda")
     rng = np.random.default_rng(args.seed)
     N, T = args.envs, args.steps
-    ar = jv_arena.Arena(N, seed=args.seed, threads=8, priv=use_aux)
+    ar = jv_arena.Arena(N, seed=args.seed, threads=args.threads, priv=use_aux)
     champ = champion_params()
     tnet = load(args.teacher).to(DEV).eval() if teacher and args.teacher else None
     jv_net = _JVNet().eval()
@@ -362,8 +364,8 @@ def train(args) -> None:
             pool.append(copy.deepcopy(net).eval())
             pool = pool[-args.pool_size :]
         if update % args.eval_every == 0:
-            rc = evaluate(net, "champ", args.eval_games, seed=update)
-            rj = evaluate(net, "jv", args.eval_games, seed=update, jv_net=jv_net)
+            rc = evaluate(net, "champ", args.eval_games, seed=update, threads=args.threads)
+            rj = evaluate(net, "jv", args.eval_games, seed=update, jv_net=jv_net, threads=args.threads)
             emit(f"eval upd {update}: vs champion {fmt(rc)} | vs jvstokes {fmt(rj)}")
             meta = {"update": update, "vs_champion": float(rc["rate"]), "vs_jv": float(rj["rate"])}
             save(net, args.out, meta)
@@ -410,15 +412,17 @@ def main(argv=None) -> None:
         p.add_argument("--seed", type=int, default=0)
         p.add_argument("--log")
         p.add_argument("--compile", type=int, default=0)
-    p.add_argument("--attn", default="", help="add global attention after these blocks, e.g. 3,6")
-    p.add_argument("--aux", type=float, default=0.0, help="weight of the extra prediction heads (jvstokes: 0.25)")
-    p.add_argument("--aux-warmup", type=int, default=0, help="first N updates train only the extra heads")
+        p.add_argument("--threads", type=int, default=8, help="game-engine threads")
+        p.add_argument("--attn", default="", help="add global attention after these blocks, e.g. 3,6")
+        p.add_argument("--aux", type=float, default=0.0, help="weight of the extra prediction heads (jvstokes: 0.25)")
+        p.add_argument("--aux-warmup", type=int, default=0, help="first N updates train only the extra heads")
     e = sub.add_parser("eval")
     e.add_argument("--model", required=True)
     e.add_argument("--games", type=int, default=1000)
     e.add_argument("--seed", type=int, default=0)
     e.add_argument("--search", help="k,c,depth for rollout search (default: plain greedy net)")
     e.add_argument("--opp", default="champ,jv")
+    e.add_argument("--threads", type=int, default=8, help="game-engine threads")
     a = ap.parse_args(argv)
     if a.cmd == "eval":
         net = load(a.model).eval()
@@ -428,7 +432,7 @@ def main(argv=None) -> None:
             sr = Search(net, min(a.games, 256), k, c, depth, seed=a.seed)
         for o in a.opp.split(","):
             t = time.time()
-            r = evaluate(net, o, a.games, a.seed, _JVNet().eval() if o == "jv" else None, sr)
+            r = evaluate(net, o, a.games, a.seed, _JVNet().eval() if o == "jv" else None, sr, threads=a.threads)
             print(f"vs {o}", fmt(r), f"{time.time() - t:.0f}s", flush=True)
         return
     train(a)

@@ -17,7 +17,7 @@ import time
 W: dict = {}
 
 
-def _init(model: str, ours: str, theirs: str):
+def _init(model: str, ours: str, theirs: str, belief: bool = False):
     import torch
 
     torch.set_num_threads(1)
@@ -45,18 +45,48 @@ def _init(model: str, ours: str, theirs: str):
 
         def __init__(self):
             self.sp = S.SearchPlayer(mine, J.search_config(ours), max_searches=1)
+            self.sp.use_belief = belief
 
         def act(self, game):
             return int(self.sp.act(game)), None
 
-    if ":" in ours:  # a jvstokes player spec (e.g. their full player) driven by our net
+    if ours.startswith("late:"):  # our search + jvstokes's late-game rollout checks, no rollout openings
+        from catan import opening_player as OP
+
+        S.load_evaluator = lambda *a, **k: mine
+        q = dict(kv.split("=") for kv in ours[5:].split("&") if kv)
+        vp_at = int(q.pop("vp", 99))
+        inner = OP.load_opening_player("weights/catan.safetensors?" + "&".join(f"{k}={v}" for k, v in q.items()))
+
+        class Endgame(P.Player):
+            name = f"ours({ours})"
+
+            def reset(self, seat, seed):
+                inner.reset(seat, seed)
+
+            def act(self, game):
+                if game.phase == 0:
+                    return inner.main.act(game)
+                late = int(game.info()[3]) >= int(inner.opts["late"]) or max(map(game.public_vp, (0, 1))) >= vp_at
+                if late and game.phase >= 2 and int(game.legal().sum()) >= 2:
+                    try:
+                        return inner._check(game, "late")
+                    except Exception as e:  # noqa: BLE001
+                        print(f"late check failed: {e}", flush=True)
+                return inner.main.act(game)
+
+        W["ours"] = Endgame()
+    elif ":" in ours:  # a jvstokes player spec (e.g. their full player) driven by our net
         S.load_evaluator = lambda *a, **k: mine
         W["ours"] = P.load_player(ours)
     else:
         W["ours"] = Ours()
+    W["belief"] = belief
 
 
 def play(seed: int) -> dict:
+    from catan1v1.bots.devtiming import DevTimer
+
     E = W["E"]
     t0 = time.time()
     our_seat = seed % 2
@@ -65,16 +95,21 @@ def play(seed: int) -> dict:
     for s, pl in enumerate(players):
         pl.reset(s, seed)
     game = E.Game(seed=seed)
+    timer = DevTimer(our_seat) if W.get("belief") else None
     secs = [0.0, 0.0]
     while not game.over:
         legal = game.legal_actions()
         if len(legal) == 1:
-            game.apply(int(legal[0]))
-            continue
-        d = game.decision
-        t = time.time()
-        a, _ = players[d].act(game)
-        secs[d] += time.time() - t
+            a = int(legal[0])
+        else:
+            d = game.decision
+            if timer is not None and d == our_seat:
+                game.vp_belief = timer.belief(game)
+            t = time.time()
+            a, _ = players[d].act(game)
+            secs[d] += time.time() - t
+        if timer is not None:
+            timer.observe(game, a)
         game.apply(int(a))
     w = int(game.winner)
     return {
@@ -98,6 +133,7 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--belief", action="store_true", help="our search samples hidden VP cards from dev-card timing")
     a = ap.parse_args()
     from catan1v1.external.jvstokes import JV_DIR
 
@@ -110,7 +146,7 @@ def main():
         done = {json.loads(x)["seed"] for x in open(a.out)}
     seeds = [s for s in range(a.seed, a.seed + a.games) if s not in done]
     ctx = mp.get_context("spawn")
-    with ctx.Pool(a.workers, _init, (a.model, a.ours, theirs)) as pool, open(a.out, "a") as f:
+    with ctx.Pool(a.workers, _init, (a.model, a.ours, theirs, a.belief)) as pool, open(a.out, "a") as f:
         for r in pool.imap_unordered(play, seeds):
             f.write(json.dumps(r) + "\n")
             f.flush()
