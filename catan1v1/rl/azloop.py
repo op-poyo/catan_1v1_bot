@@ -4,7 +4,8 @@ gen:   every move is chosen by jvstokes's Gumbel search with our net. Most moves
        with probability --p-full a move gets a full search (--sims) and becomes a training row (q, visits, prior).
        Moves where the cheap search overrode the net's top move also get a full search (--p-disagree).
        A fraction of games (--opp-frac) puts an opponent in one seat, drawn by --opp-mix from jvstokes's raw net,
-       our earlier kept checkpoints (the league) and jvstokes's four scripted bots, to stay generally strong.
+       jvstokes's net with a small search (jvs, --opp-sims), our earlier kept checkpoints (the league) and
+       jvstokes's four scripted bots, to stay generally strong.
 train: policy towards the prior sharpened by the completed search Q (pi' ~ exp(log p + Q / tau), as jvstokes),
        value towards TD(lambda) over the full searches' root values, ending at the result.
 loop:  gen -> train -> --eval-games check vs jvstokes's raw net, repeated; each round trains on the last --window
@@ -16,6 +17,7 @@ loop:  gen -> train -> --eval-games check vs jvstokes's raw net, repeated; each 
 
   python -m catan1v1.rl.azloop loop --init models/plus_u4200.pt --dir runs/azk --rounds 6 --games 3072
   python -m catan1v1.rl.azloop loop --init models/plus_u4200.pt --dir runs/azL --student 96,8 --threads 24
+  ... --opp-mix jv=0.2,jvs=0.4,league=0.3,bots=0.1   # with --opp-frac 0.25: 10% of games vs jvstokes's 64-sim search
 """
 
 from __future__ import annotations
@@ -45,16 +47,37 @@ from catan import search as S
 KEYS = ("obs", "mask", "logits", "q", "visits", "root", "decider", "game", "ply", "turn")
 
 
-def opponents(jv, league: list[str], mix: str) -> tuple[list, np.ndarray]:
-    """[(name, net or scripted-bot id)] and their sampling weights, from --opp-mix 'jv=..,league=..,bots=..'."""
-    w = {k: float(v) for k, v in (x.split("=") for x in mix.split(",") if x)}
+class SearchOpp:
+    """An opponent choosing each move by Gumbel search (--opp-sims) with a net (jvstokes's, for 'jvs')."""
+
+    def __init__(self, net, envs: int, sims: int, threads: int):
+        self.ev = TorchEvaluator(net)
+        self.pool = S.SearchPool(envs, search_config(f"sims={sims}", threads=threads))
+
+    def act(self, env, idx: np.ndarray, m: np.ndarray, acts: np.ndarray) -> None:
+        idx = idx[m[idx].sum(1) >= 2]
+        if len(idx):
+            self.pool.set_roots_venv(env, idx)
+            self.pool.run(self.ev)
+            acts[idx] = [self.pool.result(j)["action"] for j in range(len(idx))]
+
+
+def parse_mix(mix: str) -> dict[str, float]:
+    return {k: float(v) for k, v in (x.split("=") for x in mix.split(",") if x)}
+
+
+def opponents(jv, league: list[str], mix: str, jv_search: SearchOpp | None = None) -> tuple[list, np.ndarray]:
+    """[(name, net, scripted-bot id or SearchOpp)] and their sampling weights, from
+    --opp-mix 'jv=..,jvs=..,league=..,bots=..'."""
+    w = parse_mix(mix)
     if not league:
         w["jv"] = w.get("jv", 0.0) + w.pop("league", 0.0)
     opps, wt = [], []
     for name, share in w.items():
         if share <= 0:
             continue
-        group = {"jv": [("jv", jv)], "league": [(f"league:{os.path.basename(p)}", H.load(p).eval()) for p in league],
+        group = {"jv": [("jv", jv)], "jvs": [("jvsearch", jv_search)],
+                 "league": [(f"league:{os.path.basename(p)}", H.load(p).eval()) for p in league],
                  "bots": [(f"bot:{b}", E.BOTS[b]) for b in ("greedy", "devrush", "city", "road")]}[name]  # fmt: skip
         opps += group
         wt += [share / len(group)] * len(group)
@@ -101,9 +124,12 @@ def gen_shard(
         for k in np.unique(opp_id[by_opp]):
             idx = np.flatnonzero(by_opp & (opp_id == k))
             o = opps[k][1]
-            acts[idx] = (
-                env.bot_actions_idx(o, idx) if isinstance(o, int) else H.act(o, obs[idx], m[idx], greedy=True)[0]
-            )
+            if isinstance(o, SearchOpp):
+                o.act(env, idx, m, acts)
+            elif isinstance(o, int):
+                acts[idx] = env.bot_actions_idx(o, idx)
+            else:
+                acts[idx] = H.act(o, obs[idx], m[idx], greedy=True)[0]
         free = live & ~by_opp & (m.sum(1) >= 2)
         is_full = free & (rng.random(n) < p_full)
         upgraded = np.zeros(n, bool)
@@ -165,7 +191,8 @@ def gen_shard(
 def gen(a) -> None:
     os.makedirs(a.out, exist_ok=True)
     net, jv = H.load(a.model).eval(), H._JVNet().eval()
-    opps, opp_w = opponents(jv, [p for p in a.league.split(",") if p], a.opp_mix)
+    jv_search = SearchOpp(jv, a.envs, a.opp_sims, a.threads) if parse_mix(a.opp_mix).get("jvs", 0) > 0 else None
+    opps, opp_w = opponents(jv, [p for p in a.league.split(",") if p], a.opp_mix, jv_search)
     ev = TorchEvaluator(net)
     fast = S.SearchPool(a.envs, search_config(f"sims={a.fast}", threads=a.threads))
     full = S.SearchPool(a.envs, search_config(f"sims={a.sims}", threads=a.threads))
@@ -332,7 +359,8 @@ def loop(a) -> None:
         league = [x for x in past if x != cur][-a.league_size :] if a.league_size else []
         run(py + ["gen", "--model", cur, "--out", data, "--games", str(a.games), "--envs", str(a.envs),
                   "--sims", str(a.sims), "--fast", str(a.fast), "--p-full", str(a.p_full),
-                  "--opp-frac", str(a.opp_frac), "--opp-mix", a.opp_mix, "--league", ",".join(league),
+                  "--opp-frac", str(a.opp_frac), "--opp-mix", a.opp_mix, "--opp-sims", str(a.opp_sims),
+                  "--league", ",".join(league),
                   "--p-disagree", str(a.p_disagree), "--seed", str(1000003 * r),
                   "--threads", str(a.threads)], log)  # fmt: skip
         if not os.path.exists(out):
@@ -372,8 +400,10 @@ def main(argv=None) -> None:
         p.add_argument(
             "--opp-mix",
             default="jv=0.4,league=0.4,bots=0.2",
-            help="opponent shares: jvstokes's raw net, our earlier checkpoints, jvstokes's scripted bots",
+            help="opponent shares: jvstokes's raw net (jv), jvstokes's net with --opp-sims search (jvs), "
+            "our earlier checkpoints (league), jvstokes's scripted bots (bots)",
         )
+        p.add_argument("--opp-sims", type=int, default=64, help="search size of the jvs opponent")
         p.add_argument(
             "--p-disagree",
             type=float,
