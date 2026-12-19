@@ -3,6 +3,10 @@
 gen:   every move is chosen by jvstokes's Gumbel search with our net. Most moves use a cheap search (--fast sims);
        with probability --p-full a move gets a full search (--sims) and becomes a training row (q, visits, prior).
        Moves where the cheap search overrode the net's top move also get a full search (--p-disagree).
+       Adaptive: moves where the net is already --sure (top-move prob) get a full search only with prob --p-sure
+       (their value rows are reweighted to compensate), and above --skip-fast the net's move is played unsearched.
+       Hidden-card-critical moves (the opponent's unseen dev cards, if VP cards, would bring them within --crit-gap
+       of winning: the VP-card-or-Monopoly spots) always get a full search.
        A fraction of games (--opp-frac) puts an opponent in one seat, drawn by --opp-mix from jvstokes's raw net,
        jvstokes's net with a small search (jvs, --opp-sims), our earlier kept checkpoints (the league) and
        jvstokes's four scripted bots, to stay generally strong.
@@ -44,7 +48,7 @@ from catan import azero as AZ
 from catan import distill as DI
 from catan import search as S
 
-KEYS = ("obs", "mask", "logits", "q", "visits", "root", "decider", "game", "ply", "turn")
+KEYS = ("obs", "mask", "logits", "q", "visits", "root", "decider", "game", "ply", "turn", "w")
 
 
 class SearchOpp:
@@ -85,6 +89,15 @@ def opponents(jv, league: list[str], mix: str, jv_search: SearchOpp | None = Non
     return opps, wt / wt.sum()
 
 
+_CRIT = [E.glob_index(k) for k in ("vp_me", "vp_pub_op", "vp_to_win", "dev_hidden_op")]
+
+
+def critical(obs: np.ndarray, gap: int) -> np.ndarray:
+    """Moves where the opponent's hidden dev cards, if all VP cards, would leave them within ``gap`` of winning."""
+    vme, vop, left, hid = np.rint(obs[:, _CRIT].astype(np.float32) * [15, 15, 15, 5]).T
+    return (hid > 0) & (vop + hid >= vme + left - gap)
+
+
 def masked_argmax(net, obs: np.ndarray, m: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     with torch.no_grad(), torch.autocast(DEV.type, dtype=torch.float16, enabled=DEV.type == "cuda"):
         lg = net(torch.from_numpy(obs).to(DEV))[0].float().clamp(-60, 60)
@@ -105,9 +118,17 @@ def gen_shard(
     opp_frac: float,
     p_disagree: float = 1.0,
     threads: int = 8,
+    sure: float = 1.0,
+    p_sure: float | None = None,
+    skip_fast: float = 1.0,
+    crit_gap: int = -1,
 ) -> tuple[dict, dict]:
     """Full searches go to a random --p-full of moves plus, with prob --p-disagree, every move where the cheap
-    search picked something other than the net's top move (the positions the net has most to learn from)."""
+    search picked something other than the net's top move (the positions the net has most to learn from).
+    Moves whose net top-move prob is >= ``sure`` get a full search with prob ``p_sure`` instead (59% of full
+    searches, but 5% of the policy signal, at 0.99); >= ``skip_fast`` plays the net's top move without the cheap
+    search. Hidden-card-critical moves (``critical``, unless ``crit_gap`` < 0) always get one.
+    Row weight ``w`` (--p-full / chance of a full search) lets training keep the value targets unbiased."""
     rng = np.random.default_rng(seed)
     env = E.VecEnv(n, seed=seed, threads=threads)
     obs, mask, player = env.reset()
@@ -116,7 +137,7 @@ def gen_shard(
     opp_id = np.where(has_opp, rng.choice(len(opps), n, p=opp_w), -1)
     live, winner, ply = np.ones(n, bool), np.full(n, -1), np.zeros(n, np.int32)
     rec = {k: [] for k in KEYS + ("upgraded",)}
-    n_moves = n_full = n_dis = n_up = 0
+    n_moves = n_full = n_dis = n_up = n_skip = n_crit = 0
     while live.any():
         m = mask.astype(bool)
         acts = m.argmax(1).astype(np.int32)
@@ -131,15 +152,26 @@ def gen_shard(
             else:
                 acts[idx] = H.act(o, obs[idx], m[idx], greedy=True)[0]
         free = live & ~by_opp & (m.sum(1) >= 2)
-        is_full = free & (rng.random(n) < p_full)
         upgraded = np.zeros(n, bool)
         fi = np.flatnonzero(free)
-        top = np.full(n, -1)
+        top, pmax = np.full(n, -1), np.zeros(n, np.float32)
         if len(fi):
             top[fi], lg_free = masked_argmax(net, obs[fi], m[fi])
             logits = np.zeros((n, lg_free.shape[1]), np.float32)
             logits[fi] = lg_free
-        idx = np.flatnonzero(free & ~is_full)
+            lf = np.where(m[fi], lg_free, -np.inf)
+            pmax[fi] = 1.0 / np.exp(lf - lf.max(1, keepdims=True)).sum(1)
+        pf = np.where(pmax >= sure, p_full if p_sure is None else p_sure, p_full)
+        if crit_gap >= 0:
+            crit = free & critical(obs, crit_gap)
+            pf[crit] = 1.0
+            n_crit += int(crit.sum())
+        is_full = free & (rng.random(n) < pf)
+        w = p_full / np.maximum(pf, 1e-9)
+        skip = free & ~is_full & (pmax >= skip_fast)
+        acts[skip] = top[skip]
+        n_skip += int(skip.sum())
+        idx = np.flatnonzero(free & ~is_full & ~skip)
         if len(idx):
             fast.set_roots_venv(env, idx)
             fast.run(ev)
@@ -148,6 +180,7 @@ def gen_shard(
             n_dis += len(dis)
             up = dis[rng.random(len(dis)) < p_disagree]
             upgraded[up], is_full[up] = True, True
+            w[up] = 1.0
             n_up += len(up)
         idx = np.flatnonzero(is_full)
         if len(idx):
@@ -166,6 +199,7 @@ def gen_shard(
             rec["ply"].append(ply[idx].copy())
             rec["turn"].append(np.asarray(env.turn)[idx].astype(np.int16))
             rec["upgraded"].append(upgraded[idx].astype(np.int8))
+            rec["w"].append(w[idx].astype(np.float32))
         n_moves += int(free.sum())
         n_full += int(is_full.sum())
         obs, mask, player, done, info = env.step(acts)
@@ -184,7 +218,7 @@ def gen_shard(
         if len(g):
             vs[name] = [len(g), round(float(np.mean(winner[g] != opp_seat[g])), 3)]
     info_d = {"games": n, "moves": n_moves, "full": n_full, "disagree": n_dis, "upgraded": n_up,
-              "rows": len(out["z"]), "vs": vs}  # fmt: skip
+              "skipped": n_skip, "critical": n_crit, "rows": len(out["z"]), "vs": vs}  # fmt: skip
     return out, info_d
 
 
@@ -200,7 +234,7 @@ def gen(a) -> None:
     while k * a.envs < a.games:
         t0 = time.time()
         d, info = gen_shard(net, opps, opp_w, fast, full, ev, a.envs, a.seed + 1000 * k, a.p_full, a.opp_frac,
-                            a.p_disagree, a.threads)  # fmt: skip
+                            a.p_disagree, a.threads, a.sure, a.p_sure, a.skip_fast, a.crit_gap)  # fmt: skip
         p = os.path.join(a.out, f"shard_{k:03d}")
         np.savez_compressed(p + ".tmp.npz", **d)
         os.replace(p + ".tmp.npz", p + ".npz")
@@ -216,6 +250,7 @@ def load_rows(dirs: list[str], lam: float, tau: float) -> dict:
     for dr in dirs:
         for p in sorted(glob.glob(os.path.join(dr, "shard_*.npz"))):
             d = dict(np.load(p))
+            d.setdefault("w", np.ones(len(d["z"]), np.float32))
             d["game"] = d["game"].astype(np.int64) + (len(parts) + 1) * 1_000_000
             parts.append(d)
     keys = set.intersection(*(set(x) for x in parts))
@@ -234,6 +269,7 @@ def train(a) -> None:
     net = H.load(a.model)
     obs, mask = torch.from_numpy(d["obs"]), torch.from_numpy(d["mask"])
     pi, g = torch.from_numpy(d["pi"]), torch.from_numpy(d["g"])
+    vw = torch.from_numpy((d["w"] / d["w"].mean()).astype(np.float32))
     tr, ho = np.flatnonzero(~hold), np.flatnonzero(hold)
 
     def holdout() -> str:
@@ -263,11 +299,12 @@ def train(a) -> None:
                 break
             j = torch.from_numpy(perm[b0 : b0 + a.batch])
             o, m, t, z = obs[j].to(DEV).float(), mask[j].to(DEV), pi[j].to(DEV).float(), g[j].to(DEV)
+            wv = vw[j].to(DEV)
             for pg in opt.param_groups:
                 pg["lr"] = a.lr * min(1.0, (s + 1) / 200)
             lg, v = H.forward(net, o, m)
             pl = -(t * torch.log_softmax(lg, -1).clamp(min=-30)).sum(-1).mean()
-            vl = ((v - z) ** 2).mean()
+            vl = (wv * (v - z) ** 2).sum() / wv.sum()
             opt.zero_grad(set_to_none=True)
             scaler.scale(pl + a.value_coef * vl).backward()
             scaler.unscale_(opt)
@@ -362,12 +399,17 @@ def loop(a) -> None:
                   "--opp-frac", str(a.opp_frac), "--opp-mix", a.opp_mix, "--opp-sims", str(a.opp_sims),
                   "--league", ",".join(league),
                   "--p-disagree", str(a.p_disagree), "--seed", str(1000003 * r),
+                  "--sure", str(a.sure), "--p-sure", str(a.p_sure), "--skip-fast", str(a.skip_fast),
+                  "--crit-gap", str(a.crit_gap),
                   "--threads", str(a.threads)], log)  # fmt: skip
         if not os.path.exists(out):
             dirs = [os.path.join(a.dir, f"r{i}") for i in range(max(1, r - a.window + 1), r + 1)]
             run(py + ["train", "--model", cur, "--out", out + ".part", "--lr", str(a.lr), "--epochs", str(a.epochs),
                       "--data", *dirs], log)  # fmt: skip
             os.replace(out + ".part", out)
+        if a.keep_data:
+            for i in range(1, r - max(a.keep_data, a.window) + 1):
+                shutil.rmtree(os.path.join(a.dir, f"r{i}"), ignore_errors=True)
         rate = score(out, f"r{r}")
         kept = rate >= st["best_rate"] - a.rollback
         if rate > st["best_rate"]:
@@ -395,7 +437,7 @@ def main(argv=None) -> None:
         p.add_argument("--envs", type=int, default=512)
         p.add_argument("--sims", type=int, default=512, help="full search")
         p.add_argument("--fast", type=int, default=64, help="cheap search for unrecorded moves")
-        p.add_argument("--p-full", type=float, default=0.25)
+        p.add_argument("--p-full", type=float, default=0.4, help="full-search chance, unsure moves")
         p.add_argument("--opp-frac", type=float, default=0.25, help="games with an opponent from --opp-mix in one seat")
         p.add_argument(
             "--opp-mix",
@@ -411,6 +453,10 @@ def main(argv=None) -> None:
             help="chance of a full search where the cheap search overrode the net's top move",
         )
         p.add_argument("--threads", type=int, default=8, help="game-engine and search threads")
+        p.add_argument("--sure", type=float, default=0.99, help="net top-move prob from which --p-sure applies")
+        p.add_argument("--p-sure", type=float, default=0.05, help="chance of a full search on a --sure move")
+        p.add_argument("--skip-fast", type=float, default=0.999, help="play the net's move unsearched from this prob")
+        p.add_argument("--crit-gap", type=int, default=1, help="hidden-card-critical moves get a full search; -1: off")
 
     g = sub.add_parser("gen")
     gen_args(g)
@@ -426,6 +472,7 @@ def main(argv=None) -> None:
     l_.add_argument("--dir", required=True)
     l_.add_argument("--rounds", type=int, default=6)
     l_.add_argument("--window", type=int, default=4, help="train on the data of the last N rounds")
+    l_.add_argument("--keep-data", type=int, default=0, help="delete game data older than N rounds (0: keep all)")
     l_.add_argument("--league-size", type=int, default=4, help="earlier kept checkpoints used as opponents")
     l_.add_argument("--search-sims", type=int, default=256)
     l_.add_argument("--search-every", type=int, default=2, help="every N rounds also score with search on both sides")
