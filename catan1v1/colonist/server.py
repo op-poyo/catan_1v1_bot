@@ -1,6 +1,6 @@
 """Local helper for the Colonist overlay extension: receives game frames, returns the model's advice.
 
-Run: python -m catan1v1.colonist.server [--model models/hex2_u425.pt] [--port 8765]
+Run: python -m catan1v1.colonist.server [--model models/hexL.pt] [--port 8765]
 Frames are only decoded in memory; nothing is logged or written to disk.
 """
 

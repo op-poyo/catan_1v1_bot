@@ -47,8 +47,9 @@ A Chrome extension shows our strongest network's suggested move while you play a
 [Colonist.io](https://colonist.io): the top moves, a win estimate and a mini map with the move highlighted.
 It only reads the game data Colonist sends to your browser; it never makes moves for you.
 
-The model is `models/hex2_u425.pt` (a board-graph network trained by self-play; it beat jvstokes's released network
-in about 41% of 1,000 games). It was trained without player trades, so it gives no advice on trade offers.
+The model is `models/hexL.pt` (a 1.3M-parameter board-graph network trained by search-guided self-play). With
+jvstokes's 2,048-sim search it beat jvstokes's full bot in about 57% of 213 games; its raw network beats theirs 59%.
+The search spends more sims on moves the network is unsure of (`CATAN_ADVISOR_ADAPT=0` turns that off). It was trained without player trades, so it gives no advice on trade offers.
 
 **Use it only in private games with people who know about it.** Assistance tools in games against other people
 are likely against Colonist's terms even in private rooms, and could get your account banned.
