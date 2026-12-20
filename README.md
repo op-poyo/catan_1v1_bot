@@ -73,6 +73,7 @@ Needs Python 3.10+, a C++17 compiler (Linux or macOS; on Windows use WSL) and Ch
 ```bash
 git clone -b ai/bench-and-tuning https://github.com/op-poyo/catan_1v1_bot.git catan-1v1-bot
 git clone https://github.com/jvstokes/catan.git jvstokes-catan    # next to catan-1v1-bot: its game engine is used
+git -C jvstokes-catan apply ../catan-1v1-bot/patches/jvstokes_dev_belief.patch  # optional: whole-hand dev-card belief
 bash jvstokes-catan/engine/build.sh                               # builds jvstokes-catan/engine/libcatan.so
 cd catan-1v1-bot
 pip install -e ".[colonist]" numpy                                # or: uv pip install -e ".[colonist]" numpy

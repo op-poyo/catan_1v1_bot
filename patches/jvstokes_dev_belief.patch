@@ -1,0 +1,92 @@
+diff --git a/engine/catan.cpp b/engine/catan.cpp
+index 0054873..2e95994 100644
+--- a/engine/catan.cpp
++++ b/engine/catan.cpp
+@@ -1782,6 +1782,53 @@ void determinize(Game& g, int observer, uint64_t& rng) {
+   for (int j = 0; j < g.deck_n; j++) g.deck[j] = cards[k + j];
+ }
+ 
++void determinize_hand(Game& g, int observer, uint64_t& rng, const int8_t* hands, const double* prob, int n) {
++  const int opp = 1 - observer;
++  Player& O = g.pl[opp];
++  const Player& M = g.pl[observer];
++  int pool[ND] = {14, 5, 2, 2, 2};
++  int hid_old = 0, hid_new = 0;
++  for (int i = 0; i < ND; i++) {
++    pool[i] -= M.dev[i] + M.dev_new[i] + M.played[i] + O.played[i];
++    hid_old += O.dev[i];
++    hid_new += O.dev_new[i];
++  }
++  double tot = 0;
++  for (int k = 0; k < n; k++) tot += std::max(0.0, prob[k]);
++  int pick = -1;
++  if (tot > 0) {
++    double u = next_double(rng) * tot;
++    for (pick = 0; pick < n - 1; pick++) {
++      u -= std::max(0.0, prob[pick]);
++      if (u < 0) break;
++    }
++  }
++  const int8_t* h = pick >= 0 ? hands + ND * pick : nullptr;
++  int hs = 0;
++  bool ok = h != nullptr;
++  for (int i = 0; ok && i < ND; i++) {
++    ok = h[i] >= 0 && h[i] <= pool[i];
++    hs += ok ? h[i] : 0;
++  }
++  if (!ok || hs != hid_old + hid_new) {
++    determinize(g, observer, rng);
++    return;
++  }
++  int8_t cards[25], deck[25];
++  int nc = 0, nd = 0;
++  for (int i = 0; i < ND; i++) {
++    for (int k = 0; k < h[i]; k++) cards[nc++] = (int8_t)i;
++    for (int k = h[i]; k < pool[i]; k++) deck[nd++] = (int8_t)i;
++  }
++  shuffle(cards, nc, rng);
++  shuffle(deck, nd, rng);
++  std::memset(O.dev, 0, ND);
++  std::memset(O.dev_new, 0, ND);
++  for (int k = 0; k < nc; k++) (k < hid_old ? O.dev : O.dev_new)[cards[k]]++;
++  g.deck_n = (int8_t)nd;
++  for (int j = 0; j < nd; j++) g.deck[j] = deck[j];
++}
++
+ void determinize_vp(Game& g, int observer, uint64_t& rng, const double* prob, int n) {
+   const int opp = 1 - observer;
+   Player& O = g.pl[opp];
+@@ -2468,6 +2515,9 @@ struct Search {
+   int nworlds = 0;
+   int nvp = 0;
+   double vp_prob[26];
++  int ndh = 0;
++  std::vector<int8_t> dev_hands;
++  std::vector<double> dev_prob;
+   double opp_puct = 1;
+   std::vector<World> worlds;
+   std::vector<int32_t> gseq;
+@@ -3078,7 +3128,9 @@ int set_root(SearchPool& P, int i, const Game& real, int observer) {
+       g = real;
+       g.rng = next_u64(s.rng);
+       if (cfg.dets == 0) break;
+-      if (s.nvp > 0)
++      if (s.ndh > 0)
++        determinize_hand(g, observer, s.rng, s.dev_hands.data(), s.dev_prob.data(), s.ndh);
++      else if (s.nvp > 0)
+         determinize_vp(g, observer, s.rng, s.vp_prob, s.nvp);
+       else
+         determinize(g, observer, s.rng);
+@@ -3169,6 +3221,12 @@ API void search_set_vp_belief(void* p, int i, const double* prob, int n) {
+   s.nvp = std::max(0, std::min(n, 26));
+   for (int x = 0; x < s.nvp; x++) s.vp_prob[x] = prob[x];
+ }
++API void search_set_dev_belief(void* p, int i, const int8_t* hands, const double* prob, int n) {
++  Search& s = ((SearchPool*)p)->s[i];
++  s.ndh = std::max(0, n);
++  s.dev_hands.assign(hands, hands + ND * s.ndh);
++  s.dev_prob.assign(prob, prob + s.ndh);
++}
+ API void search_set_opp_puct(void* p, int i, double scale) {
+   ((SearchPool*)p)->s[i].opp_puct = scale > 0 ? scale : 1.0;
+ }

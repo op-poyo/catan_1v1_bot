@@ -72,13 +72,22 @@ def plain_player(net):
 
 
 def search_player(net, n: int, spec: str = "", threads: int = 8):
-    """``belief=1`` in ``spec`` feeds the net's hand guess (hidden VP cards) to the search's hand sampling."""
+    """``belief=1`` in ``spec`` feeds the net's hand guess (hidden VP cards) to the search's hand sampling;
+    ``belief=dev`` samples the opponent's whole dev hand from card timing (``bots.devbelief``, needs ``observe``)."""
     kv = dict(x.split("=") for x in filter(None, spec.split(",")))
-    belief = int(kv.pop("belief", 0)) and getattr(net, "has_aux", False)
+    bel = kv.pop("belief", "0")
+    dev = bel == "dev"
+    belief = not dev and int(bel) and getattr(net, "has_aux", False)
     cfg = search_config(",".join(f"{k}={v}" for k, v in kv.items()), threads=threads)
     sp = S.SearchPlayer(TorchEvaluator(net), cfg, max_searches=n)
+    timer = None
 
     def f(env, obs, mask, idx):
+        if dev:
+            from ..bots import devbelief as DB
+
+            for j, i in enumerate(idx):
+                DB.set_dev_belief(sp.pool, j, timer.belief(i, int(f.player[i]), obs[i]) if timer else None)
         if belief:
             from .hexplus import vp_belief
 
@@ -89,7 +98,16 @@ def search_player(net, n: int, spec: str = "", threads: int = 8):
                 sp.pool.set_vp_belief(j, p)
         return sp(env, obs, mask, idx)
 
+    def observe(player, acts, live):
+        nonlocal timer
+        if dev:
+            from ..bots.devbelief import VecDevTimer
+
+            timer = timer or VecDevTimer(len(acts))
+            timer.observe(player, acts, np.flatnonzero(live))
+
     f.sp = sp
+    f.observe = observe
     return f
 
 
@@ -114,9 +132,13 @@ def match(a, b, games: int, seed: int = 0, log=None, threads: int = 8) -> dict:
         free = live & (mask.sum(1) >= 2)
         acts = mask.argmax(1).astype(np.int32)
         for side, mine in ((a, player == seat), (b, player != seat)):
+            side.player = player
             idx = np.flatnonzero(free & mine)
             if len(idx):
                 acts[idx] = side(env, obs, mask, idx)
+        for side in (a, b):
+            if hasattr(side, "observe"):
+                side.observe(player, acts, live)
         obs, mask, player, done, info = env.step(acts)
         new = (done > 0) & live
         res[new] = info[new, 0]
