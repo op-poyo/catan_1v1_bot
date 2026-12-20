@@ -7,13 +7,16 @@ import os
 import numpy as np
 import torch
 
-from ..external.jv_torch import HexNet
 from ..external.jvstokes import E
+from ..rl.hexplus import HexPlus
 from .state import RES_NAME, TILE_NAME, ColonistGame, D, Info, Unsupported
 
 DEFAULT_MODEL = os.path.join(os.path.dirname(__file__), "..", "..", "models", "hex2_u425.pt")
 OBS_VERSION = 2
 DEFAULT_SIMS = int(os.environ.get("CATAN_ADVISOR_SIMS", "200"))
+# (lowest top-move confidence, share of the sims) as in rl.jvsearch.ADAPT: +3.6 points at equal average sims
+ADAPT = ((0.0, 2.0), (0.5, 1.0), (0.99, 0.25), (0.999, 0.125))
+ADAPTIVE = os.environ.get("CATAN_ADVISOR_ADAPT", "1") != "0"
 LINE_KINDS = ("build_road", "build_settlement", "build_city")
 
 
@@ -27,7 +30,7 @@ class _Evaluator:
 
     @torch.no_grad()
     def __call__(self, obs, mask, n):
-        lg, v = self.net(torch.from_numpy(np.ascontiguousarray(obs[:n])))
+        lg, v = self.net(torch.from_numpy(np.ascontiguousarray(obs[:n])))[:2]
         return lg.float().numpy(), v.float().numpy()
 
 
@@ -59,14 +62,21 @@ def _pct(v: float) -> int:
 class Advisor:
     def __init__(self, model: str = DEFAULT_MODEL, top: int = 4, sims: int = DEFAULT_SIMS):
         ck = torch.load(model, map_location="cpu", weights_only=False)  # our own checkpoint (meta has numpy scalars)
-        self.net = HexNet(**ck["cfg"])
+        self.net = HexPlus(**ck["cfg"])
         self.net.load_state_dict(ck["state_dict"])
         self.net.eval()
         self.top = top
         self.sims = sims
         self._pool = None
 
-    def _search(self, g: E.Game, player: int, vp_belief=None) -> dict:
+    def budget(self, pmax: float) -> int:
+        """Sims for a move the net is ``pmax`` sure of (``ADAPT``), or the fixed budget."""
+        if not ADAPTIVE:
+            return self.sims
+        share = [m for c, m in ADAPT if pmax >= c][-1]
+        return max(8, int(self.sims * share))
+
+    def _search(self, g: E.Game, player: int, vp_belief=None, sims: int | None = None) -> dict:
         """jvstokes's search with our net: visit shares, searched value and the main line for ``player``."""
         from catan import search as S
 
@@ -74,6 +84,9 @@ class Advisor:
             self._ev = _Evaluator(self.net)
             self._pool = S.SearchPool(1, S.SearchConfig(sims=self.sims, threads=1, obs_version=OBS_VERSION))
         pool = self._pool
+        sims = sims or self.sims
+        if pool.config.sims != sims:
+            pool.configure(S.SearchConfig(sims=sims, threads=1, obs_version=OBS_VERSION))
         pool.set_vp_belief(0, vp_belief)
         pool.set_root(0, g, player)
         pool.run(self._ev)
@@ -96,7 +109,7 @@ class Advisor:
             keep = np.zeros_like(jm)
             keep[only] = True
             jm &= keep
-        logits, v = self.net(torch.from_numpy(obs))
+        logits, v = self.net(torch.from_numpy(obs))[:2]
         logits = logits.float().masked_fill(~torch.from_numpy(jm[None]), -1e9)
         return torch.softmax(logits, -1)[0].numpy(), float(v.float()[0]), jm
 
@@ -120,7 +133,7 @@ class Advisor:
         p, v, jm = self._scores(g, dec, only)
         codec = D.ActionCodec(game.bmap)
         if self.sims > 0 and only is None and st["phase"] != D.P_DISCARD and jm.sum() > 1:
-            sr = self._search(g, dec, self._vp_belief(game, g, out["notes"]))
+            sr = self._search(g, dec, self._vp_belief(game, g, out["notes"]), self.budget(float(p.max())))
             p, v = sr["p"], sr["v"]
             out["sims"] = sr["sims"]
             out["line"] = [d for d in (self.describe(game, codec.encode(a), a) for a in sr["line"])
