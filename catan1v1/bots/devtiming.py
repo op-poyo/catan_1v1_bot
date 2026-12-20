@@ -42,3 +42,16 @@ class DevTimer:
     def belief(self, game: E.Game) -> np.ndarray | None:
         """P(opponent holds k VP cards), k = 0..hidden; None when they hold no hidden cards."""
         return B.game_belief(game, self.observer, B.card_ages(self.events))
+
+    def hand_belief(self, game: E.Game):
+        """Whole-hand belief (``devbelief.hand_posterior``): (hands, probs), or None with no hidden cards."""
+        from .devbelief import hand_posterior
+
+        st = game.state()
+        h = B.hidden_count(st, self.observer)
+        if h == 0:
+            return None
+        ages = sorted(B.card_ages(self.events), reverse=True)[:h]
+        ages += [0] * (h - len(ages))
+        target = int(getattr(game.config, "vp_to_win", 15))
+        return hand_posterior(ages, B.unseen_pool(st, self.observer), int(game.public_vp(self.opp)), target)

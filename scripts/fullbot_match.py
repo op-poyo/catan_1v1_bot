@@ -17,7 +17,7 @@ import time
 W: dict = {}
 
 
-def _init(model: str, ours: str, theirs: str, belief: bool = False):
+def _init(model: str, ours: str, theirs: str, belief: str = ""):
     import torch
 
     torch.set_num_threads(1)
@@ -45,9 +45,15 @@ def _init(model: str, ours: str, theirs: str, belief: bool = False):
 
         def __init__(self):
             self.sp = S.SearchPlayer(mine, J.search_config(ours), max_searches=1)
-            self.sp.use_belief = belief
+            self.sp.use_belief = belief == "vp"
 
         def act(self, game):
+            if belief == "dev":
+                from catan1v1.bots.devbelief import set_dev_belief
+
+                if self.sp._single is None:
+                    self.sp._single = S.SearchPool(1, self.sp.config)
+                set_dev_belief(self.sp._single, 0, getattr(game, "dev_belief", None))
             return int(self.sp.act(game)), None
 
     if ours.startswith("late:"):  # our search + jvstokes's late-game rollout checks, no rollout openings
@@ -104,7 +110,10 @@ def play(seed: int) -> dict:
         else:
             d = game.decision
             if timer is not None and d == our_seat:
-                game.vp_belief = timer.belief(game)
+                if W["belief"] == "dev":
+                    game.dev_belief = timer.hand_belief(game)
+                else:
+                    game.vp_belief = timer.belief(game)
             t = time.time()
             a, _ = players[d].act(game)
             secs[d] += time.time() - t
@@ -133,7 +142,14 @@ def main():
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--out", required=True)
-    ap.add_argument("--belief", action="store_true", help="our search samples hidden VP cards from dev-card timing")
+    ap.add_argument(
+        "--belief",
+        nargs="?",
+        const="vp",
+        default="",
+        choices=["", "vp", "dev"],
+        help="our search samples the opponent's hidden VP cards (vp) or whole dev hand (dev) from timing",
+    )
     a = ap.parse_args()
     from catan1v1.external.jvstokes import JV_DIR
 

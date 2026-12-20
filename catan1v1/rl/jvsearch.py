@@ -71,18 +71,44 @@ def plain_player(net):
     return f
 
 
+# (lowest top-move confidence, share of the sims budget): unsure moves get double, near-certain ones an eighth
+ADAPT = ((0.0, 2.0), (0.5, 1.0), (0.99, 0.25), (0.999, 0.125))
+
+
 def search_player(net, n: int, spec: str = "", threads: int = 8):
     """``belief=1`` in ``spec`` feeds the net's hand guess (hidden VP cards) to the search's hand sampling;
-    ``belief=dev`` samples the opponent's whole dev hand from card timing (``bots.devbelief``, needs ``observe``)."""
+    ``belief=dev`` samples the opponent's whole dev hand from card timing (``bots.devbelief``, needs ``observe``).
+    ``adapt=1`` spends sims by the net's confidence in its top move: see ``ADAPT``."""
     kv = dict(x.split("=") for x in filter(None, spec.split(",")))
     bel = kv.pop("belief", "0")
     dev = bel == "dev"
     belief = not dev and int(bel) and getattr(net, "has_aux", False)
-    cfg = search_config(",".join(f"{k}={v}" for k, v in kv.items()), threads=threads)
-    sp = S.SearchPlayer(TorchEvaluator(net), cfg, max_searches=n)
+    adapt = int(kv.pop("adapt", 0))
+    sims = int(kv.get("sims", search_config("", threads=threads).sims))
+    ev = TorchEvaluator(net)
+    tiers = [1.0] if not adapt else [m for _, m in ADAPT]
+    spec_of = lambda m: ",".join(f"{k}={v}" for k, v in {**kv, "sims": max(8, int(sims * m))}.items())  # noqa: E731
+    sps = [S.SearchPlayer(ev, search_config(spec_of(m), threads=threads), max_searches=n) for m in tiers]
     timer = None
 
     def f(env, obs, mask, idx):
+        if not adapt:
+            return run(sps[0], env, obs, mask, idx)
+        o = torch.from_numpy(np.ascontiguousarray(obs[idx])).to(DEV)
+        with torch.no_grad(), torch.autocast(DEV.type, dtype=torch.float16, enabled=DEV.type == "cuda"):
+            lg = net(o)[0].float()
+        lg = lg.masked_fill(torch.from_numpy(mask[idx] == 0).to(DEV), -1e9)
+        pmax = torch.softmax(lg, -1).max(-1).values.cpu().numpy()
+        tier = np.searchsorted([c for c, _ in ADAPT][1:], pmax, side="right")
+        out = np.zeros(len(idx), np.int32)
+        for t, sp in enumerate(sps):
+            k = np.flatnonzero(tier == t)
+            if len(k):
+                out[k] = run(sp, env, obs, mask, idx[k])
+        f.tiers = np.bincount(tier, minlength=len(sps)) + getattr(f, "tiers", 0)
+        return out
+
+    def run(sp, env, obs, mask, idx):
         if dev:
             from ..bots import devbelief as DB
 
@@ -106,7 +132,7 @@ def search_player(net, n: int, spec: str = "", threads: int = 8):
             timer = timer or VecDevTimer(len(acts))
             timer.observe(player, acts, np.flatnonzero(live))
 
-    f.sp = sp
+    f.sp = sps[0]
     f.observe = observe
     return f
 
