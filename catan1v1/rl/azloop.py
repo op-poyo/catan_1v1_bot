@@ -49,6 +49,7 @@ from catan import distill as DI
 from catan import search as S
 
 KEYS = ("obs", "mask", "logits", "q", "visits", "root", "decider", "game", "ply", "turn", "w")
+VKEYS = ("v_obs", "v_decider", "v_game", "v_turn")
 
 
 class SearchOpp:
@@ -122,13 +123,15 @@ def gen_shard(
     p_sure: float | None = None,
     skip_fast: float = 1.0,
     crit_gap: int = -1,
+    p_value: float = 0.0,
 ) -> tuple[dict, dict]:
     """Full searches go to a random --p-full of moves plus, with prob --p-disagree, every move where the cheap
     search picked something other than the net's top move (the positions the net has most to learn from).
     Moves whose net top-move prob is >= ``sure`` get a full search with prob ``p_sure`` instead (59% of full
     searches, but 5% of the policy signal, at 0.99); >= ``skip_fast`` plays the net's top move without the cheap
     search. Hidden-card-critical moves (``critical``, unless ``crit_gap`` < 0) always get one.
-    Row weight ``w`` (--p-full / chance of a full search) lets training keep the value targets unbiased."""
+    Row weight ``w`` (--p-full / chance of a full search) lets training keep the value targets unbiased.
+    A random ``p_value`` of the other moves are kept as value-only rows (``v_*``: position and game result)."""
     rng = np.random.default_rng(seed)
     env = E.VecEnv(n, seed=seed, threads=threads)
     obs, mask, player = env.reset()
@@ -136,7 +139,7 @@ def gen_shard(
     opp_seat = np.where(has_opp, rng.integers(0, 2, n), -1)
     opp_id = np.where(has_opp, rng.choice(len(opps), n, p=opp_w), -1)
     live, winner, ply = np.ones(n, bool), np.full(n, -1), np.zeros(n, np.int32)
-    rec = {k: [] for k in KEYS + ("upgraded",)}
+    rec = {k: [] for k in KEYS + ("upgraded",) + VKEYS}
     n_moves = n_full = n_dis = n_up = n_skip = n_crit = 0
     while live.any():
         m = mask.astype(bool)
@@ -200,6 +203,12 @@ def gen_shard(
             rec["turn"].append(np.asarray(env.turn)[idx].astype(np.int16))
             rec["upgraded"].append(upgraded[idx].astype(np.int8))
             rec["w"].append(w[idx].astype(np.float32))
+        if p_value > 0:
+            vi = np.flatnonzero(free & ~is_full & (rng.random(n) < p_value))
+            rec["v_obs"].append(obs[vi].astype(np.float16))
+            rec["v_decider"].append(player[vi].astype(np.int8))
+            rec["v_game"].append(vi.astype(np.int32))
+            rec["v_turn"].append(np.asarray(env.turn)[vi].astype(np.int16))
         n_moves += int(free.sum())
         n_full += int(is_full.sum())
         obs, mask, player, done, info = env.step(acts)
@@ -208,9 +217,11 @@ def gen_shard(
         winner[fin] = info[fin, 0]
         live[fin] = False
     env.close()
-    out = {k: np.concatenate(v) for k, v in rec.items()}
-    w = winner[out["game"]]
-    out["z"] = np.where(w == out["decider"], 1.0, np.where(w == 1 - out["decider"], -1.0, 0.0)).astype(np.float32)
+    out = {k: np.concatenate(v) for k, v in rec.items() if v}
+    for pre in ("", "v_"):
+        if pre + "game" in out:
+            w, dec = winner[out[pre + "game"]], out[pre + "decider"]
+            out[pre + "z"] = np.where(w == dec, 1.0, np.where(w == 1 - dec, -1.0, 0.0)).astype(np.float32)
     out["opp"] = opp_id[out["game"]].astype(np.int8)
     vs = {}
     for k, (name, _) in enumerate(opps):
@@ -218,7 +229,8 @@ def gen_shard(
         if len(g):
             vs[name] = [len(g), round(float(np.mean(winner[g] != opp_seat[g])), 3)]
     info_d = {"games": n, "moves": n_moves, "full": n_full, "disagree": n_dis, "upgraded": n_up,
-              "skipped": n_skip, "critical": n_crit, "rows": len(out["z"]), "vs": vs}  # fmt: skip
+              "skipped": n_skip, "critical": n_crit, "rows": len(out["z"]), "value_rows": len(out.get("v_z", ())),
+              "vs": vs}  # fmt: skip
     return out, info_d
 
 
@@ -234,7 +246,7 @@ def gen(a) -> None:
     while k * a.envs < a.games:
         t0 = time.time()
         d, info = gen_shard(net, opps, opp_w, fast, full, ev, a.envs, a.seed + 1000 * k, a.p_full, a.opp_frac,
-                            a.p_disagree, a.threads, a.sure, a.p_sure, a.skip_fast, a.crit_gap)  # fmt: skip
+                            a.p_disagree, a.threads, a.sure, a.p_sure, a.skip_fast, a.crit_gap, a.p_value)  # fmt: skip
         p = os.path.join(a.out, f"shard_{k:03d}")
         np.savez_compressed(p + ".tmp.npz", **d)
         os.replace(p + ".tmp.npz", p + ".npz")
@@ -251,10 +263,16 @@ def load_rows(dirs: list[str], lam: float, tau: float) -> dict:
         for p in sorted(glob.glob(os.path.join(dr, "shard_*.npz"))):
             d = dict(np.load(p))
             d.setdefault("w", np.ones(len(d["z"]), np.float32))
-            d["game"] = d["game"].astype(np.int64) + (len(parts) + 1) * 1_000_000
+            off = (len(parts) + 1) * 1_000_000
+            d["game"] = d["game"].astype(np.int64) + off
+            if "v_game" in d:
+                d["v_game"] = d["v_game"].astype(np.int64) + off
             parts.append(d)
-    keys = set.intersection(*(set(x) for x in parts))
+    keys = set.intersection(*(set(x) for x in parts)) - {k for k in parts[0] if k.startswith("v_")}
     d = {k: np.concatenate([x[k] for x in parts]) for k in keys}
+    vp = [x for x in parts if "v_z" in x]
+    if vp:
+        d.update({k: np.concatenate([x[k] for x in vp]) for k in ("v_obs", "v_z", "v_game")})
     m = d["mask"]
     qc = DI.completed_q(d["q"].astype(np.float64), d["visits"], d["logits"].astype(np.float32), m, d["root"])
     d["pi"] = DI.soft_targets(d["logits"].astype(np.float32), qc, m, tau).astype(np.float16)
@@ -271,6 +289,11 @@ def train(a) -> None:
     pi, g = torch.from_numpy(d["pi"]), torch.from_numpy(d["g"])
     vw = torch.from_numpy((d["w"] / d["w"].mean()).astype(np.float32))
     tr, ho = np.flatnonzero(~hold), np.flatnonzero(hold)
+    use_v = a.vrow_coef > 0 and "v_z" in d
+    if use_v:
+        vobs, vz = torch.from_numpy(d["v_obs"]), torch.from_numpy(d["v_z"])
+        vhold = (d["v_game"] % 20) == 0
+        vtr, vho = np.flatnonzero(~vhold), np.flatnonzero(vhold)
 
     def holdout() -> str:
         net.eval()
@@ -283,8 +306,16 @@ def train(a) -> None:
                 agree += (lg.argmax(-1) == t.argmax(-1)).float().sum().item()
                 ce += -(t * torch.log_softmax(lg, -1).clamp(min=-30)).sum().item()
                 vl += ((v - g[j].to(DEV)) ** 2).sum().item()
+            vr = 0.0
+            if use_v:
+                for b in range(0, len(vho), 4096):
+                    j = torch.from_numpy(vho[b : b + 4096])
+                    with torch.autocast(DEV.type, dtype=torch.float16, enabled=DEV.type == "cuda"):
+                        v = net(vobs[j].to(DEV).float())[1].float()
+                    vr += ((v - vz[j].to(DEV)) ** 2).sum().item()
         net.train()
-        return f"agree {agree / len(ho):.3f} ce {ce / len(ho):.4f} vse {vl / len(ho):.4f}"
+        extra = f" result-se {vr / max(1, len(vho)):.4f} ({len(vho)} value-only rows)" if use_v else ""
+        return f"agree {agree / len(ho):.3f} ce {ce / len(ho):.4f} vse {vl / len(ho):.4f}{extra}"
 
     print(f"train {len(tr)} rows, holdout {len(ho)}; before {holdout()}", flush=True)
     opt = torch.optim.Adam(net.parameters(), lr=a.lr, eps=1e-5)
@@ -305,8 +336,14 @@ def train(a) -> None:
             lg, v = H.forward(net, o, m)
             pl = -(t * torch.log_softmax(lg, -1).clamp(min=-30)).sum(-1).mean()
             vl = (wv * (v - z) ** 2).sum() / wv.sum()
+            loss = pl + a.value_coef * vl
+            if use_v:
+                jv = torch.from_numpy(rng.choice(vtr, a.batch))
+                with torch.autocast(DEV.type, dtype=torch.float16, enabled=DEV.type == "cuda"):
+                    vv = net(vobs[jv].to(DEV).float())[1].float()
+                loss = loss + a.vrow_coef * ((vv - vz[jv].to(DEV)) ** 2).mean()
             opt.zero_grad(set_to_none=True)
-            scaler.scale(pl + a.value_coef * vl).backward()
+            scaler.scale(loss).backward()
             scaler.unscale_(opt)
             torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
             scaler.step(opt)
@@ -400,12 +437,13 @@ def loop(a) -> None:
                   "--league", ",".join(league),
                   "--p-disagree", str(a.p_disagree), "--seed", str(1000003 * r),
                   "--sure", str(a.sure), "--p-sure", str(a.p_sure), "--skip-fast", str(a.skip_fast),
-                  "--crit-gap", str(a.crit_gap),
+                  "--crit-gap", str(a.crit_gap), "--p-value", str(a.p_value),
                   "--threads", str(a.threads)], log)  # fmt: skip
         if not os.path.exists(out):
             dirs = [os.path.join(a.dir, f"r{i}") for i in range(max(1, r - a.window + 1), r + 1)]
             run(py + ["train", "--model", cur, "--out", out + ".part", "--lr", str(a.lr), "--epochs", str(a.epochs),
-                      "--data", *dirs], log)  # fmt: skip
+                      "--tau", str(a.tau), "--lam", str(a.lam), "--value-coef", str(a.value_coef),
+                      "--vrow-coef", str(a.vrow_coef), "--data", *dirs], log)  # fmt: skip
             os.replace(out + ".part", out)
         if a.keep_data:
             for i in range(1, r - max(a.keep_data, a.window) + 1):
@@ -457,6 +495,7 @@ def main(argv=None) -> None:
         p.add_argument("--p-sure", type=float, default=0.05, help="chance of a full search on a --sure move")
         p.add_argument("--skip-fast", type=float, default=0.999, help="play the net's move unsearched from this prob")
         p.add_argument("--crit-gap", type=int, default=1, help="hidden-card-critical moves get a full search; -1: off")
+        p.add_argument("--p-value", type=float, default=0.0, help="keep this share of other moves as value-only rows")
 
     g = sub.add_parser("gen")
     gen_args(g)
@@ -493,9 +532,11 @@ def main(argv=None) -> None:
         p.add_argument("--epochs", type=float, default=2.0)
         p.add_argument("--lr", type=float, default=3e-5)
     t.add_argument("--batch", type=int, default=512)
-    t.add_argument("--tau", type=float, default=0.04)
-    t.add_argument("--lam", type=float, default=0.97)
-    t.add_argument("--value-coef", type=float, default=0.5)
+    for p in (t, l_):
+        p.add_argument("--tau", type=float, default=0.04, help="policy target sharpness (higher: softer)")
+        p.add_argument("--lam", type=float, default=0.97, help="TD(lambda) of the value target")
+        p.add_argument("--value-coef", type=float, default=0.5)
+        p.add_argument("--vrow-coef", type=float, default=0.5, help="weight of the value-only rows (--p-value)")
     t.add_argument("--seed", type=int, default=0)
     a = ap.parse_args(argv)
     {"gen": gen, "train": train, "loop": loop, "eval": evaluate}[a.cmd](a)

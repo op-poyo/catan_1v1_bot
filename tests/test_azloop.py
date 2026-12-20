@@ -42,3 +42,19 @@ def test_critical_counts_hidden_cards_as_vp():
             o[row, E.glob_index(k)] = v / sc
     assert A.critical(o, 1).tolist() == [True, False, False]
     assert A.critical(o, 2).tolist() == [True, True, False]
+
+
+def test_value_rows_and_train(tmp_path):
+    d, info = _shard(p_value=0.5)
+    n = info["value_rows"]
+    assert n > 0 and len(d["v_obs"]) == len(d["v_game"]) == n
+    assert set(np.unique(d["v_z"])) <= {-1.0, 0.0, 1.0}
+    data = tmp_path / "r1"
+    data.mkdir()
+    np.savez_compressed(data / "shard_000.npz", **d)
+    torch.manual_seed(0)
+    H.save(H.make(d=16, dg=32, hid=16, blocks=2), str(tmp_path / "m.pt"), {})
+    out = tmp_path / "o.pt"
+    A.main(["train", "--model", str(tmp_path / "m.pt"), "--data", str(data), "--out", str(out), "--batch", "16",
+            "--epochs", "1"])  # fmt: skip
+    assert out.exists()
