@@ -134,7 +134,7 @@ def search_player(net, n: int, spec: str = "", threads: int = 8):
             timer = timer or VecDevTimer(len(acts))
             timer.observe(player, acts, np.flatnonzero(live))
 
-    f.sp = sps[0]
+    f.sp, f.sps = sps[0], sps
     f.observe = observe
     return f
 
@@ -202,6 +202,10 @@ def main(argv=None) -> None:
     pa, pb = make_player(a.a, net, a.games), make_player(a.b, net_b, a.games)
     r = match(pa, pb, a.games, a.seed, log=lambda s: print(s, flush=True))
     print(f"{a.a} vs {a.b}:", H.fmt(r), f"{r['secs']}s", flush=True)
+    for name, p in ((a.a, pa), (a.b, pb)):
+        sps = getattr(p, "sps", [])
+        if sps:
+            print(f"  {name}: {sum(x.sims for x in sps) / max(1, sum(x.moves for x in sps)):.0f} sims/move", flush=True)
 
 
 if __name__ == "__main__":
