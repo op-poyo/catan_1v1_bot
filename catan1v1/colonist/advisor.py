@@ -155,6 +155,51 @@ class Advisor:
         out["ok"] = True
         return out
 
+    def advise_vinco(self, game) -> dict:
+        """Advice for a VINCO game tracked by ``vinco.VincoGame`` (same reply shape as ``advise``)."""
+        from .vinco import describe
+
+        out = {"ok": False, "warnings": [], "notes": []}
+        if not game.ready:
+            out["error"] = "waiting for a VINCO game (open or reload the game page)"
+            return out
+        ad = game.adapter
+        view, tr = ad.view, ad.tracker
+        out["notes"] = list(tr.notes)
+        if view.get("winner") is not None:
+            out.update(ok=True, win=None, my_turn=False, moves=[{"p": 100.0, "text": "Game over"}])
+            return out
+        st = ad.state()
+        g = E.Game(seed=0, config=D.engine_config(tr.rules, ad.balanced))
+        g.set_state(st)
+        dec, human = int(st["decision"]), int(tr.human)
+        out["my_turn"] = dec == human
+        p, v, jm = self._scores(g, dec)
+        if out["my_turn"]:
+            chk = ad.legal(g)
+            if chk.mask.any():
+                jm &= chk.mask
+            if not chk.ok:
+                out["legal_mismatch"] = ["engine and VINCO disagree on the legal moves"]
+        if self.sims > 0 and st["phase"] != D.P_DISCARD and jm.sum() > 1:
+            sr = self._search(g, dec, ad.vp_belief(g) if out["my_turn"] else None, self.budget(float(p.max())))
+            p, v = sr["p"], sr["v"]
+            out["sims"] = sr["sims"]
+            out["line"] = [d for d in (describe(st, a) for a in sr["line"]) if d["kind"] in LINE_KINDS]
+        out["win"] = _pct(v if out["my_turn"] else -v)
+        if st["phase"] == D.P_DISCARD:
+            moves = [self._discard(g, dec, int(st["discard_left"][dec]))]
+        else:
+            moves = []
+            for a in np.argsort(-np.where(jm, p, -1.0))[: self.top]:
+                if not jm[a] or p[a] <= 0:
+                    break
+                moves.append({"p": round(float(p[a]) * 100, 1), "action": int(a), **describe(st, int(a))})
+        out["moves"] = moves
+        out.setdefault("legal_mismatch", [])
+        out["ok"] = True
+        return out
+
     @staticmethod
     def _vp_belief(game: ColonistGame, g: E.Game, notes: list):
         """Odds of how many of the opponent's hidden dev cards are VP cards, from how long each went unplayed."""

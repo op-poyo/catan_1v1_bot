@@ -1,7 +1,8 @@
-"""Local helper for the Colonist overlay extension: receives game frames, returns the model's advice.
+"""Local helper for the overlay extension (Colonist and VINCO): receives game data, returns the model's advice.
 
 Run: python -m catan1v1.colonist.server [--model models/hexL.pt] [--port 8765]
-Frames are only decoded in memory; nothing is logged or written to disk.
+Frames are only decoded in memory; nothing is logged or written to disk. Nothing is ever sent to either site.
+VINCO (catan.dcog.com) support is off unless CATAN_ADVISOR_VINCO=1.
 """
 
 from __future__ import annotations
@@ -17,14 +18,15 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from .advisor import DEFAULT_MODEL, Advisor
-from .state import ColonistGame
+from .state import ColonistGame, D
 from .svg import render
+from .vinco import VincoGame
 from .wire import game_message
 
 
 def create_app(model: str = DEFAULT_MODEL) -> FastAPI:
     app = FastAPI()
-    app.add_middleware(CORSMiddleware, allow_origin_regex=r"chrome-extension://.*|https://colonist\.io",
+    app.add_middleware(CORSMiddleware, allow_origin_regex=r"chrome-extension://.*|https://colonist\.io|https://catan\.dcog\.com",
                        allow_methods=["*"], allow_headers=["*"])  # fmt: skip
     adv = Advisor(model)
     game = ColonistGame()
@@ -59,6 +61,29 @@ def create_app(model: str = DEFAULT_MODEL) -> FastAPI:
                         row["moves"] = [(m["text"], m["p"]) for m in last.get("moves", [])[:3]]
                         f.write(json.dumps(row) + "\n")
             return last
+
+    vinco = VincoGame()
+    vinco_on = os.environ.get("CATAN_ADVISOR_VINCO") == "1"
+    vlast: dict = {"ok": False, "error": "waiting for a VINCO game (open or reload the game page)"}
+
+    @app.post("/vinco")
+    async def vinco_matches(req: Request):
+        if not vinco_on:
+            return {"ok": False, "error": "VINCO support is off (start the helper with CATAN_ADVISOR_VINCO=1)"}
+        body = await req.json()
+        with lock:
+            changed = False
+            for m in body.get("matches", []):
+                try:
+                    changed |= vinco.feed(m)
+                except D.DcogError as e:
+                    vlast.clear()
+                    vlast.update(ok=False, error=f"could not follow the game: {e}")
+                    return vlast
+            if changed or body.get("refresh"):
+                vlast.clear()
+                vlast.update(adv.advise_vinco(vinco))
+            return vlast
 
     @app.get("/health")
     def health():

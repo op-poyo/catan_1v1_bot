@@ -1,10 +1,13 @@
 // Collects frames from page.js, asks the local helper for advice and draws the panel.
 (() => {
-  let queue = [];
+  let queue = [], matches = [];
+  const vinco = location.hostname === "catan.dcog.com";
   let busy = false;
   let panel, body, hidden = false;
   window.addEventListener("message", (e) => {
-    if (e.source === window && e.data && e.data.catanAdvisor) queue.push(e.data.frame);
+    if (e.source !== window || !e.data || !e.data.catanAdvisor) return;
+    if (e.data.frame) queue.push(e.data.frame);
+    if (e.data.match) { try { matches.push(JSON.parse(e.data.match)); } catch {} }
   });
 
   function build() {
@@ -50,15 +53,16 @@
       a.moves.map((m, i) => `<div class="mv${i === 0 ? " top" : ""}">${esc(m.text)}<span class="pct">${m.p}%</span></div>`).join("") +
       (a.line && a.line.length ? `<div class="n">Plan: ${a.line.map((m, i) => `${i + 1}. ${esc(m.text)}`).join(" · ")}</div>` : "") +
       (a.svg || "") +
-      a.warnings.map((w) => `<div class="w">⚠ ${esc(w)}</div>`).join("") +
+      (a.warnings || []).map((w) => `<div class="w">⚠ ${esc(w)}</div>`).join("") +
       (a.legal_mismatch || []).map((w) => `<div class="w">⚠ ${esc(w)}</div>`).join("") +
-      a.notes.map((w) => `<div class="n">${esc(w)}</div>`).join("");
+      (a.notes || []).map((w) => `<div class="n">${esc(w)}</div>`).join("");
   }
 
   setInterval(() => {
-    if (busy || (!queue.length && panel)) return;
-    const frames = queue; queue = [];
+    if (busy || (!queue.length && !matches.length && panel)) return;
+    const msg = vinco ? { vinco: true, matches, refresh: !panel } : { frames: queue, refresh: !panel };
+    queue = []; matches = [];
     busy = true;
-    chrome.runtime.sendMessage({ frames, refresh: !panel }, (a) => { busy = false; show(a); });
+    chrome.runtime.sendMessage(msg, (a) => { busy = false; show(a); });
   }, 200);
 })();

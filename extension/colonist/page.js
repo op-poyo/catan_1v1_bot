@@ -1,4 +1,5 @@
-// Runs in the page: copies incoming binary WebSocket frames to the content script. Outgoing data is untouched.
+// Runs in the page: copies incoming binary WebSocket frames (Colonist) or the game's own /api/games responses
+// (VINCO) to the content script. Outgoing data is untouched.
 (() => {
   if (window.__catanAdvisor) return;
   window.__catanAdvisor = true;
@@ -20,4 +21,17 @@
   Hooked.prototype = Native.prototype;
   Object.assign(Hooked, Native);
   window.WebSocket = Hooked;
+  if (location.hostname === "catan.dcog.com") {
+    const nativeFetch = window.fetch;
+    window.fetch = async (...args) => {
+      const res = await nativeFetch(...args);
+      try {
+        const url = new URL(typeof args[0] === "string" ? args[0] : args[0].url, location.href);
+        if (url.origin === location.origin && /^\/api\/games(\/[^/]+(\/actions)?)?$/.test(url.pathname)) {
+          res.clone().text().then((t) => window.postMessage({ catanAdvisor: true, match: t }, location.origin));
+        }
+      } catch {}
+      return res;
+    };
+  }
 })();
