@@ -32,8 +32,8 @@ class TorchEvaluator:
 
     obs_version = 2
 
-    def __init__(self, net, fast: bool | None = None):
-        self.net = net.eval()
+    def __init__(self, net, fast: bool | None = None, ptemp: float = 1.0):
+        self.net, self.ptemp = net.eval(), float(ptemp)
         if fast is None:
             fast = DEV.type == "cuda" and os.environ.get("CATAN_EVAL_COMPILE", "1") != "0"
         self.fn = None
@@ -53,7 +53,7 @@ class TorchEvaluator:
         else:
             with torch.autocast(DEV.type, dtype=torch.float16, enabled=DEV.type == "cuda"):
                 lg, v = self.net(o)[:2]
-        return lg.float().cpu().numpy(), v.float().cpu().numpy()
+        return (lg.float() / self.ptemp).cpu().numpy(), v.float().cpu().numpy()
 
 
 def search_config(spec: str = "", **base) -> S.SearchConfig:
@@ -78,14 +78,16 @@ ADAPT = ((0.0, 2.0), (0.5, 1.0), (0.99, 0.25), (0.999, 0.125))
 def search_player(net, n: int, spec: str = "", threads: int = 8):
     """``belief=1`` in ``spec`` feeds the net's hand guess (hidden VP cards) to the search's hand sampling;
     ``belief=dev`` samples the opponent's whole dev hand from card timing (``bots.devbelief``, needs ``observe``).
-    ``adapt=1`` spends sims by the net's confidence in its top move: see ``ADAPT``."""
+    ``adapt=1`` spends sims by the net's confidence in its top move: see ``ADAPT``.
+    ``ptemp=T`` divides the net's move logits by T in the search (T > 1: flatter priors, more alternatives tried)."""
     kv = dict(x.split("=") for x in filter(None, spec.split(",")))
     bel = kv.pop("belief", "0")
     dev = bel == "dev"
     belief = not dev and int(bel) and getattr(net, "has_aux", False)
     adapt = int(kv.pop("adapt", 0))
+    ptemp = float(kv.pop("ptemp", 1.0))
     sims = int(kv.get("sims", search_config("", threads=threads).sims))
-    ev = TorchEvaluator(net)
+    ev = TorchEvaluator(net, ptemp=ptemp)
     tiers = [1.0] if not adapt else [m for _, m in ADAPT]
     spec_of = lambda m: ",".join(f"{k}={v}" for k, v in {**kv, "sims": max(8, int(sims * m))}.items())  # noqa: E731
     sps = [S.SearchPlayer(ev, search_config(spec_of(m), threads=threads), max_searches=n) for m in tiers]
