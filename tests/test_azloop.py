@@ -58,3 +58,28 @@ def test_value_rows_and_train(tmp_path):
     A.main(["train", "--model", str(tmp_path / "m.pt"), "--data", str(data), "--out", str(out), "--batch", "16",
             "--epochs", "1"])  # fmt: skip
     assert out.exists()
+
+
+def test_interval_luck():
+    cl = np.array([0.0, 0.3, 0.1, 0.5])
+    game, ply = np.array([0, 0, 1, 1]), np.array([5, 9, 2, 1])
+    total = np.array([1.0, 0.7])
+    assert np.allclose(A.interval_luck(cl, total, game, ply), [0.3, 0.7, 0.6, -0.4])
+
+
+def test_luck_targets(tmp_path):
+    from catan import azero as AZ
+
+    d, info = _shard(p_value=0.5, luck=True)
+    assert info["luck"]["roll"]["n"] > 0 and info["luck"]["unmatched"] == 0
+    assert len(d["luck"]) == len(d["z"]) and len(d["v_luck"]) == len(d["v_z"])
+    assert np.abs(d["luck"]).sum() > 0
+    data = tmp_path / "r1"
+    data.mkdir()
+    np.savez_compressed(data / "shard_000.npz", **d)
+    off = A.load_rows([str(data)], 0.97, 0.04, luck_coef=0.0)
+    plain = AZ.td_targets(off["root"], (off["z"] + 1) / 2, off["decider"], off["game"], off["ply"], 0.97)
+    assert np.allclose(off["g"], np.clip(plain, -1, 1), atol=1e-6)
+    on = A.load_rows([str(data)], 0.97, 0.04)
+    assert not np.allclose(on["g"], off["g"]) and np.all(np.abs(on["g"]) <= 1)
+    assert not np.allclose(on["v_z"], off["v_z"])

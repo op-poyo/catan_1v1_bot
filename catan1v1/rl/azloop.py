@@ -11,7 +11,8 @@ gen:   every move is chosen by jvstokes's Gumbel search with our net. Most moves
        jvstokes's net with a small search (jvs, --opp-sims), our earlier kept checkpoints (the league) and
        jvstokes's four scripted bots, to stay generally strong.
 train: policy towards the prior sharpened by the completed search Q (pi' ~ exp(log p + Q / tau), as jvstokes),
-       value towards TD(lambda) over the full searches' root values, ending at the result.
+       value towards TD(lambda) over the full searches' root values, ending at the result, with the recorded
+       dice/dev-card/steal luck (--luck, Clairo's correction via jvstokes's LuckTracker) taken off along the way.
 loop:  gen -> train -> --eval-games check vs jvstokes's raw net, repeated; each round trains on the last --window
        rounds. Keeps the best net (best.pt); a round scoring more than --rollback below the best is discarded and the
        next round starts again from the best. Safe to rerun after a crash: it resumes from state.json, keeping
@@ -44,8 +45,8 @@ from .gpu import DEV
 from .jvsearch import TorchEvaluator, search_config
 
 # isort: split
-from catan import azero as AZ
 from catan import distill as DI
+from catan import luck as LK
 from catan import search as S
 
 KEYS = ("obs", "mask", "logits", "q", "visits", "root", "decider", "game", "ply", "turn", "w")
@@ -106,6 +107,18 @@ def masked_argmax(net, obs: np.ndarray, m: np.ndarray) -> tuple[np.ndarray, np.n
     return np.where(m, lg, -np.inf).argmax(1), lg
 
 
+def interval_luck(cl: np.ndarray, total: np.ndarray, game: np.ndarray, ply: np.ndarray) -> np.ndarray:
+    """Luck between each row and its game's next row (or the game's end), from cumulative luck at each row."""
+    out = np.empty(len(cl))
+    order = np.lexsort((ply, game))
+    g, c = game[order], cl[order]
+    nxt = np.r_[c[1:], 0.0]
+    last = np.r_[g[1:] != g[:-1], True]
+    nxt[last] = total[g[last]]
+    out[order] = nxt - c
+    return out
+
+
 def gen_shard(
     net,
     opps,
@@ -124,6 +137,7 @@ def gen_shard(
     skip_fast: float = 1.0,
     crit_gap: int = -1,
     p_value: float = 0.0,
+    luck: bool = False,
 ) -> tuple[dict, dict]:
     """Full searches go to a random --p-full of moves plus, with prob --p-disagree, every move where the cheap
     search picked something other than the net's top move (the positions the net has most to learn from).
@@ -131,20 +145,25 @@ def gen_shard(
     searches, but 5% of the policy signal, at 0.99); >= ``skip_fast`` plays the net's top move without the cheap
     search. Hidden-card-critical moves (``critical``, unless ``crit_gap`` < 0) always get one.
     Row weight ``w`` (--p-full / chance of a full search) lets training keep the value targets unbiased.
-    A random ``p_value`` of the other moves are kept as value-only rows (``v_*``: position and game result)."""
+    A random ``p_value`` of the other moves are kept as value-only rows (``v_*``: position and game result).
+    ``luck``: at every dice roll, dev-card draw and steal, the net values each outcome; the realised outcome's gain
+    over their probability-weighted mean is that event's luck (seat 0's view). ``luck`` per row is the luck until
+    the game's next row, ``v_luck`` per value row the luck until the end; training takes it off the value targets."""
     rng = np.random.default_rng(seed)
-    env = E.VecEnv(n, seed=seed, threads=threads)
+    env = E.VecEnv(n, seed=seed, threads=threads, config=E.Config(auto_forced=0) if luck else None)
+    tracker = LK.LuckTracker(ev, env) if luck else None
+    cl, total = np.zeros(n), np.zeros(n)
     obs, mask, player = env.reset()
     has_opp = rng.random(n) < opp_frac
     opp_seat = np.where(has_opp, rng.integers(0, 2, n), -1)
     opp_id = np.where(has_opp, rng.choice(len(opps), n, p=opp_w), -1)
     live, winner, ply = np.ones(n, bool), np.full(n, -1), np.zeros(n, np.int32)
-    rec = {k: [] for k in KEYS + ("upgraded",) + VKEYS}
+    rec = {k: [] for k in KEYS + ("upgraded", "cl") + VKEYS + ("v_cl",)}
     n_moves = n_full = n_dis = n_up = n_skip = n_crit = 0
     while live.any():
         m = mask.astype(bool)
         acts = m.argmax(1).astype(np.int32)
-        by_opp = live & (player == opp_seat)
+        by_opp = live & (player == opp_seat) & (m.sum(1) >= 2)
         for k in np.unique(opp_id[by_opp]):
             idx = np.flatnonzero(by_opp & (opp_id == k))
             o = opps[k][1]
@@ -203,18 +222,25 @@ def gen_shard(
             rec["turn"].append(np.asarray(env.turn)[idx].astype(np.int16))
             rec["upgraded"].append(upgraded[idx].astype(np.int8))
             rec["w"].append(w[idx].astype(np.float32))
+            rec["cl"].append(cl[idx].copy())
         if p_value > 0:
             vi = np.flatnonzero(free & ~is_full & (rng.random(n) < p_value))
             rec["v_obs"].append(obs[vi].astype(np.float16))
             rec["v_decider"].append(player[vi].astype(np.int8))
             rec["v_game"].append(vi.astype(np.int32))
             rec["v_turn"].append(np.asarray(env.turn)[vi].astype(np.int16))
+            rec["v_cl"].append(cl[vi].copy())
         n_moves += int(free.sum())
         n_full += int(is_full.sum())
+        if tracker is not None:
+            tracker.before(acts, np.flatnonzero(live))
         obs, mask, player, done, info = env.step(acts)
+        if tracker is not None:
+            cl += np.where(live, tracker.after(done), 0.0)
         ply[live] += 1
         fin = np.flatnonzero((done > 0) & live)
         winner[fin] = info[fin, 0]
+        total[fin] = cl[fin]
         live[fin] = False
     env.close()
     out = {k: np.concatenate(v) for k, v in rec.items() if v}
@@ -223,6 +249,12 @@ def gen_shard(
             w, dec = winner[out[pre + "game"]], out[pre + "decider"]
             out[pre + "z"] = np.where(w == dec, 1.0, np.where(w == 1 - dec, -1.0, 0.0)).astype(np.float32)
     out["opp"] = opp_id[out["game"]].astype(np.int8)
+    cl_rows = out.pop("cl")
+    v_cl = out.pop("v_cl", None)
+    if luck:
+        out["luck"] = interval_luck(cl_rows, total, out["game"], out["ply"]).astype(np.float32)
+        if v_cl is not None:
+            out["v_luck"] = (total[out["v_game"]] - v_cl).astype(np.float32)
     vs = {}
     for k, (name, _) in enumerate(opps):
         g = np.flatnonzero((opp_id == k) & (winner >= 0))
@@ -230,6 +262,7 @@ def gen_shard(
             vs[name] = [len(g), round(float(np.mean(winner[g] != opp_seat[g])), 3)]
     info_d = {"games": n, "moves": n_moves, "full": n_full, "disagree": n_dis, "upgraded": n_up,
               "skipped": n_skip, "critical": n_crit, "rows": len(out["z"]), "value_rows": len(out.get("v_z", ())),
+              "luck": tracker.summary() if tracker is not None else None,
               "vs": vs}  # fmt: skip
     return out, info_d
 
@@ -246,7 +279,8 @@ def gen(a) -> None:
     while k * a.envs < a.games:
         t0 = time.time()
         d, info = gen_shard(net, opps, opp_w, fast, full, ev, a.envs, a.seed + 1000 * k, a.p_full, a.opp_frac,
-                            a.p_disagree, a.threads, a.sure, a.p_sure, a.skip_fast, a.crit_gap, a.p_value)  # fmt: skip
+                            a.p_disagree, a.threads, a.sure, a.p_sure, a.skip_fast, a.crit_gap, a.p_value,
+                            bool(a.luck))  # fmt: skip
         p = os.path.join(a.out, f"shard_{k:03d}")
         np.savez_compressed(p + ".tmp.npz", **d)
         os.replace(p + ".tmp.npz", p + ".npz")
@@ -257,12 +291,17 @@ def gen(a) -> None:
         k += 1
 
 
-def load_rows(dirs: list[str], lam: float, tau: float) -> dict:
+def load_rows(dirs: list[str], lam: float, tau: float, luck_coef: float = 1.0) -> dict:
     parts = []
     for dr in dirs:
         for p in sorted(glob.glob(os.path.join(dr, "shard_*.npz"))):
             d = dict(np.load(p))
             d.setdefault("w", np.ones(len(d["z"]), np.float32))
+            d.setdefault("luck", np.zeros(len(d["z"]), np.float32))
+            if "v_z" in d:
+                vl = d.pop("v_luck", np.zeros(len(d["v_z"]), np.float32))
+                sgn = np.where(d["v_decider"] == 0, 1.0, -1.0)
+                d["v_z"] = np.clip(d["v_z"] - luck_coef * sgn * vl, -1.0, 1.0).astype(np.float32)
             off = (len(parts) + 1) * 1_000_000
             d["game"] = d["game"].astype(np.int64) + off
             if "v_game" in d:
@@ -276,12 +315,13 @@ def load_rows(dirs: list[str], lam: float, tau: float) -> dict:
     m = d["mask"]
     qc = DI.completed_q(d["q"].astype(np.float64), d["visits"], d["logits"].astype(np.float32), m, d["root"])
     d["pi"] = DI.soft_targets(d["logits"].astype(np.float32), qc, m, tau).astype(np.float16)
-    d["g"] = AZ.td_targets(d["root"], (d["z"] + 1) / 2, d["decider"], d["game"], d["ply"], lam).astype(np.float32)
+    g = LK.returns(d["root"], d["z"], d["decider"], d["game"], d["ply"], lam, luck=luck_coef * d["luck"])
+    d["g"] = np.clip(g, -1.0, 1.0).astype(np.float32)
     return d
 
 
 def train(a) -> None:
-    d = load_rows(a.data, a.lam, a.tau)
+    d = load_rows(a.data, a.lam, a.tau, a.luck_coef)
     gk = d["game"]
     hold = (gk % 20) == 0
     net = H.load(a.model)
@@ -437,13 +477,14 @@ def loop(a) -> None:
                   "--league", ",".join(league),
                   "--p-disagree", str(a.p_disagree), "--seed", str(1000003 * r),
                   "--sure", str(a.sure), "--p-sure", str(a.p_sure), "--skip-fast", str(a.skip_fast),
-                  "--crit-gap", str(a.crit_gap), "--p-value", str(a.p_value),
+                  "--crit-gap", str(a.crit_gap), "--p-value", str(a.p_value), "--luck", str(a.luck),
                   "--threads", str(a.threads)], log)  # fmt: skip
         if not os.path.exists(out):
             dirs = [os.path.join(a.dir, f"r{i}") for i in range(max(1, r - a.window + 1), r + 1)]
             run(py + ["train", "--model", cur, "--out", out + ".part", "--lr", str(a.lr), "--epochs", str(a.epochs),
                       "--tau", str(a.tau), "--lam", str(a.lam), "--value-coef", str(a.value_coef),
-                      "--vrow-coef", str(a.vrow_coef), "--data", *dirs], log)  # fmt: skip
+                      "--vrow-coef", str(a.vrow_coef), "--luck-coef", str(a.luck_coef),
+                      "--data", *dirs], log)  # fmt: skip
             os.replace(out + ".part", out)
         if a.keep_data:
             for i in range(1, r - max(a.keep_data, a.window) + 1):
@@ -496,6 +537,7 @@ def main(argv=None) -> None:
         p.add_argument("--skip-fast", type=float, default=0.999, help="play the net's move unsearched from this prob")
         p.add_argument("--crit-gap", type=int, default=1, help="hidden-card-critical moves get a full search; -1: off")
         p.add_argument("--p-value", type=float, default=0.0, help="keep this share of other moves as value-only rows")
+        p.add_argument("--luck", type=int, default=1, help="record dice/dev/steal luck for the value targets (0: off)")
 
     g = sub.add_parser("gen")
     gen_args(g)
@@ -537,6 +579,7 @@ def main(argv=None) -> None:
         p.add_argument("--lam", type=float, default=0.97, help="TD(lambda) of the value target")
         p.add_argument("--value-coef", type=float, default=0.5)
         p.add_argument("--vrow-coef", type=float, default=0.5, help="weight of the value-only rows (--p-value)")
+        p.add_argument("--luck-coef", type=float, default=1.0, help="share of recorded luck taken off value targets")
     t.add_argument("--seed", type=int, default=0)
     a = ap.parse_args(argv)
     {"gen": gen, "train": train, "loop": loop, "eval": evaluate}[a.cmd](a)
