@@ -39,10 +39,11 @@ import time
 import numpy as np
 import torch
 
+from ..bots import devbelief as DB
 from ..external.jvstokes import E
 from . import hexzero as H
 from .gpu import DEV
-from .jvsearch import TorchEvaluator, search_config
+from .jvsearch import ADAPT, TorchEvaluator, search_config
 
 # isort: split
 from catan import distill as DI
@@ -138,6 +139,8 @@ def gen_shard(
     crit_gap: int = -1,
     p_value: float = 0.0,
     luck: bool = False,
+    adapt: bool = False,
+    dev_belief: bool = False,
 ) -> tuple[dict, dict]:
     """Full searches go to a random --p-full of moves plus, with prob --p-disagree, every move where the cheap
     search picked something other than the net's top move (the positions the net has most to learn from).
@@ -148,10 +151,25 @@ def gen_shard(
     A random ``p_value`` of the other moves are kept as value-only rows (``v_*``: position and game result).
     ``luck``: at every dice roll, dev-card draw and steal, the net values each outcome; the realised outcome's gain
     over their probability-weighted mean is that event's luck (seat 0's view). ``luck`` per row is the luck until
-    the game's next row, ``v_luck`` per value row the luck until the end; training takes it off the value targets."""
+    the game's next row, ``v_luck`` per value row the luck until the end; training takes it off the value targets.
+    ``adapt``: ``full`` is one pool per ``jvsearch.ADAPT`` tier, and each full search gets its tier's share of the
+    sims by the net's top-move prob (more on unsure moves, fewer on near-certain ones).
+    ``dev_belief``: searches sample the opponent's hidden dev cards from card timing (``bots.devbelief``)."""
     rng = np.random.default_rng(seed)
     env = E.VecEnv(n, seed=seed, threads=threads, config=E.Config(auto_forced=0) if luck else None)
     tracker = LK.LuckTracker(ev, env) if luck else None
+    timer = DB.VecDevTimer(n) if dev_belief and DB.HAS_DEV_BELIEF else None
+    fulls = list(full) if adapt else [full]
+    cuts = [c for c, _ in ADAPT][1:]
+
+    def search(pool, idx):
+        if timer is not None:
+            for j, i in enumerate(idx):
+                DB.set_dev_belief(pool, j, timer.belief(i, int(player[i]), obs[i]))
+        pool.set_roots_venv(env, idx)
+        pool.run(ev)
+        return [pool.result(j) for j in range(len(idx))], [pool.stats(j)["root_search_value"] for j in range(len(idx))]
+
     cl, total = np.zeros(n), np.zeros(n)
     obs, mask, player = env.reset()
     has_opp = rng.random(n) < opp_frac
@@ -195,9 +213,7 @@ def gen_shard(
         n_skip += int(skip.sum())
         idx = np.flatnonzero(free & ~is_full & ~skip)
         if len(idx):
-            fast.set_roots_venv(env, idx)
-            fast.run(ev)
-            acts[idx] = [fast.result(j)["action"] for j in range(len(idx))]
+            acts[idx] = [r["action"] for r in search(fast, idx)[0]]
             dis = idx[acts[idx] != top[idx]]
             n_dis += len(dis)
             up = dis[rng.random(len(dis)) < p_disagree]
@@ -206,16 +222,22 @@ def gen_shard(
             n_up += len(up)
         idx = np.flatnonzero(is_full)
         if len(idx):
-            full.set_roots_venv(env, idx)
-            full.run(ev)
-            res = [full.result(j) for j in range(len(idx))]
+            tier = np.searchsorted(cuts, pmax[idx], side="right") if adapt else np.zeros(len(idx), int)
+            res, roots = [None] * len(idx), np.zeros(len(idx), np.float32)
+            for t, pool in enumerate(fulls):
+                k = np.flatnonzero(tier == t)
+                if len(k):
+                    r, v = search(pool, idx[k])
+                    for j, x in zip(k, r):
+                        res[j] = x
+                    roots[k] = v
             acts[idx] = [r["action"] for r in res]
             rec["obs"].append(obs[idx].astype(np.float16))
             rec["mask"].append(m[idx])
             rec["logits"].append(logits[idx].astype(np.float16))
             rec["q"].append(np.stack([r["q"] for r in res]).astype(np.float16))
             rec["visits"].append(np.stack([r["visits"] for r in res]).astype(np.int32))
-            rec["root"].append(np.array([full.stats(j)["root_search_value"] for j in range(len(idx))], np.float32))
+            rec["root"].append(roots)
             rec["decider"].append(player[idx].astype(np.int8))
             rec["game"].append(idx.astype(np.int32))
             rec["ply"].append(ply[idx].copy())
@@ -232,6 +254,8 @@ def gen_shard(
             rec["v_cl"].append(cl[vi].copy())
         n_moves += int(free.sum())
         n_full += int(is_full.sum())
+        if timer is not None:
+            timer.observe(player, acts, np.flatnonzero(live))
         if tracker is not None:
             tracker.before(acts, np.flatnonzero(live))
         obs, mask, player, done, info = env.step(acts)
@@ -274,13 +298,17 @@ def gen(a) -> None:
     opps, opp_w = opponents(jv, [p for p in a.league.split(",") if p], a.opp_mix, jv_search)
     ev = TorchEvaluator(net)
     fast = S.SearchPool(a.envs, search_config(f"sims={a.fast}", threads=a.threads))
-    full = S.SearchPool(a.envs, search_config(f"sims={a.sims}", threads=a.threads))
+    if a.adapt:
+        full = [S.SearchPool(a.envs, search_config(f"sims={max(8, int(a.sims * m))}", threads=a.threads))
+                for _, m in ADAPT]  # fmt: skip
+    else:
+        full = S.SearchPool(a.envs, search_config(f"sims={a.sims}", threads=a.threads))
     k = len(glob.glob(os.path.join(a.out, "shard_*.npz")))
     while k * a.envs < a.games:
         t0 = time.time()
         d, info = gen_shard(net, opps, opp_w, fast, full, ev, a.envs, a.seed + 1000 * k, a.p_full, a.opp_frac,
                             a.p_disagree, a.threads, a.sure, a.p_sure, a.skip_fast, a.crit_gap, a.p_value,
-                            bool(a.luck))  # fmt: skip
+                            bool(a.luck), bool(a.adapt), bool(a.dev_belief))  # fmt: skip
         p = os.path.join(a.out, f"shard_{k:03d}")
         np.savez_compressed(p + ".tmp.npz", **d)
         os.replace(p + ".tmp.npz", p + ".npz")
@@ -478,6 +506,7 @@ def loop(a) -> None:
                   "--p-disagree", str(a.p_disagree), "--seed", str(1000003 * r),
                   "--sure", str(a.sure), "--p-sure", str(a.p_sure), "--skip-fast", str(a.skip_fast),
                   "--crit-gap", str(a.crit_gap), "--p-value", str(a.p_value), "--luck", str(a.luck),
+                  "--adapt", str(a.adapt), "--dev-belief", str(a.dev_belief),
                   "--threads", str(a.threads)], log)  # fmt: skip
         if not os.path.exists(out):
             dirs = [os.path.join(a.dir, f"r{i}") for i in range(max(1, r - a.window + 1), r + 1)]
@@ -538,6 +567,8 @@ def main(argv=None) -> None:
         p.add_argument("--crit-gap", type=int, default=1, help="hidden-card-critical moves get a full search; -1: off")
         p.add_argument("--p-value", type=float, default=0.0, help="keep this share of other moves as value-only rows")
         p.add_argument("--luck", type=int, default=1, help="record dice/dev/steal luck for the value targets (0: off)")
+        p.add_argument("--adapt", type=int, default=1, help="full-search sims by the net's confidence (jvsearch.ADAPT)")
+        p.add_argument("--dev-belief", type=int, default=1, help="searches sample hidden dev cards from card timing")
 
     g = sub.add_parser("gen")
     gen_args(g)

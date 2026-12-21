@@ -83,3 +83,17 @@ def test_luck_targets(tmp_path):
     on = A.load_rows([str(data)], 0.97, 0.04)
     assert not np.allclose(on["g"], off["g"]) and np.all(np.abs(on["g"]) <= 1)
     assert not np.allclose(on["v_z"], off["v_z"])
+
+
+def test_adapt_tiers_and_dev_belief():
+    torch.manual_seed(0)
+    net = H.make(d=16, dg=32, hid=16, blocks=2).to(H.DEV).eval()
+    fast = S.SearchPool(8, search_config("sims=4", threads=1))
+    full = [S.SearchPool(8, search_config(f"sims={max(8, int(16 * m))}", threads=1)) for _, m in A.ADAPT]
+    opps = [("bot:greedy", A.E.BOTS["greedy"])]
+    d, info = A.gen_shard(net, opps, np.ones(1), fast, full, TorchEvaluator(net), 8, 0, 0.25, 0.0, threads=1,
+                          adapt=True, dev_belief=True)  # fmt: skip
+    assert info["full"] > 0 and len(d["root"]) == len(d["z"]) == info["rows"]
+    assert np.all(np.abs(d["root"]) <= 1.0)
+    sims = d["visits"].sum(1)
+    assert sims.max() > sims.min()  # unsure and sure moves got different budgets
