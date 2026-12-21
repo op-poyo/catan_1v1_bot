@@ -20,3 +20,24 @@ def test_loads_attention_net_and_searches_with_adaptive_budget(adv):
         g.apply(g.bot_action(1))
     r = adv._search(g, g.decision, None, 16)
     assert r["sims"] == 16 and adv._search(g, g.decision)["sims"] == 64
+
+
+def test_helper_reports_advice_errors_instead_of_going_blank(tmp_path, monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from catan1v1.colonist import server
+
+    net = H.make(d=16, dg=32, hid=16, blocks=2, attn=(1,))
+    path = str(tmp_path / "n.pt")
+    H.save(net.cpu(), path)
+
+    def boom(self, game):
+        raise ValueError("bad hand")
+
+    monkeypatch.setattr(A.Advisor, "advise", boom)
+    client = TestClient(server.create_app(path))
+    r = client.post("/frames", json={"frames": [], "refresh": True}).json()
+    assert not r["ok"] and "ValueError: bad hand" in r["error"]
+    assert client.post("/frames", json={"frames": []}).json() == r
+    r = client.post("/frames", json={"frames": ["not base64!"]}).json()
+    assert not r["ok"] and "reading a game message" in r["error"]

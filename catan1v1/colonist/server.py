@@ -2,6 +2,8 @@
 
 Run: python -m catan1v1.colonist.server [--model models/hexL.pt] [--port 8765]
 Frames are only decoded in memory; nothing is logged or written to disk. Nothing is ever sent to either site.
+If advice fails, the error is shown in the panel and the traceback printed here. CATAN_ADVISOR_DUMP=<file> also
+saves the failing Colonist game state to that file, so the failure can be replayed.
 VINCO (catan.dcog.com) support is off unless CATAN_ADVISOR_VINCO=1.
 """
 
@@ -11,7 +13,9 @@ import argparse
 import base64
 import json
 import os
+import sys
 import threading
+import traceback
 
 import uvicorn
 from fastapi import FastAPI, Request
@@ -24,6 +28,11 @@ from .vinco import VincoGame
 from .wire import game_message
 
 
+def _failed(e: Exception, where: str) -> dict:
+    traceback.print_exc(file=sys.stderr)
+    return {"ok": False, "error": f"advisor error at {where}: {type(e).__name__}: {e}"}
+
+
 def create_app(model: str = DEFAULT_MODEL) -> FastAPI:
     app = FastAPI()
     app.add_middleware(CORSMiddleware, allow_origin_regex=r"chrome-extension://.*|https://colonist\.io|https://catan\.dcog\.com",
@@ -32,6 +41,27 @@ def create_app(model: str = DEFAULT_MODEL) -> FastAPI:
     game = ColonistGame()
     lock = threading.Lock()
     trace = os.environ.get("CATAN_ADVISOR_TRACE")  # optional: append one line of advice per update (no game data)
+    dump = os.environ.get("CATAN_ADVISOR_DUMP")  # optional: save the game state when advice fails
+
+    def where() -> str:
+        try:
+            cs, ps = game.gs["currentState"], game.gs["playerStates"]
+            acts = "/".join(str(ps[str(c)].get("actionState")) for c in game.order)
+            return f"turn state {cs.get('turnState')}, action states {acts}"
+        except Exception:
+            return "unknown state"
+
+    def advise() -> dict:
+        try:
+            return adv.advise(game)
+        except Exception as e:
+            out = _failed(e, where())
+            if dump and game.ready:
+                with open(dump, "w") as f:
+                    json.dump({"me": game.me, "order": game.order, "settings": game.settings, "gameState": game.gs}, f)
+                out["error"] += f" (state saved to {dump})"
+            return out
+
     last: dict = {"ok": False, "error": "waiting for a Colonist game (open or reload the game tab)"}
 
     @app.post("/frames")
@@ -40,12 +70,17 @@ def create_app(model: str = DEFAULT_MODEL) -> FastAPI:
         with lock:
             changed = False
             for b64 in body.get("frames", []):
-                m = game_message(base64.b64decode(b64))
-                if m is not None and game.feed(m):
-                    changed = True
+                try:
+                    m = game_message(base64.b64decode(b64))
+                    if m is not None and game.feed(m):
+                        changed = True
+                except Exception as e:
+                    last.clear()
+                    last.update(_failed(e, "reading a game message"))
+                    return last
             if changed or body.get("refresh"):
                 last.clear()
-                last.update(adv.advise(game))
+                last.update(advise())
                 if game.ready:
                     try:
                         last["svg"] = render(game, (last.get("moves") or [None])[0], last.get("line"))
@@ -82,7 +117,10 @@ def create_app(model: str = DEFAULT_MODEL) -> FastAPI:
                     return vlast
             if changed or body.get("refresh"):
                 vlast.clear()
-                vlast.update(adv.advise_vinco(vinco))
+                try:
+                    vlast.update(adv.advise_vinco(vinco))
+                except Exception as e:
+                    vlast.update(_failed(e, "VINCO advice"))
             return vlast
 
     @app.get("/health")
