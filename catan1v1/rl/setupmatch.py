@@ -24,26 +24,10 @@ from ..external.jvstokes import E
 from . import hexzero as H
 from . import jvsearch as J
 from .gpu import DEV
+from .jvsearch import second_settle
 
 # isort: split
 from catan.setup_rollout import mover_values
-
-
-def _offset(name: str) -> int:
-    o = 0
-    for n, k in E.STATE_FIELDS:
-        if n == name:
-            return o
-        o += k
-    raise KeyError(name)
-
-
-PHASE, STEP = _offset("phase"), _offset("setup_step")
-
-
-def second_settle(env: E.VecEnv, idx: np.ndarray) -> np.ndarray:
-    st = env.get_flat_states(idx)
-    return (st[:, PHASE] == E.PHASES.index("setup_settle")) & (st[:, STEP] >= 2)
 
 
 def rollout_player(net, spec: str = "", threads: int = 8, seed: int = 0):

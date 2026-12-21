@@ -17,7 +17,13 @@ DEFAULT_SIMS = int(os.environ.get("CATAN_ADVISOR_SIMS", "200"))
 # (lowest top-move confidence, share of the sims) as in rl.jvsearch.ADAPT: +3.6 points at equal average sims
 ADAPT = ((0.0, 2.0), (0.5, 1.0), (0.99, 0.25), (0.999, 0.125))
 ADAPTIVE = os.environ.get("CATAN_ADVISOR_ADAPT", "1") != "0"
+# "plain": the net's top move for the second settlement, where search picks worse (54.0% per board pair, 300 pairs)
+SETTLE2 = os.environ.get("CATAN_ADVISOR_SETTLE2", "plain")
 LINE_KINDS = ("build_road", "build_settlement", "build_city")
+
+
+def plain_settle2(st: dict) -> bool:
+    return SETTLE2 == "plain" and st["phase"] == D.P_SETUP_SETTLE and int(st["setup_step"]) >= 2
 
 
 class _Evaluator:
@@ -132,7 +138,7 @@ class Advisor:
         dec = int(st["decision"])
         p, v, jm = self._scores(g, dec, only)
         codec = D.ActionCodec(game.bmap)
-        if self.sims > 0 and only is None and st["phase"] != D.P_DISCARD and jm.sum() > 1:
+        if self.sims > 0 and only is None and st["phase"] != D.P_DISCARD and jm.sum() > 1 and not plain_settle2(st):
             sr = self._search(g, dec, self._vp_belief(game, g, out["notes"]), self.budget(float(p.max())))
             p, v = sr["p"], sr["v"]
             out["sims"] = sr["sims"]
@@ -181,7 +187,7 @@ class Advisor:
                 jm &= chk.mask
             if not chk.ok:
                 out["legal_mismatch"] = ["engine and VINCO disagree on the legal moves"]
-        if self.sims > 0 and st["phase"] != D.P_DISCARD and jm.sum() > 1:
+        if self.sims > 0 and st["phase"] != D.P_DISCARD and jm.sum() > 1 and not plain_settle2(st):
             sr = self._search(g, dec, ad.vp_belief(g) if out["my_turn"] else None, self.budget(float(p.max())))
             p, v = sr["p"], sr["v"]
             out["sims"] = sr["sims"]

@@ -37,3 +37,17 @@ def test_pairs_share_board():
     env.set_states(np.arange(4), np.repeat(st, 2, 0), np.repeat(np.array([5, 9], np.uint64), 2))
     s = env.get_flat_states(np.arange(4))
     assert (s[0] == s[1]).all() and (s[2] == s[3]).all() and not (s[0] == s[2]).all()
+
+
+def test_search_player_plain_second_settle(tmp_path):
+    torch.manual_seed(0)
+    net = H.make(d=16, dg=32, hid=16, blocks=2)
+    env = M.E.VecEnv(2, seed=1, threads=1)
+    obs, mask, _ = env.reset()
+    for _ in range(4):
+        obs, mask, *_ = env.step(np.array([int(np.flatnonzero(m)[0]) for m in mask], np.int32))
+    idx = np.arange(2)
+    assert M.second_settle(env, idx).all()
+    f = M.J.search_player(net, 2, "sims=8,settle2=plain", threads=1)
+    f.player = env.player
+    assert (f(env, obs, mask, idx) == H.act(net, obs[idx], mask[idx], greedy=True)[0]).all()

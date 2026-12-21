@@ -17,7 +17,8 @@ import time
 W: dict = {}
 
 
-def _init(model: str, ours: str, theirs: str, belief: str = ""):
+def _init(model: str, ours: str, theirs: str, belief: str = "", settle2: str = "plain"):
+    import numpy as np
     import torch
 
     torch.set_num_threads(1)
@@ -48,6 +49,9 @@ def _init(model: str, ours: str, theirs: str, belief: str = ""):
             self.sp.use_belief = belief == "vp"
 
         def act(self, game):
+            if settle2 == "plain" and game.phase == 0 and int(game.state()["setup_step"]) >= 2:
+                lg, _ = mine(game.obs(version=mine.obs_version)[None].astype(np.float32), None, 1)
+                return int(np.argmax(np.where(game.legal().astype(bool), lg[0], -np.inf))), None
             if belief == "dev":
                 from catan1v1.bots.devbelief import set_dev_belief
 
@@ -150,6 +154,12 @@ def main():
         choices=["", "vp", "dev"],
         help="our search samples the opponent's hidden VP cards (vp) or whole dev hand (dev) from timing",
     )
+    ap.add_argument(
+        "--settle2",
+        default="plain",
+        choices=["plain", "search"],
+        help="our second settlement: the net's top move (plain) or the search's",
+    )
     a = ap.parse_args()
     from catan1v1.external.jvstokes import JV_DIR
 
@@ -162,7 +172,7 @@ def main():
         done = {json.loads(x)["seed"] for x in open(a.out)}
     seeds = [s for s in range(a.seed, a.seed + a.games) if s not in done]
     ctx = mp.get_context("spawn")
-    with ctx.Pool(a.workers, _init, (a.model, a.ours, theirs, a.belief)) as pool, open(a.out, "a") as f:
+    with ctx.Pool(a.workers, _init, (a.model, a.ours, theirs, a.belief, a.settle2)) as pool, open(a.out, "a") as f:
         for r in pool.imap_unordered(play, seeds):
             f.write(json.dumps(r) + "\n")
             f.flush()

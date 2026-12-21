@@ -41,3 +41,9 @@ def test_helper_reports_advice_errors_instead_of_going_blank(tmp_path, monkeypat
     assert client.post("/frames", json={"frames": []}).json() == r
     r = client.post("/frames", json={"frames": ["not base64!"]}).json()
     assert not r["ok"] and "reading a game message" in r["error"]
+
+
+def test_second_settlement_uses_the_net_not_search():
+    st = {"phase": A.D.P_SETUP_SETTLE, "setup_step": 2}
+    assert A.plain_settle2(st) == (A.SETTLE2 == "plain")
+    assert not A.plain_settle2({**st, "setup_step": 1}) and not A.plain_settle2({**st, "phase": A.D.P_SETUP_ROAD})

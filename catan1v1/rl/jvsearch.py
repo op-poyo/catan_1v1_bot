@@ -64,6 +64,24 @@ def search_config(spec: str = "", **base) -> S.SearchConfig:
     return S.SearchConfig(**cfg)
 
 
+def _offset(name: str) -> int:
+    o = 0
+    for n, k in E.STATE_FIELDS:
+        if n == name:
+            return o
+        o += k
+    raise KeyError(name)
+
+
+PHASE, STEP = _offset("phase"), _offset("setup_step")
+
+
+def second_settle(env: E.VecEnv, idx: np.ndarray) -> np.ndarray:
+    """Envs at a second settlement (setup steps 2 and 3): search picks worse ones than the net's top move there."""
+    st = env.get_flat_states(idx)
+    return (st[:, PHASE] == E.PHASES.index("setup_settle")) & (st[:, STEP] >= 2)
+
+
 def plain_player(net):
     def f(env, obs, mask, idx):
         return H.act(net, obs[idx], mask[idx], greedy=True)[0]
@@ -79,13 +97,16 @@ def search_player(net, n: int, spec: str = "", threads: int = 8):
     """``belief=1`` in ``spec`` feeds the net's hand guess (hidden VP cards) to the search's hand sampling;
     ``belief=dev`` samples the opponent's whole dev hand from card timing (``bots.devbelief``, needs ``observe``).
     ``adapt=1`` spends sims by the net's confidence in its top move: see ``ADAPT``.
-    ``ptemp=T`` divides the net's move logits by T in the search (T > 1: flatter priors, more alternatives tried)."""
+    ``ptemp=T`` divides the net's move logits by T in the search (T > 1: flatter priors, more alternatives tried).
+    ``settle2=plain`` takes the net's top move for the second settlement instead of searching (setupmatch: 54.0%
+    per board pair against searching it, 300 pairs, sunXL at 256 sims)."""
     kv = dict(x.split("=") for x in filter(None, spec.split(",")))
     bel = kv.pop("belief", "0")
     dev = bel == "dev"
     belief = not dev and int(bel) and getattr(net, "has_aux", False)
     adapt = int(kv.pop("adapt", 0))
     ptemp = float(kv.pop("ptemp", 1.0))
+    settle2 = kv.pop("settle2", "search")
     sims = int(kv.get("sims", search_config("", threads=threads).sims))
     ev = TorchEvaluator(net, ptemp=ptemp)
     tiers = [1.0] if not adapt else [m for _, m in ADAPT]
@@ -94,6 +115,16 @@ def search_player(net, n: int, spec: str = "", threads: int = 8):
     timer = None
 
     def f(env, obs, mask, idx):
+        sel = second_settle(env, idx) if settle2 == "plain" else np.zeros(len(idx), bool)
+        if not sel.any():
+            return pick(env, obs, mask, idx)
+        out = np.zeros(len(idx), np.int32)
+        out[sel] = H.act(net, obs[idx[sel]], mask[idx[sel]], greedy=True)[0]
+        if (~sel).any():
+            out[~sel] = pick(env, obs, mask, idx[~sel])
+        return out
+
+    def pick(env, obs, mask, idx):
         if not adapt:
             return run(sps[0], env, obs, mask, idx)
         o = torch.from_numpy(np.ascontiguousarray(obs[idx])).to(DEV)
