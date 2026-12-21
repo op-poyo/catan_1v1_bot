@@ -43,7 +43,7 @@ from ..bots import devbelief as DB
 from ..external.jvstokes import E
 from . import hexzero as H
 from .gpu import DEV
-from .jvsearch import ADAPT, TorchEvaluator, search_config
+from .jvsearch import ADAPT, TorchEvaluator, search_config, second_settle
 
 # isort: split
 from catan import distill as DI
@@ -141,6 +141,7 @@ def gen_shard(
     luck: bool = False,
     adapt: bool = False,
     dev_belief: bool = False,
+    settle2_plain: bool = False,
 ) -> tuple[dict, dict]:
     """Full searches go to a random --p-full of moves plus, with prob --p-disagree, every move where the cheap
     search picked something other than the net's top move (the positions the net has most to learn from).
@@ -154,7 +155,9 @@ def gen_shard(
     the game's next row, ``v_luck`` per value row the luck until the end; training takes it off the value targets.
     ``adapt``: ``full`` is one pool per ``jvsearch.ADAPT`` tier, and each full search gets its tier's share of the
     sims by the net's top-move prob (more on unsure moves, fewer on near-certain ones).
-    ``dev_belief``: searches sample the opponent's hidden dev cards from card timing (``bots.devbelief``)."""
+    ``dev_belief``: searches sample the opponent's hidden dev cards from card timing (``bots.devbelief``).
+    ``settle2_plain``: second settlements take the net's top move, unsearched and unrecorded (search picks worse
+    ones there: 54.0% per board pair for the net's move vs 256-sim search's)."""
     rng = np.random.default_rng(seed)
     env = E.VecEnv(n, seed=seed, threads=threads, config=E.Config(auto_forced=0) if luck else None)
     tracker = LK.LuckTracker(ev, env) if luck else None
@@ -177,7 +180,7 @@ def gen_shard(
     opp_id = np.where(has_opp, rng.choice(len(opps), n, p=opp_w), -1)
     live, winner, ply = np.ones(n, bool), np.full(n, -1), np.zeros(n, np.int32)
     rec = {k: [] for k in KEYS + ("upgraded", "cl") + VKEYS + ("v_cl",)}
-    n_moves = n_full = n_dis = n_up = n_skip = n_crit = 0
+    n_moves = n_full = n_dis = n_up = n_skip = n_crit = n_s2 = 0
     while live.any():
         m = mask.astype(bool)
         acts = m.argmax(1).astype(np.int32)
@@ -206,9 +209,14 @@ def gen_shard(
             crit = free & critical(obs, crit_gap)
             pf[crit] = 1.0
             n_crit += int(crit.sum())
+        s2 = np.zeros(n, bool)
+        if settle2_plain and len(fi):
+            s2[fi] = second_settle(env, fi)
+            pf[s2] = 0.0
+            n_s2 += int(s2.sum())
         is_full = free & (rng.random(n) < pf)
         w = p_full / np.maximum(pf, 1e-9)
-        skip = free & ~is_full & (pmax >= skip_fast)
+        skip = free & ~is_full & ((pmax >= skip_fast) | s2)
         acts[skip] = top[skip]
         n_skip += int(skip.sum())
         idx = np.flatnonzero(free & ~is_full & ~skip)
@@ -286,7 +294,7 @@ def gen_shard(
             vs[name] = [len(g), round(float(np.mean(winner[g] != opp_seat[g])), 3)]
     info_d = {"games": n, "moves": n_moves, "full": n_full, "disagree": n_dis, "upgraded": n_up,
               "skipped": n_skip, "critical": n_crit, "rows": len(out["z"]), "value_rows": len(out.get("v_z", ())),
-              "luck": tracker.summary() if tracker is not None else None,
+              "settle2_plain": n_s2, "luck": tracker.summary() if tracker is not None else None,
               "vs": vs}  # fmt: skip
     return out, info_d
 
@@ -299,16 +307,16 @@ def gen(a) -> None:
     ev = TorchEvaluator(net)
     fast = S.SearchPool(a.envs, search_config(f"sims={a.fast}", threads=a.threads))
     if a.adapt:
-        full = [S.SearchPool(a.envs, search_config(f"sims={max(8, int(a.sims * m))}", threads=a.threads))
+        full = [S.SearchPool(a.envs, search_config(f"sims={max(8, int(a.sims * m))},{a.full_cfg}", threads=a.threads))
                 for _, m in ADAPT]  # fmt: skip
     else:
-        full = S.SearchPool(a.envs, search_config(f"sims={a.sims}", threads=a.threads))
+        full = S.SearchPool(a.envs, search_config(f"sims={a.sims},{a.full_cfg}", threads=a.threads))
     k = len(glob.glob(os.path.join(a.out, "shard_*.npz")))
     while k * a.envs < a.games:
         t0 = time.time()
         d, info = gen_shard(net, opps, opp_w, fast, full, ev, a.envs, a.seed + 1000 * k, a.p_full, a.opp_frac,
                             a.p_disagree, a.threads, a.sure, a.p_sure, a.skip_fast, a.crit_gap, a.p_value,
-                            bool(a.luck), bool(a.adapt), bool(a.dev_belief))  # fmt: skip
+                            bool(a.luck), bool(a.adapt), bool(a.dev_belief), a.settle2 == "plain")  # fmt: skip
         p = os.path.join(a.out, f"shard_{k:03d}")
         np.savez_compressed(p + ".tmp.npz", **d)
         os.replace(p + ".tmp.npz", p + ".npz")
@@ -507,6 +515,7 @@ def loop(a) -> None:
                   "--sure", str(a.sure), "--p-sure", str(a.p_sure), "--skip-fast", str(a.skip_fast),
                   "--crit-gap", str(a.crit_gap), "--p-value", str(a.p_value), "--luck", str(a.luck),
                   "--adapt", str(a.adapt), "--dev-belief", str(a.dev_belief),
+                  "--settle2", a.settle2, "--full-cfg", a.full_cfg,
                   "--threads", str(a.threads)], log)  # fmt: skip
         if not os.path.exists(out):
             dirs = [os.path.join(a.dir, f"r{i}") for i in range(max(1, r - a.window + 1), r + 1)]
@@ -569,6 +578,13 @@ def main(argv=None) -> None:
         p.add_argument("--luck", type=int, default=1, help="record dice/dev/steal luck for the value targets (0: off)")
         p.add_argument("--adapt", type=int, default=1, help="full-search sims by the net's confidence (jvsearch.ADAPT)")
         p.add_argument("--dev-belief", type=int, default=1, help="searches sample hidden dev cards from card timing")
+        p.add_argument(
+            "--settle2",
+            choices=("search", "plain"),
+            default="search",
+            help="plain: second settlements take the net's top move, unsearched and not trained on",
+        )
+        p.add_argument("--full-cfg", default="", help="extra full-search settings, e.g. gumbel_m=32")
 
     g = sub.add_parser("gen")
     gen_args(g)

@@ -97,3 +97,10 @@ def test_adapt_tiers_and_dev_belief():
     assert np.all(np.abs(d["root"]) <= 1.0)
     sims = d["visits"].sum(1)
     assert sims.max() > sims.min()  # unsure and sure moves got different budgets
+
+
+def test_second_settlements_plain_and_unrecorded():
+    d, info = _shard(settle2_plain=True)
+    assert info["settle2_plain"] == 16
+    assert info["full"] == info["rows"] == len(d["z"])
+    assert _shard()[1]["settle2_plain"] == 0
