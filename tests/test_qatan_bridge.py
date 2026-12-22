@@ -66,3 +66,21 @@ def test_match_against_bare_qatan(tmp_path):
     r = json.load(open(out))
     assert sum(r["pair_scores"].values()) == 1 and r["bridge"]["moves"] > 0
     assert not {"desync", "fallback", "missing", "hand_fix", "bank_fix"} & set(r["bridge"])
+
+
+def test_teacher_shards_train(tmp_path):
+    from catan1v1.rl import qatanteach as QT
+    from catan1v1.rl import teacher as T
+
+    torch.manual_seed(0)
+    model = str(tmp_path / "tiny.pt")
+    H.save(H.make(d=16, dg=32, hid=16, blocks=2), model)
+    data = str(tmp_path / "data")
+    QT.main(["--model", model, "--out", data, "--preset", "bare", "--device", "cpu", "--envs", "2",
+             "--shards", "2", "--threads", "1", "--p-ours", "1"])  # fmt: skip
+    d = np.load(f"{data}/shard_000.npz")
+    assert len(d["z"]) > 50 and set(np.unique(d["by"])) == {0, 1}
+    assert (d["pol"].sum(1) == 1).all() and d["mask"][np.arange(len(d["z"])), d["pol"].argmax(1)].all()
+    out = str(tmp_path / "taught.pt")
+    T.main(["train", "--model", model, "--data", data, "--out", out, "--epochs", "1", "--batch", "16"])
+    H.load(out)

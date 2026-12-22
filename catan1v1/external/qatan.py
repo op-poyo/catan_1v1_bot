@@ -249,6 +249,7 @@ class QatanSide:
     """A match-harness player (``f(env, obs, mask, idx) -> actions``) that asks QATAN for each move.
 
     ``mirrors`` must hold one ``Mirror`` per environment; the match updates them after every step.
+    ``last_ok``: for the last call's moves, whether QATAN chose it (False for desynced games' stand-in moves).
     """
 
     def __init__(self, preset: str = "v53_fast", device: str = "auto", seed: int = 0):
@@ -265,6 +266,7 @@ class QatanSide:
         self.mirrors: list[Mirror] = []
         self.stats: Counter = Counter()
         self.player = None
+        self.last_ok = np.zeros(0, bool)
 
     def __call__(self, env, obs, mask, idx):
         bot, (SETTLE, ROAD) = self.bot, self.phases
@@ -296,7 +298,7 @@ class QatanSide:
         if groups["search"]:
             out = bot.searcher.choose_fast([fasts[i] for i in groups["search"]])
             picks.update(zip(groups["search"], (int(x) for x in out)))
-        acts = np.zeros(len(idx), np.int32)
+        acts, self.last_ok = np.zeros(len(idx), np.int32), np.zeros(len(idx), bool)
         for k, i in enumerate(idx):
             a = -1
             if i in picks:
@@ -309,6 +311,7 @@ class QatanSide:
                 a = self._network_pick(fasts[i], games[i], mask[i]) if i in fasts else -1
                 if a < 0:
                     a = E.A_END if mask[i, E.A_END] else int(np.flatnonzero(mask[i])[0])
+            self.last_ok[k] = i in fasts and mask[i, a]
             acts[k] = a
             self.stats["moves"] += 1
         return acts
