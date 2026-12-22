@@ -1,0 +1,340 @@
+"""Bridge to QATAN (github.com/vkumud-q/Qatan): mirror a jvstokes-engine game in QATAN's cppanatron
+simulator, so QATAN can play in our match harness with the jvstokes engine as referee.
+
+The jvstokes engine stays the referee: it rolls the dice, deals the development cards and makes the
+steals, and each outcome is replayed into the mirror. Ports are moved to the slots of cppanatron's
+fixed base map (jvstokes's port types, in coastal order), since cppanatron cannot place them elsewhere.
+"""
+
+from __future__ import annotations
+
+import math
+import os
+import sys
+from collections import Counter
+
+import numpy as np
+
+from .jvstokes import E
+
+QATAN_DIR = os.environ.get("QATAN_DIR", os.path.join(os.path.dirname(__file__), "..", "..", "..", "qatan"))
+if QATAN_DIR not in sys.path:
+    sys.path.insert(0, os.path.abspath(QATAN_DIR))
+
+import cppanatron as cpp  # noqa: E402
+
+AT, R, D = cpp.ActionType, cpp.Resource, cpp.DevelopmentCard
+RES = (R.BRICK, R.WOOD, R.SHEEP, R.WHEAT, R.ORE)  # in jvstokes's order
+RES_J = {r: i for i, r in enumerate(RES)}
+CPP_RES = (R.WOOD, R.BRICK, R.SHEEP, R.WHEAT, R.ORE)
+DEV = (D.KNIGHT, D.VICTORY_POINT, D.ROAD_BUILDING, D.YEAR_OF_PLENTY, D.MONOPOLY)
+RULES = dict(vps_to_win=15, discard_limit=9, friendly_robber=True, balanced_dice=True, official_rules=True)
+JV_DESERT = JV_GENERIC = 5
+_DIR = cpp.Direction
+PORT_SIDE = {_DIR.NORTHEAST: (0, 1), _DIR.EAST: (1, 2), _DIR.SOUTHEAST: (2, 3),
+             _DIR.SOUTHWEST: (3, 4), _DIR.WEST: (4, 5), _DIR.NORTHWEST: (5, 0)}  # fmt: skip
+
+
+def _maps():
+    s3 = math.sqrt(3)
+    corner = ((0, -1), (s3 / 2, -0.5), (s3 / 2, 0.5), (0, 1), (-s3 / 2, 0.5), (-s3 / 2, -0.5))
+    key = lambda x, y: (round(float(x), 2), round(float(y), 2))  # noqa: E731
+    t = E.topology()
+    jn = {key(*p): i for i, p in enumerate(t["node_xy"])}
+    jt = {key(*p): i for i, p in enumerate(t["tile_xy"])}
+    n2c, t2c, slots = [-1] * E.NUM_NODES, [None] * E.NUM_TILES, []
+    for c, tl in cpp.Game(2, seed=0).board.map.tiles.items():
+        cx, cy = s3 * (c[0] + c[2] / 2), 1.5 * c[2]
+        if tl.kind == cpp.TileKind.LAND:
+            t2c[jt[key(cx, cy)]] = c
+        for k, n in enumerate(tl.nodes):
+            if n < E.NUM_NODES:
+                n2c[jn[key(cx + corner[k][0], cy + corner[k][1])]] = n
+        if tl.kind == cpp.TileKind.PORT:
+            a, b = PORT_SIDE[tl.port_direction]
+            slots.append((math.atan2(cy, cx), c, tl.nodes[a], tl.nodes[b]))
+    assert -1 not in n2c and None not in t2c and len(slots) == 9
+    edges = [tuple(sorted((n2c[a], n2c[b]))) for a, b in t["edge_nodes"]]
+    c2n = {c: j for j, c in enumerate(n2c)}
+    slots = [(c, c2n[a], c2n[b]) for _, c, a, b in sorted(slots)]
+    return n2c, t2c, edges, c2n, {c: j for j, c in enumerate(t2c)}, {e: j for j, e in enumerate(edges)}, slots
+
+
+N2C, T2C, EDGES, C2N, C2T, E2J, SLOTS = _maps()
+
+
+def _port_types(d: dict) -> list[int]:
+    t = E.topology()
+    port, out, used = d["node_port"], [], set()
+    for e in t["coast"]:
+        a, b = (int(x) for x in t["edge_nodes"][e])
+        if port[a] >= 0 and port[a] == port[b] and not used & {a, b}:
+            out.append(int(port[a]))
+            used |= {a, b}
+    assert len(out) == 9, out
+    return out
+
+
+def layout(d: dict) -> tuple[dict, dict, dict]:
+    """jvstokes start state ``d`` with its ports moved to cppanatron's slots, plus that board's
+    cppanatron ``land`` and ``ports`` for ``cpp.Game.from_layout``."""
+    d = dict(d)
+    node_port = np.full(E.NUM_NODES, -1, np.int32)
+    ports = {}
+    for (c, a, b), p in zip(SLOTS, _port_types(d)):
+        node_port[[a, b]] = p
+        ports[c] = None if p == JV_GENERIC else RES[p]
+    d["node_port"] = node_port
+    land = {}
+    for t in range(E.NUM_TILES):
+        r = int(d["tile_res"][t])
+        land[T2C[t]] = (None, None) if r == JV_DESERT else (RES[r], int(d["tile_num"][t]))
+    return d, land, ports
+
+
+def _split(total: int) -> tuple[int, int]:
+    a = min(6, total - 1)
+    return a, total - a
+
+
+def to_jv(action) -> int:
+    """jvstokes action index of a cppanatron action."""
+    t, v = action.action_type, action.value
+    if t == AT.BUILD_SETTLEMENT:
+        return E.A_SETTLE + C2N[v]
+    if t == AT.BUILD_CITY:
+        return E.A_CITY + C2N[v]
+    if t == AT.BUILD_ROAD:
+        return E.A_ROAD + E2J[tuple(sorted(v))]
+    if t == AT.MOVE_ROBBER:
+        return E.A_ROBBER + C2T[tuple(v[0])]
+    if t == AT.BUY_DEVELOPMENT_CARD:
+        return E.A_BUYDEV
+    if t == AT.MARITIME_TRADE:
+        return E.A_TRADE + E.TRADE_PAIRS.index((RES_J[v[0]], RES_J[v[4]]))
+    if t == AT.PLAY_KNIGHT_CARD:
+        return E.A_KNIGHT
+    if t == AT.PLAY_ROAD_BUILDING:
+        return E.A_ROADB
+    if t == AT.PLAY_YEAR_OF_PLENTY:
+        pair = sorted(RES_J[r] for r in v)
+        return E.A_YOP + E.YOP_PAIRS.index((pair[0], pair[-1]))
+    if t == AT.PLAY_MONOPOLY:
+        return E.A_MONO + RES_J[v]
+    if t == AT.ROLL:
+        return E.A_ROLL
+    if t == AT.END_TURN:
+        return E.A_END
+    if t == AT.DISCARD_RESOURCE:
+        return E.A_DISCARD + RES_J[v]
+    raise ValueError(f"no jvstokes action for {action}")
+
+
+class Mirror:
+    """cppanatron copy of one jvstokes game, kept in step by replaying each move and chance outcome."""
+
+    def __init__(self, land: dict, ports: dict, seed: int = 0):
+        self.g = cpp.Game.from_layout(2, land, ports, seed=seed, **RULES)
+        self.pending: list = []  # discards jvstokes took before cppanatron asks for them
+        self.stats: Counter = Counter()
+
+    def _find(self, typ, pred=lambda v: True, color=None):
+        for x in self.g.playable_actions:
+            if x.action_type == typ and (color is None or x.color == color) and pred(x.value):
+                return x
+        return None
+
+    def apply(self, a: int, p: int, pre: dict | None, post: dict) -> None:
+        """Replay jvstokes action ``a`` by seat ``p``; ``pre``/``post`` are the jvstokes states around it
+        (``pre`` is needed only for robber moves and card purchases)."""
+        g, kw, act = self.g, {}, None
+        if a < E.A_CITY:
+            act = self._find(AT.BUILD_SETTLEMENT, lambda v: v == N2C[a])
+        elif a < E.A_ROAD:
+            act = self._find(AT.BUILD_CITY, lambda v: v == N2C[a - E.A_CITY])
+        elif a < E.A_ROBBER:
+            act = self._find(AT.BUILD_ROAD, lambda v: tuple(sorted(v)) == EDGES[a - E.A_ROAD])
+        elif a < E.A_BUYDEV:
+            c = T2C[a - E.A_ROBBER]
+            lost = pre[f"p{1 - p}_res"] - post[f"p{1 - p}_res"]
+            moves = [x for x in g.playable_actions if x.action_type == AT.MOVE_ROBBER and tuple(x.value[0]) == c]
+            steal = [x for x in moves if x.value[1] is not None]
+            if lost.sum() == 1 and steal:
+                act, kw = steal[0], dict(stolen_resource=RES[int(np.argmax(lost))])
+            else:
+                act = next((x for x in moves if x.value[1] is None), moves[0] if moves else None)
+        elif a == E.A_BUYDEV:
+            new = (post[f"p{p}_dev"] + post[f"p{p}_dev_new"]) - (pre[f"p{p}_dev"] + pre[f"p{p}_dev_new"])
+            act, kw = self._find(AT.BUY_DEVELOPMENT_CARD), dict(development_card=DEV[int(np.argmax(new))])
+        elif a < E.A_KNIGHT:
+            gv, tk = E.TRADE_PAIRS[a - E.A_TRADE]
+            act = self._find(AT.MARITIME_TRADE, lambda v: v[0] == RES[gv] and v[4] == RES[tk])
+        elif a == E.A_KNIGHT:
+            act = self._find(AT.PLAY_KNIGHT_CARD)
+        elif a == E.A_ROADB:
+            act = self._find(AT.PLAY_ROAD_BUILDING)
+        elif a < E.A_MONO:
+            pair = list(E.YOP_PAIRS[a - E.A_YOP])
+            act = self._find(AT.PLAY_YEAR_OF_PLENTY, lambda v: sorted(RES_J[r] for r in v) == pair)
+        elif a < E.A_ROLL:
+            act = self._find(AT.PLAY_MONOPOLY, lambda v: v == RES[a - E.A_MONO])
+        elif a == E.A_ROLL:
+            act, kw = self._find(AT.ROLL), dict(dice=_split(int(post["last_roll"])))
+        elif a == E.A_END:
+            act = self._find(AT.END_TURN)
+        else:
+            r = RES[a - E.A_DISCARD]
+            act = self._find(AT.DISCARD_RESOURCE, lambda v: v == r, g.colors[p])
+            if act is None or self.pending:
+                self.pending.append((g.colors[p], r))
+                self._flush()
+                return
+        if act is None:
+            self.stats["missing"] += 1
+            why = "over" if g.winning_player_index is not None else E.action_name(a).split("(")[0]
+            self.stats["missing:" + why] += 1
+            return
+        g.execute(act, **kw)
+        self._flush()
+        self.sync(post)
+
+    def _flush(self) -> None:
+        k = 0
+        while k < len(self.pending):
+            col, r = self.pending[k]
+            act = self._find(AT.DISCARD_RESOURCE, lambda v, r=r: v == r, col)
+            if act is None:
+                k += 1
+                continue
+            self.g.execute(act)
+            self.pending.pop(k)
+            k = 0
+
+    def sync(self, d: dict) -> None:
+        """Count, then overwrite, any hand or bank that differs from jvstokes's."""
+        if self.pending:
+            return
+        g = self.g
+        for q in range(2):
+            hand = [int(d[f"p{q}_res"][RES_J[r]]) for r in CPP_RES]
+            if list(g.player(q).resources) != hand:
+                self.stats["hand_fix"] += 1
+                g.set_resources(q, hand)
+        bank = [int(d["bank"][RES_J[r]]) for r in CPP_RES]
+        if list(g.resource_bank) != bank:
+            self.stats["bank_fix"] += 1
+            g.set_resource_bank(bank)
+        if g.winning_player_index is None and g.current_player_index != int(d["decision"]):
+            self.stats["turn_desync"] += 1
+            self.stats[f"turn_desync:{int(d['phase'])}:{g.current_prompt}"] += 1
+
+    def view(self, p: int):
+        """The game as seat ``p`` should see it when jvstokes asks ``p`` to move: when both discard,
+        jvstokes and cppanatron disagree on who goes first, so the other seat's discards are filled in."""
+        g = self.g
+        if g.current_player_index == p and not self.pending:
+            return g
+        g = g.copy()
+        while g.is_discarding and g.current_player_index != p:
+            g.execute(next(iter(g.playable_actions)))
+        for col, r in self.pending:
+            act = next((x for x in g.playable_actions if x.action_type == AT.DISCARD_RESOURCE and x.color == col
+                        and x.value == r), None)  # fmt: skip
+            if act is not None:
+                g.execute(act)
+        return g
+
+
+class QatanSide:
+    """A match-harness player (``f(env, obs, mask, idx) -> actions``) that asks QATAN for each move.
+
+    ``mirrors`` must hold one ``Mirror`` per environment; the match updates them after every step.
+    """
+
+    def __init__(self, preset: str = "v53_fast", device: str = "auto", seed: int = 0):
+        from qatan import load_qatan_bot
+        from qatan.player import ROAD, SETTLEMENT
+
+        if device == "auto":
+            import torch
+
+            device = "cuda" if torch.cuda.is_available() else "cpu"
+        self.bot = load_qatan_bot(preset=preset, device=device)
+        self.bot.seed = seed
+        self.phases = SETTLEMENT, ROAD
+        self.mirrors: list[Mirror] = []
+        self.stats: Counter = Counter()
+        self.player = None
+
+    def __call__(self, env, obs, mask, idx):
+        bot, (SETTLE, ROAD) = self.bot, self.phases
+        games, fasts, picks = {}, {}, {}
+        groups: dict[str, list] = {"open": [], "net": [], "search": []}
+        for i in idx:
+            g = self.mirrors[i].view(int(self.player[i]))
+            if g.current_player_index != int(self.player[i]) or g.winning_player_index is not None:
+                self.stats["desync"] += 1
+                continue
+            bot.seed += 1
+            games[i], fasts[i] = g, cpp.FastGame(g, bot.seed)
+            f = fasts[i]
+            legal = [int(a) for a in f.legal_flat()]
+            if len(legal) == 1:
+                picks[i] = legal[0]
+            elif bot.opener is not None and (f.phase == SETTLE or (f.phase == ROAD and bot.open_roads > 1)):
+                groups["open"].append(i)
+            elif f.phase in (SETTLE, ROAD) or bot.searcher is None:
+                groups["net"].append(i)
+            else:
+                groups["search"].append(i)
+        placer = bot.opening_net if bot.opening_net is not None else bot.actor
+        if groups["open"]:
+            out = bot.opener.search([fasts[i] for i in groups["open"]], placer, bot.critic)[0]
+            picks.update(zip(groups["open"], (int(x) for x in out)))
+        for i in groups["net"]:
+            picks[i] = bot._network(fasts[i], placer if fasts[i].phase in (SETTLE, ROAD) else bot.actor)[0]
+        if groups["search"]:
+            out = bot.searcher.choose_fast([fasts[i] for i in groups["search"]])
+            picks.update(zip(groups["search"], (int(x) for x in out)))
+        acts = np.zeros(len(idx), np.int32)
+        for k, i in enumerate(idx):
+            a = -1
+            if i in picks:
+                try:
+                    a = to_jv(bot.spaces.space.decode(picks[i], games[i]))
+                except (ValueError, KeyError):
+                    a = -1
+            if a < 0 or not mask[i, a]:
+                self.stats["illegal" if a >= 0 else "fallback"] += 1
+                a = self._network_pick(fasts[i], games[i], mask[i]) if i in fasts else -1
+                if a < 0:
+                    a = E.A_END if mask[i, E.A_END] else int(np.flatnonzero(mask[i])[0])
+            acts[k] = a
+            self.stats["moves"] += 1
+        return acts
+
+    def _network_pick(self, fast, game, ok) -> int:
+        """QATAN's network's best move among those jvstokes allows (it forbids giving a resource
+        received from the bank this turn), or -1."""
+        import torch
+
+        bot = self.bot
+        b = bot.buf
+        b.ensure(1)
+        fast.encode(fast.current_player_index, b.tiles[0], b.nodes[0], b.edges[0], b.players[0], b.glob[0],
+                    b.mask[0], bot.version)  # fmt: skip
+        keys = ("tiles", "nodes", "edges", "players", "glob")
+        x = {k: torch.as_tensor(getattr(b, k)[:1], device=bot.device) for k in keys}
+        with torch.no_grad():
+            out = bot.actor(**x, mask=torch.as_tensor(b.mask[:1], device=bot.device).bool())
+        logits = out[0][0].float().cpu().numpy()
+        legal = {int(f) for f in fast.legal_flat()}
+        for f in np.argsort(-logits):
+            if int(f) in legal:
+                a = to_jv(bot.spaces.space.decode(int(f), game))
+                if ok[a]:
+                    return a
+        return -1
+
+    def observe(self, player, acts, live):
+        pass

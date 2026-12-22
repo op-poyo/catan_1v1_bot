@@ -1,0 +1,120 @@
+"""Paired-board match against QATAN (github.com/vkumud-q/Qatan), with the jvstokes engine as referee.
+
+Games 2k and 2k+1 share the board and dice seed with seats swapped; each pair scores 0, 0.5 or 1 for side a.
+Each game is mirrored in QATAN's simulator (see ``catan1v1.external.qatan``); the mirror counts any move
+or hand that fails to carry over, and those counts are printed with the result.
+
+Sides: anything ``setupmatch`` takes (``plain``, ``search:sims=256,settle2=plain``, ``jv``, ``jvsearch:...``)
+or ``qatan[:preset=v53|v53_fast|bare,device=cuda]``. Needs the QATAN checkout at ``../qatan`` (or $QATAN_DIR).
+
+  python -m catan1v1.rl.qatanmatch --model runs/sunXL/best.pt --a search:sims=256,settle2=plain \
+      --b qatan:preset=v53_fast --pairs 100 --out runs/qatan/fast.json
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import time
+from collections import Counter
+
+import numpy as np
+
+from ..external import qatan as Q
+from ..external.jvstokes import E
+from . import hexzero as H
+from .setupmatch import make
+
+
+def side(kind: str, net, n: int, threads: int, seed: int = 0):
+    name, _, spec = kind.partition(":")
+    if name != "qatan":
+        return make(kind, net, n, threads)
+    kv = dict(x.split("=", 1) for x in spec.split(",") if x)
+    return Q.QatanSide(kv.get("preset", "v53_fast"), kv.get("device", "auto"), seed)
+
+
+def paired_match(a, b, pairs: int, seed: int = 0, threads: int = 8, log=None) -> dict:
+    games = 2 * pairs
+    env = E.VecEnv(games, seed=seed, threads=threads, config=E.Config(auto_forced=0))
+    env.reset()
+    boards = [Q.layout(E.decode_state(s)) for s in env.get_flat_states(np.arange(0, games, 2))]
+    seeds = np.random.default_rng(seed).integers(1, 2**63, pairs, dtype=np.uint64)
+    st = np.stack([E.encode_state(d) for d, _, _ in boards])
+    env.set_states(np.arange(games), np.repeat(st, 2, 0), np.repeat(seeds, 2))
+    qs = [s for s in (a, b) if isinstance(s, Q.QatanSide)]
+    mirrors = [Q.Mirror(*boards[i // 2][1:], seed=seed + i) for i in range(games)] if qs else []
+    for s in qs:
+        s.mirrors = mirrors
+    obs, mask, player = env.obs, env.mask, env.player
+    seat = (np.arange(games) % 2).astype(np.int32)
+    res = np.full(games, -9)
+    t0 = last = time.time()
+    while (res == -9).any():
+        live = res == -9
+        free = live & (mask.sum(1) >= 2)
+        acts = mask.argmax(1).astype(np.int32)
+        for s, mine in ((a, player == seat), (b, player != seat)):
+            s.player = player
+            idx = np.flatnonzero(free & mine)
+            if len(idx):
+                acts[idx] = s(env, obs, mask, idx)
+        for s in (a, b):
+            if hasattr(s, "observe"):
+                s.observe(player, acts, live)
+        mover = player.copy()
+        chance = live & (acts >= E.A_ROBBER) & (acts <= E.A_BUYDEV) if qs else np.zeros(games, bool)
+        pre = {int(i): env.get_state(int(i)) for i in np.flatnonzero(chance)}
+        obs, mask, player, done, info = env.step(acts)
+        new = (done > 0) & live
+        res[new] = info[new, 0]
+        for i in np.flatnonzero(live & ~new) if qs else ():
+            mirrors[i].apply(int(acts[i]), int(mover[i]), pre.get(int(i)), env.get_state(int(i)))
+        if log and time.time() - last > 300:
+            last = time.time()
+            log(f"  {int((res != -9).sum())}/{games} games [{last - t0:.0f}s]")
+    win = (res == seat) + 0.5 * ((res != 0) & (res != 1))
+    pair = win.reshape(pairs, 2).mean(1)
+    se = pair.std(ddof=1) / np.sqrt(pairs) if pairs > 1 else 0.0
+    stats: Counter = Counter()
+    for m in mirrors:
+        stats.update({k: v for k, v in m.stats.items() if ":" not in k})
+    for s in qs:
+        stats.update(s.stats)
+    return {
+        "rate": float(pair.mean()),
+        "lo": float(pair.mean() - 1.96 * se),
+        "hi": float(pair.mean() + 1.96 * se),
+        "pairs": pairs,
+        "pair_scores": {str(s): int((pair == s).sum()) for s in (0.0, 0.5, 1.0)},
+        "first": float(win[seat == 0].mean()),
+        "second": float(win[seat == 1].mean()),
+        "draws": int(((res != 0) & (res != 1)).sum()),
+        "bridge": dict(stats),
+        "secs": round(time.time() - t0),
+    }
+
+
+def main(argv=None) -> None:
+    ap = argparse.ArgumentParser(prog="python -m catan1v1.rl.qatanmatch")
+    ap.add_argument("--model", required=True)
+    ap.add_argument("--a", default="search:sims=256,settle2=plain")
+    ap.add_argument("--b", default="qatan:preset=v53_fast")
+    ap.add_argument("--pairs", type=int, default=100)
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--threads", type=int, default=16)
+    ap.add_argument("--out")
+    a = ap.parse_args(argv)
+    net = H.load(a.model).eval()
+    n = 2 * a.pairs
+    sa, sb = side(a.a, net, n, a.threads, a.seed), side(a.b, net, n, a.threads, a.seed + 1)
+    r = paired_match(sa, sb, a.pairs, a.seed, a.threads, log=lambda s: print(s, flush=True))
+    r.update(a=a.a, b=a.b, model=a.model)
+    print(f"{a.a} vs {a.b}: {100 * r['rate']:.1f}% per pair ({100 * r['lo']:.1f}-{100 * r['hi']:.1f}, "
+          f"{a.pairs} pairs) {r['pair_scores']} {r['secs']}s bridge {r['bridge']}", flush=True)  # fmt: skip
+    if a.out:
+        json.dump(r, open(a.out, "w"), indent=1)
+
+
+if __name__ == "__main__":
+    main()
