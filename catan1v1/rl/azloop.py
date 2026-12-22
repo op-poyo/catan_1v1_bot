@@ -41,6 +41,7 @@ import torch
 
 from ..bots import devbelief as DB
 from ..external.jvstokes import E
+from . import hexplus as HP
 from . import hexzero as H
 from .gpu import DEV
 from .jvsearch import ADAPT, TorchEvaluator, search_config, second_settle
@@ -50,8 +51,8 @@ from catan import distill as DI
 from catan import luck as LK
 from catan import search as S
 
-KEYS = ("obs", "mask", "logits", "q", "visits", "root", "decider", "game", "ply", "turn", "w")
-VKEYS = ("v_obs", "v_decider", "v_game", "v_turn")
+KEYS = ("obs", "mask", "logits", "q", "visits", "root", "decider", "game", "ply", "turn", "w", "dev")
+VKEYS = ("v_obs", "v_decider", "v_game", "v_turn", "v_dev")
 
 
 class SearchOpp:
@@ -159,7 +160,7 @@ def gen_shard(
     ``settle2_plain``: second settlements take the net's top move, unsearched and unrecorded (search picks worse
     ones there: 54.0% per board pair for the net's move vs 256-sim search's)."""
     rng = np.random.default_rng(seed)
-    env = E.VecEnv(n, seed=seed, threads=threads, config=E.Config(auto_forced=0) if luck else None)
+    env = E.VecEnv(n, seed=seed, threads=threads, config=E.Config(auto_forced=0) if luck else None, priv=True)
     tracker = LK.LuckTracker(ev, env) if luck else None
     timer = DB.VecDevTimer(n) if dev_belief and DB.HAS_DEV_BELIEF else None
     fulls = list(full) if adapt else [full]
@@ -179,6 +180,7 @@ def gen_shard(
     opp_seat = np.where(has_opp, rng.integers(0, 2, n), -1)
     opp_id = np.where(has_opp, rng.choice(len(opps), n, p=opp_w), -1)
     live, winner, ply = np.ones(n, bool), np.full(n, -1), np.zeros(n, np.int32)
+    finals = np.zeros((n, E.FINAL_DIM), np.int32)
     rec = {k: [] for k in KEYS + ("upgraded", "cl") + VKEYS + ("v_cl",)}
     n_moves = n_full = n_dis = n_up = n_skip = n_crit = n_s2 = 0
     while live.any():
@@ -250,6 +252,7 @@ def gen_shard(
             rec["game"].append(idx.astype(np.int32))
             rec["ply"].append(ply[idx].copy())
             rec["turn"].append(np.asarray(env.turn)[idx].astype(np.int16))
+            rec["dev"].append(HP.opp_dev_class(env.priv[idx]).astype(np.int8))
             rec["upgraded"].append(upgraded[idx].astype(np.int8))
             rec["w"].append(w[idx].astype(np.float32))
             rec["cl"].append(cl[idx].copy())
@@ -259,6 +262,7 @@ def gen_shard(
             rec["v_decider"].append(player[vi].astype(np.int8))
             rec["v_game"].append(vi.astype(np.int32))
             rec["v_turn"].append(np.asarray(env.turn)[vi].astype(np.int16))
+            rec["v_dev"].append(HP.opp_dev_class(env.priv[vi]).astype(np.int8))
             rec["v_cl"].append(cl[vi].copy())
         n_moves += int(free.sum())
         n_full += int(is_full.sum())
@@ -272,6 +276,7 @@ def gen_shard(
         ply[live] += 1
         fin = np.flatnonzero((done > 0) & live)
         winner[fin] = info[fin, 0]
+        finals[fin] = env.final[fin]
         total[fin] = cl[fin]
         live[fin] = False
     env.close()
@@ -281,6 +286,7 @@ def gen_shard(
             w, dec = winner[out[pre + "game"]], out[pre + "decider"]
             out[pre + "z"] = np.where(w == dec, 1.0, np.where(w == 1 - dec, -1.0, 0.0)).astype(np.float32)
     out["opp"] = opp_id[out["game"]].astype(np.int8)
+    out["finals"] = finals
     cl_rows = out.pop("cl")
     v_cl = out.pop("v_cl", None)
     if luck:
@@ -327,11 +333,34 @@ def gen(a) -> None:
         k += 1
 
 
+AUX = ("a_vp", "a_turns", "a_node", "a_edge", "a_dev", "a_w")
+
+
+def aux_targets(d: dict, pre: str = "") -> dict:
+    """Extra-head targets (``hexplus.aux_loss``) for a shard's rows: final VP margin, turns left, final owner of
+    every corner and road, the opponent's dev cards at the time. Shards from before ``finals`` get weight 0."""
+    n = len(d[pre + "decider"])
+    if "finals" not in d or pre + "dev" not in d:
+        z = np.zeros(n, np.int8)
+        return {pre + "a_vp": z, pre + "a_turns": z, pre + "a_node": np.zeros((n, E.NUM_NODES), np.int8),
+                pre + "a_edge": np.zeros((n, E.NUM_EDGES), np.int8), pre + "a_dev": np.zeros((n, HP.N_DEV), np.int8),
+                pre + "a_w": np.zeros(n, np.float32)}  # fmt: skip
+    tg = E.final_targets(d["finals"][d[pre + "game"]], d[pre + "decider"], d[pre + "turn"].astype(np.int64))
+    return {pre + "a_vp": (tg["vp_margin"] + 15).astype(np.int8),
+            pre + "a_turns": HP.turns_left_class(tg["turns_left"]).astype(np.int8),
+            pre + "a_node": tg["node"].astype(np.int8), pre + "a_edge": tg["edge"].astype(np.int8),
+            pre + "a_dev": d[pre + "dev"].astype(np.int8), pre + "a_w": np.ones(n, np.float32)}  # fmt: skip
+
+
 def load_rows(dirs: list[str], lam: float, tau: float, luck_coef: float = 1.0) -> dict:
     parts = []
     for dr in dirs:
         for p in sorted(glob.glob(os.path.join(dr, "shard_*.npz"))):
             d = dict(np.load(p))
+            d.update(aux_targets(d))
+            if "v_z" in d:
+                d.update(aux_targets(d, "v_"))
+            d.pop("finals", None)
             d.setdefault("w", np.ones(len(d["z"]), np.float32))
             d.setdefault("luck", np.zeros(len(d["z"]), np.float32))
             if "v_z" in d:
@@ -347,7 +376,7 @@ def load_rows(dirs: list[str], lam: float, tau: float, luck_coef: float = 1.0) -
     d = {k: np.concatenate([x[k] for x in parts]) for k in keys}
     vp = [x for x in parts if "v_z" in x]
     if vp:
-        d.update({k: np.concatenate([x[k] for x in vp]) for k in ("v_obs", "v_z", "v_game")})
+        d.update({k: np.concatenate([x[k] for x in vp]) for k in ("v_obs", "v_z", "v_game", *("v_" + a for a in AUX))})
     m = d["mask"]
     qc = DI.completed_q(d["q"].astype(np.float64), d["visits"], d["logits"].astype(np.float32), m, d["root"])
     d["pi"] = DI.soft_targets(d["logits"].astype(np.float32), qc, m, tau).astype(np.float16)
@@ -360,8 +389,11 @@ def train(a) -> None:
     d = load_rows(a.data, a.lam, a.tau, a.luck_coef)
     gk = d["game"]
     hold = (gk % 20) == 0
-    net = H.load(a.model)
+    aux = a.aux > 0
+    net = H.load(a.model, aux=aux)
     obs, mask = torch.from_numpy(d["obs"]), torch.from_numpy(d["mask"])
+    tg = {k: torch.from_numpy(d[k]) for k in AUX} if aux else {}
+    vtg = {k: torch.from_numpy(d["v_" + k]) for k in AUX if "v_" + k in d} if aux else {}
     pi, g = torch.from_numpy(d["pi"]), torch.from_numpy(d["g"])
     vw = torch.from_numpy((d["w"] / d["w"].mean()).astype(np.float32))
     tr, ho = np.flatnonzero(~hold), np.flatnonzero(hold)
@@ -397,7 +429,28 @@ def train(a) -> None:
     opt = torch.optim.Adam(net.parameters(), lr=a.lr, eps=1e-5)
     scaler = torch.amp.GradScaler(DEV.type, enabled=DEV.type == "cuda")
     rng = np.random.default_rng(a.seed)
-    steps, s, tot = int(a.epochs * len(tr) / a.batch), 0, np.zeros(2)
+    steps, s, tot = int(a.epochs * len(tr) / a.batch), 0, np.zeros(3)
+
+    def heads(o, m, t_aux):
+        """(masked logits, value, extra-head loss): the extra heads only on rows with targets (``a_w`` > 0)."""
+        if not aux or not t_aux:
+            if m is None:
+                with torch.autocast(DEV.type, dtype=torch.float16, enabled=DEV.type == "cuda"):
+                    lg, v = net(o)[:2]
+                return lg.float(), v.float(), torch.zeros((), device=DEV)
+            return (*H.forward(net, o, m), torch.zeros((), device=DEV))
+        with torch.autocast(DEV.type, dtype=torch.float16, enabled=DEV.type == "cuda"):
+            lg, v, out = net(o, aux=True)
+        k = t_aux["a_w"] > 0
+        al = torch.zeros((), device=DEV)
+        if k.any():
+            names = {"vp": "a_vp", "turns": "a_turns", "node": "a_node", "edge": "a_edge", "dev": "a_dev"}
+            t = {n: t_aux[x][k].to(DEV).long() for n, x in names.items()}
+            t["w"] = t_aux["a_w"][k].to(DEV)
+            al = HP.aux_loss({n: x[k.to(DEV)] for n, x in out.items()}, t)
+        lg = lg.float() if m is None else lg.float().masked_fill(~m, -1e9)
+        return lg, v.float(), al
+
     net.train()
     while s < steps:
         perm = rng.permutation(tr)
@@ -409,25 +462,26 @@ def train(a) -> None:
             wv = vw[j].to(DEV)
             for pg in opt.param_groups:
                 pg["lr"] = a.lr * min(1.0, (s + 1) / 200)
-            lg, v = H.forward(net, o, m)
+            lg, v, al = heads(o, m, {k: x[j] for k, x in tg.items()})
             pl = -(t * torch.log_softmax(lg, -1).clamp(min=-30)).sum(-1).mean()
             vl = (wv * (v - z) ** 2).sum() / wv.sum()
-            loss = pl + a.value_coef * vl
+            loss = pl + a.value_coef * vl + a.aux * al
             if use_v:
                 jv = torch.from_numpy(rng.choice(vtr, a.batch))
-                with torch.autocast(DEV.type, dtype=torch.float16, enabled=DEV.type == "cuda"):
-                    vv = net(vobs[jv].to(DEV).float())[1].float()
-                loss = loss + a.vrow_coef * ((vv - vz[jv].to(DEV)) ** 2).mean()
+                _, vv, val = heads(vobs[jv].to(DEV).float(), None, {k: x[jv] for k, x in vtg.items()} if vtg else {})
+                loss = loss + a.vrow_coef * ((vv - vz[jv].to(DEV)) ** 2).mean() + a.aux * val
+                al = al + val
             opt.zero_grad(set_to_none=True)
             scaler.scale(loss).backward()
             scaler.unscale_(opt)
             torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
             scaler.step(opt)
             scaler.update()
-            tot += [pl.item(), vl.item()]
+            tot += [pl.item(), vl.item(), al.item()]
             s += 1
             if s % 1000 == 0 or s == steps:
-                print(f"step {s}/{steps} pol {tot[0] / 1000:.4f} val {tot[1] / 1000:.4f}", flush=True)
+                print(f"step {s}/{steps} pol {tot[0] / 1000:.4f} val {tot[1] / 1000:.4f} aux {tot[2] / 1000:.4f}",
+                      flush=True)  # fmt: skip
                 tot[:] = 0
     print(f"after {holdout()}", flush=True)
     net.eval()
@@ -521,7 +575,7 @@ def loop(a) -> None:
             dirs = [os.path.join(a.dir, f"r{i}") for i in range(max(1, r - a.window + 1), r + 1)]
             run(py + ["train", "--model", cur, "--out", out + ".part", "--lr", str(a.lr), "--epochs", str(a.epochs),
                       "--tau", str(a.tau), "--lam", str(a.lam), "--value-coef", str(a.value_coef),
-                      "--vrow-coef", str(a.vrow_coef), "--luck-coef", str(a.luck_coef),
+                      "--vrow-coef", str(a.vrow_coef), "--luck-coef", str(a.luck_coef), "--aux", str(a.aux),
                       "--data", *dirs], log)  # fmt: skip
             os.replace(out + ".part", out)
         if a.keep_data:
@@ -627,6 +681,7 @@ def main(argv=None) -> None:
         p.add_argument("--value-coef", type=float, default=0.5)
         p.add_argument("--vrow-coef", type=float, default=0.5, help="weight of the value-only rows (--p-value)")
         p.add_argument("--luck-coef", type=float, default=1.0, help="share of recorded luck taken off value targets")
+        p.add_argument("--aux", type=float, default=0.0, help="weight of the extra prediction heads (jvstokes: 0.25)")
     t.add_argument("--seed", type=int, default=0)
     a = ap.parse_args(argv)
     {"gen": gen, "train": train, "loop": loop, "eval": evaluate}[a.cmd](a)

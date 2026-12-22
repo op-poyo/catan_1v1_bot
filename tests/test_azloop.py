@@ -104,3 +104,25 @@ def test_second_settlements_plain_and_unrecorded():
     assert info["settle2_plain"] == 16
     assert info["full"] == info["rows"] == len(d["z"])
     assert _shard()[1]["settle2_plain"] == 0
+
+
+def test_aux_targets_and_train(tmp_path):
+    d, info = _shard(p_value=0.5)
+    assert d["finals"].shape == (8, A.E.FINAL_DIM) and len(d["dev"]) == len(d["z"]) and len(d["v_dev"]) == len(d["v_z"])
+    old = {k: v for k, v in d.items() if k not in ("finals", "dev", "v_dev")}
+    for name, shard in (("r1", d), ("r0", old)):
+        (tmp_path / name).mkdir()
+        np.savez_compressed(tmp_path / name / "shard_000.npz", **shard)
+    rows = A.load_rows([str(tmp_path / "r1"), str(tmp_path / "r0")], 0.97, 0.04)
+    n_new = len(d["z"])
+    assert np.all(rows["a_w"][:n_new] == 1) and np.all(rows["a_w"][n_new:] == 0)
+    assert rows["a_vp"].min() >= 0 and rows["a_vp"].max() <= 30 and rows["a_node"].max() <= 4
+    assert len(rows["v_a_w"]) == len(rows["v_z"])
+    torch.manual_seed(0)
+    H.save(H.make(d=16, dg=32, hid=16, blocks=2), str(tmp_path / "m.pt"), {})
+    out = tmp_path / "o.pt"
+    A.main(["train", "--model", str(tmp_path / "m.pt"), "--data", str(tmp_path / "r1"), str(tmp_path / "r0"),
+            "--out", str(out), "--batch", "16", "--epochs", "1", "--aux", "0.25"])  # fmt: skip
+    net = H.load(str(out))
+    assert net.has_aux
+    assert len(net(torch.zeros(2, A.E.OBS_DIM, device=H.DEV))) == 2
