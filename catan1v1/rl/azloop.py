@@ -426,10 +426,13 @@ def train(a) -> None:
         return f"agree {agree / len(ho):.3f} ce {ce / len(ho):.4f} vse {vl / len(ho):.4f}{extra}"
 
     print(f"train {len(tr)} rows, holdout {len(ho)}; before {holdout()}", flush=True)
-    opt = torch.optim.Adam(net.parameters(), lr=a.lr, eps=1e-5)
+    head = [p for n, p in net.named_parameters() if n.split(".")[0] in ("o_aux", "o_node_aux", "o_edge_aux")]
+    rest = [p for n, p in net.named_parameters() if n.split(".")[0] not in ("o_aux", "o_node_aux", "o_edge_aux")]
+    groups = [{"params": rest}] + ([{"params": head, "lr": a.aux_lr or a.lr}] if head else [])
+    opt = torch.optim.Adam(groups, lr=a.lr, eps=1e-5)
     scaler = torch.amp.GradScaler(DEV.type, enabled=DEV.type == "cuda")
     rng = np.random.default_rng(a.seed)
-    steps, s, tot = int(a.epochs * len(tr) / a.batch), 0, np.zeros(3)
+    steps, s, tot, since = int(a.epochs * len(tr) / a.batch), 0, np.zeros(3), 0
 
     def heads(o, m, t_aux):
         """(masked logits, value, extra-head loss): the extra heads only on rows with targets (``a_w`` > 0)."""
@@ -477,12 +480,12 @@ def train(a) -> None:
             torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
             scaler.step(opt)
             scaler.update()
-            tot += [pl.item(), vl.item(), al.item()]
-            s += 1
+            tot += [pl.item(), vl.item(), al.item() / (2 if use_v else 1)]
+            s, since = s + 1, since + 1
             if s % 1000 == 0 or s == steps:
-                print(f"step {s}/{steps} pol {tot[0] / 1000:.4f} val {tot[1] / 1000:.4f} aux {tot[2] / 1000:.4f}",
-                      flush=True)  # fmt: skip
-                tot[:] = 0
+                m = tot / since
+                print(f"step {s}/{steps} pol {m[0]:.4f} val {m[1]:.4f} aux {m[2]:.4f}", flush=True)
+                tot[:], since = 0, 0
     print(f"after {holdout()}", flush=True)
     net.eval()
     H.save(net, a.out, {"azloop": {k: v for k, v in vars(a).items() if k != "func"}})
@@ -576,6 +579,7 @@ def loop(a) -> None:
             run(py + ["train", "--model", cur, "--out", out + ".part", "--lr", str(a.lr), "--epochs", str(a.epochs),
                       "--tau", str(a.tau), "--lam", str(a.lam), "--value-coef", str(a.value_coef),
                       "--vrow-coef", str(a.vrow_coef), "--luck-coef", str(a.luck_coef), "--aux", str(a.aux),
+                      "--aux-lr", str(a.aux_lr),
                       "--data", *dirs], log)  # fmt: skip
             os.replace(out + ".part", out)
         if a.keep_data:
@@ -682,6 +686,7 @@ def main(argv=None) -> None:
         p.add_argument("--vrow-coef", type=float, default=0.5, help="weight of the value-only rows (--p-value)")
         p.add_argument("--luck-coef", type=float, default=1.0, help="share of recorded luck taken off value targets")
         p.add_argument("--aux", type=float, default=0.0, help="weight of the extra prediction heads (jvstokes: 0.25)")
+        p.add_argument("--aux-lr", type=float, default=0.0, help="learning rate of the extra heads alone (0: --lr)")
     t.add_argument("--seed", type=int, default=0)
     a = ap.parse_args(argv)
     {"gen": gen, "train": train, "loop": loop, "eval": evaluate}[a.cmd](a)

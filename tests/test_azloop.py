@@ -122,7 +122,7 @@ def test_aux_targets_and_train(tmp_path):
     H.save(H.make(d=16, dg=32, hid=16, blocks=2), str(tmp_path / "m.pt"), {})
     out = tmp_path / "o.pt"
     A.main(["train", "--model", str(tmp_path / "m.pt"), "--data", str(tmp_path / "r1"), str(tmp_path / "r0"),
-            "--out", str(out), "--batch", "16", "--epochs", "1", "--aux", "0.25"])  # fmt: skip
+            "--out", str(out), "--batch", "16", "--epochs", "1", "--aux", "0.25", "--aux-lr", "1e-3"])  # fmt: skip
     net = H.load(str(out))
     assert net.has_aux
     assert len(net(torch.zeros(2, A.E.OBS_DIM, device=H.DEV))) == 2
