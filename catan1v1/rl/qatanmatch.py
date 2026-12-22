@@ -34,7 +34,7 @@ def side(kind: str, net, n: int, threads: int, seed: int = 0):
     return Q.QatanSide(kv.get("preset", "v53_fast"), kv.get("device", "auto"), seed)
 
 
-def paired_match(a, b, pairs: int, seed: int = 0, threads: int = 8, log=None) -> dict:
+def paired_match(a, b, pairs: int, seed: int = 0, threads: int = 8, log=None, log_every: float = 300) -> dict:
     games = 2 * pairs
     env = E.VecEnv(games, seed=seed, threads=threads, config=E.Config(auto_forced=0))
     env.reset()
@@ -49,16 +49,20 @@ def paired_match(a, b, pairs: int, seed: int = 0, threads: int = 8, log=None) ->
     obs, mask, player = env.obs, env.mask, env.player
     seat = (np.arange(games) % 2).astype(np.int32)
     res = np.full(games, -9)
+    secs, moves = [0.0, 0.0], [0, 0]
     t0 = last = time.time()
     while (res == -9).any():
         live = res == -9
         free = live & (mask.sum(1) >= 2)
         acts = mask.argmax(1).astype(np.int32)
-        for s, mine in ((a, player == seat), (b, player != seat)):
+        for k, (s, mine) in enumerate(((a, player == seat), (b, player != seat))):
             s.player = player
             idx = np.flatnonzero(free & mine)
             if len(idx):
+                t = time.time()
                 acts[idx] = s(env, obs, mask, idx)
+                secs[k] += time.time() - t
+                moves[k] += len(idx)
         for s in (a, b):
             if hasattr(s, "observe"):
                 s.observe(player, acts, live)
@@ -70,9 +74,10 @@ def paired_match(a, b, pairs: int, seed: int = 0, threads: int = 8, log=None) ->
         res[new] = info[new, 0]
         for i in np.flatnonzero(live & ~new) if qs else ():
             mirrors[i].apply(int(acts[i]), int(mover[i]), pre.get(int(i)), env.get_state(int(i)))
-        if log and time.time() - last > 300:
+        if log and time.time() - last > log_every:
             last = time.time()
-            log(f"  {int((res != -9).sum())}/{games} games [{last - t0:.0f}s]")
+            log(f"  {int((res != -9).sum())}/{games} games [{last - t0:.0f}s] moves a {moves[0]} ({secs[0]:.0f}s) "
+                f"b {moves[1]} ({secs[1]:.0f}s)")  # fmt: skip
     win = (res == seat) + 0.5 * ((res != 0) & (res != 1))
     pair = win.reshape(pairs, 2).mean(1)
     se = pair.std(ddof=1) / np.sqrt(pairs) if pairs > 1 else 0.0
@@ -91,6 +96,7 @@ def paired_match(a, b, pairs: int, seed: int = 0, threads: int = 8, log=None) ->
         "second": float(win[seat == 1].mean()),
         "draws": int(((res != 0) & (res != 1)).sum()),
         "bridge": dict(stats),
+        "secs_per_move": [round(t / max(1, m), 3) for t, m in zip(secs, moves)],
         "secs": round(time.time() - t0),
     }
 
@@ -103,15 +109,17 @@ def main(argv=None) -> None:
     ap.add_argument("--pairs", type=int, default=100)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--threads", type=int, default=16)
+    ap.add_argument("--log-every", type=float, default=300, help="seconds between progress lines")
     ap.add_argument("--out")
     a = ap.parse_args(argv)
     net = H.load(a.model).eval()
     n = 2 * a.pairs
     sa, sb = side(a.a, net, n, a.threads, a.seed), side(a.b, net, n, a.threads, a.seed + 1)
-    r = paired_match(sa, sb, a.pairs, a.seed, a.threads, log=lambda s: print(s, flush=True))
+    r = paired_match(sa, sb, a.pairs, a.seed, a.threads, log=lambda s: print(s, flush=True), log_every=a.log_every)
     r.update(a=a.a, b=a.b, model=a.model)
     print(f"{a.a} vs {a.b}: {100 * r['rate']:.1f}% per pair ({100 * r['lo']:.1f}-{100 * r['hi']:.1f}, "
-          f"{a.pairs} pairs) {r['pair_scores']} {r['secs']}s bridge {r['bridge']}", flush=True)  # fmt: skip
+          f"{a.pairs} pairs) {r['pair_scores']} {r['secs']}s", flush=True)  # fmt: skip
+    print(f"  seconds per move (a, b): {r['secs_per_move']}; bridge: {r['bridge']}", flush=True)
     if a.out:
         json.dump(r, open(a.out, "w"), indent=1)
 
