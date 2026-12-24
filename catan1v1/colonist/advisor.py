@@ -9,7 +9,7 @@ import torch
 
 from ..external.jvstokes import E
 from ..rl.hexplus import HexPlus
-from .state import RES_NAME, TILE_NAME, ColonistGame, D, Info, Unsupported
+from .state import C2J, RES_NAME, TILE_NAME, ColonistGame, D, Info, Unsupported
 
 DEFAULT_MODEL = os.path.join(os.path.dirname(__file__), "..", "..", "models", "hexL.pt")
 OBS_VERSION = 2
@@ -169,7 +169,41 @@ class Advisor:
                 moves.append({"p": round(float(p[a]) * 100, 1), **self.describe(game, codec.encode(j), j)})
         out["moves"] = moves
         out["legal_mismatch"] = self._check_legal(game, st, jm)
+        out["trades"] = self._trades(game, st, cfg, dec)
         out["ok"] = True
+        return out
+
+    def _trades(self, game: ColonistGame, st: dict, cfg, dec: int) -> list[dict]:
+        """Your win chance if each open player trade goes through, against now (the net's value of both
+        positions with the same side to move; the net was trained without player trades)."""
+        offers = ((game.gs.get("tradeState") or {}).get("activeOffers")) or {}
+        me, op = game.seat(game.me), game.seat(game.opp)
+        sign = 1 if dec == me else -1
+        g = E.Game(seed=0, config=cfg)
+        g.set_state(st)
+        base = sign * self._scores(g, dec)[1]
+        out = []
+        for o in offers.values():
+            if not isinstance(o, dict) or "offeredResources" not in o or o.get("creator") is None:
+                continue
+            give, get = np.zeros(5, np.int64), np.zeros(5, np.int64)
+            mine = int(o["creator"]) == game.me
+            for c in o.get("offeredResources") or []:
+                (give if mine else get)[C2J[int(c)]] += 1
+            for c in o.get("wantedResources") or []:
+                (get if mine else give)[C2J[int(c)]] += 1
+            st2 = dict(st)
+            st2[f"p{me}_res"] = st[f"p{me}_res"] - give + get
+            st2[f"p{op}_res"] = st[f"p{op}_res"] + give - get
+            names = lambda a: " + ".join(f"{int(a[r])} {RES_NAME[r]}" for r in range(5) if a[r]) or "nothing"  # noqa: E731
+            text = f"{'Your offer' if mine else 'Opponent offers'}: you give {names(give)}, get {names(get)}"
+            if (st2[f"p{me}_res"] < 0).any() or (st2[f"p{op}_res"] < 0).any():
+                out.append({"text": text, "error": "not enough cards"})
+                continue
+            g2 = E.Game(seed=0, config=cfg)
+            g2.set_state({k: (np.asarray(x, np.int32) if k.endswith("_res") else x) for k, x in st2.items()})
+            after = sign * self._scores(g2, dec)[1]
+            out.append({"text": text, "accept": _pct(after), "decline": _pct(base), "delta": _pct(after) - _pct(base)})
         return out
 
     def advise_vinco(self, game) -> dict:

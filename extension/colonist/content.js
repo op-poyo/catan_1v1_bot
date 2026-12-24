@@ -124,6 +124,10 @@
       a.moves.map((m, i) => `<div class="mv${i === 0 ? " top" : ""}" data-i="${i}" title="click to show it on the map">` +
         `${esc(m.text)}<span class="pct">${m.p}%</span></div>`).join("") +
       (a.line && a.line.length && sel === 0 ? `<div class="n">Plan: ${a.line.map((m, i) => `${i + 1}. ${esc(m.text)}`).join(" · ")}</div>` : "") +
+      (a.trades || []).map((t) => t.error ? `<div class="n">${esc(t.text)} (${esc(t.error)})</div>` :
+        `<div class="opp" style="border:1px solid ${t.delta >= 0 ? "#c6e26b" : "#ef9a9a"}">${esc(t.text)}<br>` +
+        `<b>${t.delta >= 0 ? "Accept" : "Decline"}</b>: ${t.accept}% if accepted vs ${t.decline}% now ` +
+        `(${t.delta >= 0 ? "+" : ""}${t.delta})</div>`).join("") +
       (a.svg || "") +
       oppHtml(a.opp) +
       (a.warnings || []).map((w) => `<div class="w">⚠ ${esc(w)}</div>`).join("") +
