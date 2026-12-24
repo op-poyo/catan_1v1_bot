@@ -98,6 +98,7 @@ def search_player(net, n: int, spec: str = "", threads: int = 8):
     ``belief=dev`` samples the opponent's whole dev hand from card timing (``bots.devbelief``, needs ``observe``).
     ``adapt=1`` spends sims by the net's confidence in its top move: see ``ADAPT``.
     ``ptemp=T`` divides the net's move logits by T in the search (T > 1: flatter priors, more alternatives tried).
+    ``robber=dom`` swaps a robber tile that another legal tile beats on every count for that tile (``rl.robber``).
     ``settle2=plain`` takes the net's top move for the second settlement instead of searching (setupmatch: 54.0%
     per board pair against searching it, 300 pairs, sunXL at 256 sims)."""
     kv = dict(x.split("=") for x in filter(None, spec.split(",")))
@@ -107,6 +108,7 @@ def search_player(net, n: int, spec: str = "", threads: int = 8):
     adapt = int(kv.pop("adapt", 0))
     ptemp = float(kv.pop("ptemp", 1.0))
     settle2 = kv.pop("settle2", "search")
+    robber = kv.pop("robber", "") == "dom"
     sims = int(kv.get("sims", search_config("", threads=threads).sims))
     ev = TorchEvaluator(net, ptemp=ptemp)
     tiers = [1.0] if not adapt else [m for _, m in ADAPT]
@@ -115,6 +117,14 @@ def search_player(net, n: int, spec: str = "", threads: int = 8):
     timer = None
 
     def f(env, obs, mask, idx):
+        out = g(env, obs, mask, idx)
+        if robber:
+            from .robber import upgrade
+
+            out = upgrade(env, idx, out, mask, f.player)
+        return out
+
+    def g(env, obs, mask, idx):
         sel = second_settle(env, idx) if settle2 == "plain" else np.zeros(len(idx), bool)
         if not sel.any():
             return pick(env, obs, mask, idx)

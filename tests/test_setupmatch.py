@@ -51,3 +51,36 @@ def test_search_player_plain_second_settle(tmp_path):
     f = M.J.search_player(net, 2, "sims=8,settle2=plain", threads=1)
     f.player = env.player
     assert (f(env, obs, mask, idx) == H.act(net, obs[idx], mask[idx], greedy=True)[0]).all()
+
+
+def test_setup_and_robber_selectors():
+    env = M.E.VecEnv(1, seed=0, threads=1)
+    obs, mask, _ = env.reset()
+    flags = []
+    for _ in range(8):
+        flags.append(bool(M.setup_moves(env, np.array([0]))[0]))
+        obs, mask, *_ = env.step(np.array([int(np.flatnonzero(mask[0])[0])], np.int32))
+    assert flags == [True] * 8 and not M.robber_moves(env, np.array([0]))[0]
+
+
+def test_robber_upgrade_swaps_a_tile_that_also_blocks_us():
+    from catan1v1.rl import robber as R
+
+    tn = M.E.topology()["tile_nodes"]
+    t1, t2 = next((a, b) for a in range(19) for b in range(a + 1, 19) if not set(tn[a]) & set(tn[b]))
+    d = M.E.Game(seed=0).state()
+    d.update(phase=R.ROBBER, robber=next(t for t in range(19) if t not in (t1, t2)))
+    d["p1_res"][:] = [1, 0, 0, 0, 0]
+    for t in (t1, t2):
+        d["tile_res"][t], d["tile_num"][t] = 4, 9
+        d["node_owner"][tn[t][0]], d["node_level"][tn[t][0]] = 1, 1
+    d["node_owner"][tn[t1][3]], d["node_level"][tn[t1][3]] = 0, 1
+
+    class Env:
+        def get_flat_states(self, idx):
+            return M.E.encode_state(d)[None].repeat(len(idx), 0)
+
+    mask = np.zeros((1, M.E.NUM_ACTIONS), np.uint8)
+    mask[0, M.E.A_ROBBER + t1] = mask[0, M.E.A_ROBBER + t2] = 1
+    acts = np.array([M.E.A_ROBBER + t1], np.int32)
+    assert R.upgrade(Env(), np.array([0]), acts, mask, np.array([0]))[0] == M.E.A_ROBBER + t2

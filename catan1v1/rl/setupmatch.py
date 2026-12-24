@@ -1,9 +1,10 @@
-"""Second-settlement test: two versions of the same bot that differ only in how they pick the second settlement.
+"""Setup and robber tests: two versions of the same bot that differ only in how they pick some moves (``--moves``:
+``settle2``, the second settlement; ``setup``, all setup settlements and roads; ``robber``, robber tiles).
 
 Boards are paired: games 2k and 2k+1 share the board and dice seed with seats swapped. Each pair scores 0, 0.5 or 1
 for side a, and the interval comes from the pair scores.
 
-``--a-settle2`` / ``--b-settle2`` override the side's second-settlement move: ``plain`` (net's top move),
+``--a-settle2`` / ``--b-settle2`` override the side's ``--moves``: ``plain`` (net's top move),
 ``search:sims=N`` or ``rollout:k=8,rollouts=256`` (the net's top k moves, each scored by paired playouts of the
 plain net, best one kept). Empty means the side's own player.
 
@@ -58,11 +59,23 @@ def make(kind: str, net, n: int, threads: int):
     return rollout_player(net, spec, threads) if name == "rollout" else J.make_player(kind, net, n, threads)
 
 
-class Settle2:
-    """``main`` everywhere except the second settlement, which ``alt`` picks."""
+def setup_moves(env: E.VecEnv, idx: np.ndarray) -> np.ndarray:
+    st = env.get_flat_states(idx)[:, J.PHASE]
+    return (st == E.PHASES.index("setup_settle")) | (st == E.PHASES.index("setup_road"))
 
-    def __init__(self, main, alt=None):
-        self.main, self.alt = main, alt
+
+def robber_moves(env: E.VecEnv, idx: np.ndarray) -> np.ndarray:
+    return env.get_flat_states(idx)[:, J.PHASE] == E.PHASES.index("robber")
+
+
+MOVES = {"settle2": second_settle, "setup": setup_moves, "robber": robber_moves}
+
+
+class Settle2:
+    """``main`` everywhere except the moves ``which`` selects (default the second settlement), which ``alt`` picks."""
+
+    def __init__(self, main, alt=None, which=second_settle):
+        self.main, self.alt, self.which = main, alt, which
         self.player = None
 
     def __call__(self, env, obs, mask, idx):
@@ -70,7 +83,7 @@ class Settle2:
         if self.alt is None:
             return self.main(env, obs, mask, idx)
         self.alt.player = self.player
-        sel = second_settle(env, idx)
+        sel = self.which(env, idx)
         out = np.zeros(len(idx), np.int32)
         for s, p in ((sel, self.alt), (~sel, self.main)):
             if s.any():
@@ -133,6 +146,7 @@ def main(argv=None) -> None:
     ap.add_argument("--a-settle2", default="")
     ap.add_argument("--b", default="search:sims=256")
     ap.add_argument("--b-settle2", default="")
+    ap.add_argument("--moves", choices=sorted(MOVES), default="settle2")
     ap.add_argument("--pairs", type=int, default=300)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--threads", type=int, default=16)
@@ -140,10 +154,10 @@ def main(argv=None) -> None:
     a = ap.parse_args(argv)
     net = H.load(a.model).eval()
     n = 2 * a.pairs
-    sides = [Settle2(make(m, net, n, a.threads), make(s, net, n, a.threads) if s else None)
+    sides = [Settle2(make(m, net, n, a.threads), make(s, net, n, a.threads) if s else None, MOVES[a.moves])
              for m, s in ((a.a, a.a_settle2), (a.b, a.b_settle2))]  # fmt: skip
     r = paired_match(*sides, a.pairs, a.seed, a.threads, log=lambda s: print(s, flush=True))
-    name = lambda m, s: m + (f" [2nd settle: {s}]" if s else "")  # noqa: E731
+    name = lambda m, s: m + (f" [{a.moves}: {s}]" if s else "")  # noqa: E731
     r.update(a=name(a.a, a.a_settle2), b=name(a.b, a.b_settle2), model=a.model)
     print(f"{r['a']} vs {r['b']}: {100 * r['rate']:.1f}% per pair ({100 * r['lo']:.1f}-{100 * r['hi']:.1f}, "
           f"{a.pairs} pairs) {r['pair_scores']} {r['secs']}s", flush=True)  # fmt: skip

@@ -9,6 +9,7 @@ import torch
 
 from ..external.jvstokes import E
 from ..rl.hexplus import HexPlus
+from ..rl.robber import drop_dominated_robber
 from .state import C2J, RES_NAME, TILE_NAME, ColonistGame, D, Info, Unsupported
 
 DEFAULT_MODEL = os.path.join(os.path.dirname(__file__), "..", "..", "models", "hexL.pt")
@@ -20,57 +21,6 @@ ADAPTIVE = os.environ.get("CATAN_ADVISOR_ADAPT", "1") != "0"
 # "plain": the net's top move for the second settlement, where search picks worse (54.0% per board pair, 300 pairs)
 SETTLE2 = os.environ.get("CATAN_ADVISOR_SETTLE2", "plain")
 LINE_KINDS = ("build_road", "build_settlement", "build_city")
-
-
-_TILE_NODES = None
-
-
-def _robber_effect(st: dict, tile: int, me: int, weights: np.ndarray) -> tuple[np.ndarray, np.ndarray, int]:
-    """Production the robber on ``tile`` blocks per resource (opponent's, ours) and whether it can steal."""
-    global _TILE_NODES
-    if _TILE_NODES is None:
-        _TILE_NODES = E.topology()["tile_nodes"]
-    blk = np.zeros((2, 5))
-    touch = [False, False]
-    res, num = int(st["tile_res"][tile]), int(st["tile_num"][tile])
-    w = float(weights[num - 2]) if 2 <= num <= 12 and num != 7 else 0.0
-    for v in _TILE_NODES[tile]:
-        o = int(st["node_owner"][v])
-        if o in (0, 1):
-            touch[o] = True
-            if 0 <= res < 5:
-                blk[o, res] += w * int(st["node_level"][v])
-    opp = 1 - me
-    return blk[opp], blk[me], int(touch[opp] and int(np.sum(st[f"p{opp}_res"])) > 0)
-
-
-def drop_dominated_robber(p: np.ndarray, st: dict, me: int) -> np.ndarray:
-    """Moves a robber tile's share to a tile that is at least as good on every count: blocks as much of each of
-    the opponent's resources, no more of ours, and steals if it does. Counted by both the tile's dice pips and
-    the rolls left in the balanced-dice deck. The search sometimes picks such a tile when the values are close
-    (about 7% of robber moves in self-play, against 2% for the net alone)."""
-    acts = [a for a in np.flatnonzero(p > 0) if E.A_ROBBER <= a < E.A_BUYDEV]
-    if len(acts) < 2:
-        return p
-    pips = np.array([6 - abs(7 - n) for n in range(2, 13)], np.float64)
-    deck = np.asarray(st.get("dice_pairs_left", pips), np.float64) + 0.5
-    eff = {a: [_robber_effect(st, a - E.A_ROBBER, me, w) for w in (pips, deck)] for a in acts}
-
-    def beats(b, a):
-        better = False
-        for (o2, m2, s2), (o, m, s) in zip(eff[b], eff[a]):
-            if (o2 < o).any() or (m2 > m).any() or s2 < s:
-                return False
-            better |= bool((o2 > o).any() or (m2 < m).any() or s2 > s)
-        return better
-
-    worse = {a for a in acts if any(beats(b, a) for b in acts)}
-    p = p.copy()
-    for a in worse:
-        b = max((b for b in acts if b not in worse and beats(b, a)), key=lambda b: p[b])
-        p[b] += p[a]
-        p[a] = 0.0
-    return p
 
 
 def plain_settle2(st: dict) -> bool:
