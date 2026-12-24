@@ -99,18 +99,32 @@ def load(paths):
     return {k: np.concatenate([d[k] for d in parts]) for k in parts[0]}
 
 
+def kinds(mask: np.ndarray, act: np.ndarray) -> np.ndarray:
+    """0 = other move, 1 = setup settlement or road (nothing else legal, not even ending the turn), 2 = robber tile."""
+    k = np.zeros(len(act), np.int8)
+    stuck = (mask[:, E.A_END] == 0) & (mask[:, E.A_ROLL] == 0)
+    k[stuck & ((act < E.A_CITY) | ((act >= E.A_ROAD) & (act < E.A_ROBBER)))] = 1
+    k[(act >= E.A_ROBBER) & (act < E.A_BUYDEV)] = 2
+    return k
+
+
 def metrics(net, d, batch: int = 2048) -> dict:
-    agree = ce = 0.0
     n = len(d["z"])
+    hit, ce = np.zeros(n, bool), 0.0
     with torch.no_grad():
         for b in range(0, n, batch):
             o = torch.from_numpy(d["obs"][b : b + batch]).to(DEV).float()
             m = torch.from_numpy(d["mask"][b : b + batch]).to(DEV)
             t = torch.from_numpy(d["pol"][b : b + batch]).to(DEV).float()
             lg, _ = H.forward(net, o, m)
-            agree += (lg.argmax(-1) == t.argmax(-1)).float().sum().item()
+            hit[b : b + batch] = (lg.argmax(-1) == t.argmax(-1)).cpu().numpy()
             ce += -(t * torch.log_softmax(lg, -1).clamp(min=-30)).sum(-1).sum().item()
-    return {"agree": agree / n, "ce": ce / n}
+    k = kinds(d["mask"], d["pol"].argmax(1))
+    out = {"agree": round(float(hit.mean()), 4), "ce": round(ce / n, 4)}
+    out.update(
+        {f"agree_{s}": round(float(hit[k == i].mean()), 4) for i, s in ((1, "setup"), (2, "robber")) if (k == i).any()}
+    )
+    return out
 
 
 def train(a) -> None:
@@ -122,6 +136,14 @@ def train(a) -> None:
     pol = torch.from_numpy(tr["pol"])
     vt = torch.from_numpy(a.z_mix * tr["z"] + (1 - a.z_mix) * tr["root"])
     n = len(vt)
+    k = kinds(tr["mask"], tr["pol"].argmax(1))
+    wt = torch.from_numpy(np.array([1.0, a.weight_setup, a.weight_robber], np.float32)[k])
+    print(f"setup rows {int((k == 1).sum())}, robber rows {int((k == 2).sum())}", flush=True)
+    ref = None
+    if a.keep > 0:
+        import copy
+
+        ref = copy.deepcopy(net).eval()
     opt = torch.optim.Adam(net.parameters(), lr=a.lr, eps=1e-5)
     scaler = torch.amp.GradScaler(DEV.type, enabled=DEV.type == "cuda")
     rng = np.random.default_rng(0)
@@ -134,11 +156,14 @@ def train(a) -> None:
                 break
             j = perm[b0 : b0 + a.batch]
             o, m = obs[j].to(DEV).float(), mask[j].to(DEV)
-            t, z = pol[j].to(DEV).float(), vt[j].to(DEV)
+            t, z, w = pol[j].to(DEV).float(), vt[j].to(DEV), wt[j].to(DEV)
+            if ref is not None:
+                with torch.no_grad():
+                    t = (1 - a.keep) * t + a.keep * torch.softmax(H.forward(ref, o, m)[0].float(), -1)
             for pg in opt.param_groups:
                 pg["lr"] = a.lr * min(1.0, (s + 1) / 200)
             lg, v = H.forward(net, o, m)
-            pl = -(t * torch.log_softmax(lg, -1).clamp(min=-30)).sum(-1).mean()
+            pl = (-(t * torch.log_softmax(lg, -1).clamp(min=-30)).sum(-1) * w).sum() / w.sum()
             vl = ((v - z) ** 2).mean()
             loss = pl + a.value_coef * vl
             opt.zero_grad(set_to_none=True)
@@ -177,6 +202,9 @@ def main(argv=None) -> None:
     t.add_argument("--lr", type=float, default=1e-4)
     t.add_argument("--value-coef", type=float, default=0.5)
     t.add_argument("--z-mix", type=float, default=0.5)
+    t.add_argument("--weight-setup", type=float, default=1.0, help="loss weight of setup settlement/road rows")
+    t.add_argument("--weight-robber", type=float, default=1.0, help="loss weight of robber-tile rows")
+    t.add_argument("--keep", type=float, default=0.0, help="share of the target taken from the starting net's policy")
     a = ap.parse_args(argv)
     gen(a) if a.cmd == "gen" else train(a)
 

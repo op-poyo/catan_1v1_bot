@@ -82,5 +82,6 @@ def test_teacher_shards_train(tmp_path):
     assert len(d["z"]) > 50 and set(np.unique(d["by"])) == {0, 1}
     assert (d["pol"].sum(1) == 1).all() and d["mask"][np.arange(len(d["z"])), d["pol"].argmax(1)].all()
     out = str(tmp_path / "taught.pt")
-    T.main(["train", "--model", model, "--data", data, "--out", out, "--epochs", "1", "--batch", "16"])
+    T.main(["train", "--model", model, "--data", data, "--out", out, "--epochs", "1", "--batch", "16",
+             "--keep", "0.3", "--weight-setup", "3", "--weight-robber", "3"])  # fmt: skip
     H.load(out)
