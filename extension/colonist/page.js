@@ -34,4 +34,42 @@
       return res;
     };
   }
+  if (location.hostname.endsWith("colonist.io")) {
+    // Where the board is drawn: the transform of the biggest container on Colonist's PIXI stage, so the board
+    // ghosts follow its scale and position in any layout or zoom.
+    let req, cc, last = "", tries = 0;
+    const find = () => {
+      if (!req) {
+        const key = Object.keys(window).find((k) => k.startsWith("webpackChunk"));
+        if (!key) return null;
+        window[key].push([["catanAdvisor" + Math.random()], {}, (r) => { req = r; }]);
+        if (!req) return null;
+      }
+      for (const id of Object.keys(req.m || {})) {
+        if (!String(req.m[id]).includes("canvasController")) continue;
+        let ex;
+        try { ex = req(id); } catch { continue; }
+        if (!ex || typeof ex !== "object") continue;
+        for (const k of Object.keys(ex)) {
+          let v;
+          try { v = ex[k]; } catch { continue; }
+          if (v && typeof v === "object" && v.canvasController && "app" in v.canvasController) return v.canvasController;
+        }
+      }
+      return null;
+    };
+    setInterval(() => {
+      let msg = "";
+      try {
+        if (!cc && tries++ % 8 === 0) cc = find();
+        const app = cc && cc.app, st = app && app.stage;
+        if (st && st.children && st.children.length) {
+          const b = st.children.reduce((m, c) => ((c.children || []).length > (m.children || []).length ? c : m));
+          const t = b.worldTransform;
+          if (t && t.a > 0) msg = [t.a, t.tx, t.ty, app.screen.width].map((v) => (+v).toFixed(3)).join(",");
+        }
+      } catch {}
+      if (msg !== last) { last = msg; window.postMessage({ catanAdvisor: true, board: msg }, location.origin); }
+    }, 250);
+  }
 })();

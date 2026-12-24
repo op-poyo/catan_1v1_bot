@@ -11,10 +11,15 @@
   // Colonist draws hex size 0.0716·h with the centre tile at (0.481·h, 0.4717·h) from the canvas's top-left
   // (h = canvas height; measured at several window sizes). The mini-map's hex size is 22 units.
   const HEX = 0.0716, CX = 0.481, CY = 0.4717, MINI = 22;
+  // With the board's PIXI transform from page.js (a = scale, tx/ty = origin, in the canvas's screen units): the
+  // hex size is 42.5 and the centre tile sits at (0, 12.9) in the board container's own coordinates.
+  const LHEX = 42.5, LY = 12.9;
+  let bt = null;
   window.addEventListener("message", (e) => {
     if (e.source !== window || !e.data || !e.data.catanAdvisor) return;
     if (e.data.frame) queue.push(e.data.frame);
     if (e.data.match) { try { matches.push(JSON.parse(e.data.match)); } catch {} }
+    if (typeof e.data.board === "string") { bt = e.data.board ? e.data.board.split(",").map(Number) : null; if (panel) place(); }
   });
 
   function build() {
@@ -119,9 +124,14 @@
     }
     const r = c && c.getBoundingClientRect();
     if (!r || !r.height || !onBoard || hidden) { ov.style.display = "none"; return; }
-    const k = MINI / (HEX * r.height);
+    let hex = HEX * r.height, cx = CX * r.height, cy = CY * r.height;
+    if (bt && bt[3] > 0) {
+      const [a, tx, ty, sw] = bt, u = r.width / sw;
+      hex = a * LHEX * u; cx = tx * u; cy = (ty + a * LY) * u;
+    }
+    const k = MINI / hex;
     Object.assign(ov.style, { display: "", left: r.left + "px", top: r.top + "px", width: r.width + "px", height: r.height + "px" });
-    ov.setAttribute("viewBox", [-CX * r.height * k, -CY * r.height * k, r.width * k, r.height * k].map((v) => v.toFixed(1)).join(" "));
+    ov.setAttribute("viewBox", [-cx * k, -cy * k, r.width * k, r.height * k].map((v) => v.toFixed(1)).join(" "));
   }
 
   function ghost(i) {
