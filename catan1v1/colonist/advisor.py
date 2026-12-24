@@ -7,6 +7,7 @@ import os
 import numpy as np
 import torch
 
+from ..bots.finish import win_line
 from ..external.jvstokes import E
 from ..rl.hexplus import HexPlus
 from ..rl.robber import drop_dominated_robber
@@ -150,7 +151,12 @@ class Advisor:
         p, v, jm = self._scores(g, dec, only)
         codec = D.ActionCodec(game.bmap)
         self._belief = self._vp_belief(game, g)
-        if self.sims > 0 and only is None and st["phase"] != D.P_DISCARD and jm.sum() > 1 and not plain_settle2(st):
+        wl = win_line(g) if out["my_turn"] and only is None else None
+        if wl:
+            p, v = np.zeros_like(p), 1.0
+            p[wl[0]] = 1.0
+            out["line"] = self._line(game, codec, wl)
+        elif self.sims > 0 and only is None and st["phase"] != D.P_DISCARD and jm.sum() > 1 and not plain_settle2(st):
             sr = self._search(g, dec, self._belief, self.budget(float(p.max())))
             p, v = sr["p"], sr["v"]
             out["sims"] = sr["sims"]
@@ -169,6 +175,9 @@ class Advisor:
                     break
                 j = int(a)
                 moves.append({"p": round(float(p[a]) * 100, 1), **self.describe(game, codec.encode(j), j)})
+            if wl and moves:
+                steps = [self.describe(game, codec.encode(a), a)["text"] for a in wl]
+                moves[0]["text"] = "Wins this turn: " + ", then ".join(steps)
         out["moves"] = moves
         out["legal_mismatch"] = self._check_legal(game, st, jm)
         out["trades"] = self._trades(game, st, cfg, dec)
