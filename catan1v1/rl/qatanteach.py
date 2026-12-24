@@ -102,6 +102,7 @@ def main(argv=None) -> None:
     ap.add_argument("--side", default="plain", help="our side, as setupmatch takes it")
     ap.add_argument("--preset", default="v53_fast", help="QATAN preset: v53, v53_fast or bare")
     ap.add_argument("--device", default="auto")
+    ap.add_argument("--chunk", type=int, default=16, help="most games QATAN searches in one batch (memory)")
     ap.add_argument("--p-ours", type=float, default=0.5, help="share of our side's moves QATAN also labels")
     ap.add_argument("--envs", type=int, default=128, help="games per shard")
     ap.add_argument("--hours", type=float, default=8.0)
@@ -112,7 +113,7 @@ def main(argv=None) -> None:
     os.makedirs(a.out, exist_ok=True)
     net = H.load(a.model).eval()
     student = make(a.side, net, a.envs, a.threads)
-    qside = Q.QatanSide(a.preset, a.device, a.seed)
+    qside = Q.QatanSide(a.preset, a.device, a.seed, a.chunk)
     t_end = time.time() + 3600 * a.hours
     k = len(glob.glob(os.path.join(a.out, "shard_*.npz")))
     while time.time() < t_end and k < a.shards:

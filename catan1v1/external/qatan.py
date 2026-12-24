@@ -245,14 +245,35 @@ class Mirror:
         return g
 
 
+def _unpin(obj, depth: int = 3) -> int:
+    """Stop QATAN's search buffers using pinned memory; returns how many were changed.
+
+    Pinned blocks freed when a buffer grows stay in torch's host cache: in a 64-game teacher run this
+    reached 9 GB within minutes and was still growing.
+    """
+    import torch
+    from qatan.fast_search import _Buffers
+
+    n = 0
+    for v in vars(obj).values():
+        if isinstance(v, _Buffers):
+            assert v.cap == 0
+            v.pin, n = False, n + 1
+        elif depth and hasattr(v, "__dict__") and not isinstance(v, torch.nn.Module):
+            n += _unpin(v, depth - 1)
+    return n
+
+
 class QatanSide:
     """A match-harness player (``f(env, obs, mask, idx) -> actions``) that asks QATAN for each move.
 
     ``mirrors`` must hold one ``Mirror`` per environment; the match updates them after every step.
+    ``chunk``: most games searched in one batch. QATAN's buffers keep the size of the largest batch, which
+    with 64 games at once reached 13 GB.
     ``last_ok``: for the last call's moves, whether QATAN chose it (False for desynced games' stand-in moves).
     """
 
-    def __init__(self, preset: str = "v53_fast", device: str = "auto", seed: int = 0):
+    def __init__(self, preset: str = "v53_fast", device: str = "auto", seed: int = 0, chunk: int = 16):
         from qatan import load_qatan_bot
         from qatan.player import ROAD, SETTLEMENT
 
@@ -261,12 +282,14 @@ class QatanSide:
 
             device = "cuda" if torch.cuda.is_available() else "cpu"
         self.bot = load_qatan_bot(preset=preset, device=device)
+        self.unpinned = _unpin(self.bot)
         self.bot.seed = seed
         self.phases = SETTLEMENT, ROAD
         self.mirrors: list[Mirror] = []
         self.stats: Counter = Counter()
         self.player = None
         self.last_ok = np.zeros(0, bool)
+        self.chunk = chunk
 
     def __call__(self, env, obs, mask, idx):
         bot, (SETTLE, ROAD) = self.bot, self.phases
@@ -290,14 +313,16 @@ class QatanSide:
             else:
                 groups["search"].append(i)
         placer = bot.opening_net if bot.opening_net is not None else bot.actor
-        if groups["open"]:
-            out = bot.opener.search([fasts[i] for i in groups["open"]], placer, bot.critic)[0]
-            picks.update(zip(groups["open"], (int(x) for x in out)))
+        for c in range(0, len(groups["open"]), self.chunk):
+            part = groups["open"][c : c + self.chunk]
+            out = bot.opener.search([fasts[i] for i in part], placer, bot.critic)[0]
+            picks.update(zip(part, (int(x) for x in out)))
         for i in groups["net"]:
             picks[i] = bot._network(fasts[i], placer if fasts[i].phase in (SETTLE, ROAD) else bot.actor)[0]
-        if groups["search"]:
-            out = bot.searcher.choose_fast([fasts[i] for i in groups["search"]])
-            picks.update(zip(groups["search"], (int(x) for x in out)))
+        for c in range(0, len(groups["search"]), self.chunk):
+            part = groups["search"][c : c + self.chunk]
+            out = bot.searcher.choose_fast([fasts[i] for i in part])
+            picks.update(zip(part, (int(x) for x in out)))
         acts, self.last_ok = np.zeros(len(idx), np.int32), np.zeros(len(idx), bool)
         for k, i in enumerate(idx):
             a = -1
