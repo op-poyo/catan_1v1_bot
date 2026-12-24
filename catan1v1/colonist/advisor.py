@@ -19,8 +19,12 @@ DEFAULT_SIMS = int(os.environ.get("CATAN_ADVISOR_SIMS", "200"))
 # (lowest top-move confidence, share of the sims) as in rl.jvsearch.ADAPT: +3.6 points at equal average sims
 ADAPT = ((0.0, 2.0), (0.5, 1.0), (0.99, 0.25), (0.999, 0.125))
 ADAPTIVE = os.environ.get("CATAN_ADVISOR_ADAPT", "1") != "0"
-# "plain": the net's top move for the second settlement, where search picks worse (54.0% per board pair, 300 pairs)
-SETTLE2 = os.environ.get("CATAN_ADVISOR_SETTLE2", "plain")
+# "plain": the net's top move for the second settlement. It beat search there at 256 sims (54.0% per board pair),
+# but search at 2048 sims on all setup moves beat that in turn (52.3%, 1200 pairs), so setup is searched (KEY_SIMS)
+SETTLE2 = os.environ.get("CATAN_ADVISOR_SETTLE2", "search")
+KEY_PHASES = (D.P_SETUP_SETTLE, D.P_SETUP_ROAD, D.P_ROBBER)
+KEY_SIMS = int(os.environ.get("CATAN_ADVISOR_KEY_SIMS", "8"))
+MAX_SIMS = 2000
 LINE_KINDS = ("build_road", "build_settlement", "build_city")
 
 
@@ -77,8 +81,12 @@ class Advisor:
         self.sims = sims
         self._pool = None
 
-    def budget(self, pmax: float) -> int:
-        """Sims for a move the net is ``pmax`` sure of (``ADAPT``), or the fixed budget."""
+    def budget(self, pmax: float, key: bool = False) -> int:
+        """Sims for a move the net is ``pmax`` sure of (``ADAPT``), or the fixed budget. Robber and setup moves
+        (``key``) get ``KEY_SIMS`` times the budget: 2048 sims there scored 53.7% per board pair for robber moves
+        and 52.3% for setup moves against 256 (setupmatch, sunXL2)."""
+        if key:
+            return min(MAX_SIMS, self.sims * KEY_SIMS)
         if not ADAPTIVE:
             return self.sims
         share = [m for c, m in ADAPT if pmax >= c][-1]
@@ -157,7 +165,8 @@ class Advisor:
             p[wl[0]] = 1.0
             out["line"] = self._line(game, codec, wl)
         elif self.sims > 0 and only is None and st["phase"] != D.P_DISCARD and jm.sum() > 1 and not plain_settle2(st):
-            sr = self._search(g, dec, self._belief, self.budget(float(p.max())))
+            key = st["phase"] in KEY_PHASES
+            sr = self._search(g, dec, self._belief, self.budget(float(p.max()), key))
             p, v = sr["p"], sr["v"]
             out["sims"] = sr["sims"]
             out["line"] = self._line(game, codec, sr["line"])

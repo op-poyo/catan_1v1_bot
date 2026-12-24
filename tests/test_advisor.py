@@ -15,6 +15,7 @@ def adv(tmp_path):
 def test_loads_attention_net_and_searches_with_adaptive_budget(adv):
     if A.ADAPTIVE:
         assert [adv.budget(x) for x in (0.3, 0.7, 0.995, 0.9999)] == [128, 64, 16, 8]
+    assert adv.budget(0.9999, key=True) == 64 * A.KEY_SIMS
     g = A.E.Game(seed=1)
     for _ in range(80):
         g.apply(g.bot_action(1))
