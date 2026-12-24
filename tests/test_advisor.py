@@ -58,3 +58,27 @@ def test_opponent_dev_odds_add_up_and_follow_the_vp_belief():
     sure = dev_odds(D.DEV_DECK, 2, [0.0, 0.0, 1.0])  # both hidden cards are VP cards
     assert sure[D.VPCARD] == (2.0, 1.0) and sure[D.KNIGHT] == (0.0, 0.0)
     assert dev_odds(D.DEV_DECK, 0) == {}
+
+
+def test_robber_never_suggests_a_tile_that_also_blocks_us_when_an_equal_one_blocks_only_them():
+    tn = A.E.topology()["tile_nodes"]
+    t1, t2 = next((a, b) for a in range(19) for b in range(a + 1, 19) if not set(tn[a]) & set(tn[b]))
+    st = {
+        "tile_res": [0] * 19,
+        "tile_num": [0] * 19,
+        "node_owner": [-1] * 54,
+        "node_level": [0] * 54,
+        "p0_res": [1, 0, 0, 0, 0],
+        "p1_res": [1, 0, 0, 0, 0],
+        "dice_pairs_left": [1, 2, 3, 4, 5, 6, 5, 4, 3, 2, 1],
+    }
+    for t in (t1, t2):
+        st["tile_res"][t], st["tile_num"][t] = 4, 9
+        st["node_owner"][tn[t][0]], st["node_level"][tn[t][0]] = 1, 1
+    st["node_owner"][tn[t1][3]], st["node_level"][tn[t1][3]] = 0, 1
+    p = A.np.zeros(A.E.NUM_ACTIONS)
+    p[A.E.A_ROBBER + t1], p[A.E.A_ROBBER + t2] = 0.7, 0.3
+    q = A.drop_dominated_robber(p, st, 0)
+    assert q[A.E.A_ROBBER + t1] == 0 and abs(q[A.E.A_ROBBER + t2] - 1) < 1e-9
+    st["node_level"][tn[t1][0]] = 2  # a city on the shared tile: blocking it is no longer strictly worse
+    assert (A.drop_dominated_robber(p, st, 0) == p).all()
