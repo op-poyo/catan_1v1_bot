@@ -7,6 +7,10 @@
   let sel = 0, selKey = "";
   const LEVELS = [["fast", 50], ["normal", 200], ["strong", 800]];
   let sims = +localStorage.getItem("catanAdvisorSims") || 200, simsSent = 0;
+  let onBoard = localStorage.getItem("catanAdvisorBoard") !== "0", ov;
+  // Colonist draws hex size 0.0716·h with the centre tile at (0.481·h, 0.4717·h) from the canvas's top-left
+  // (h = canvas height; measured at several window sizes). The mini-map's hex size is 22 units.
+  const HEX = 0.0716, CX = 0.481, CY = 0.4717, MINI = 22;
   window.addEventListener("message", (e) => {
     if (e.source !== window || !e.data || !e.data.catanAdvisor) return;
     if (e.data.frame) queue.push(e.data.frame);
@@ -34,17 +38,22 @@
          padding:2px 0;cursor:pointer;font-size:11px}.lv button.on{background:#c6e26b;color:#111}</style>
       <div class="p"><div class="h"><span>Catan advisor</span><button title="hide">–</button></div>
       <div class="lv" title="search strength: stronger is slower">${LEVELS.map(([n, v]) =>
-        `<button data-s="${v}">${n}</button>`).join("")}</div><div class="b"></div></div>`;
+        `<button data-s="${v}">${n}</button>`).join("")}<button data-b="1" title="show the selected move on the Colonist board">on board</button></div>
+      <div class="b"></div></div>`;
     panel = root.querySelector(".p");
     body = root.querySelector(".b");
     const lv = root.querySelector(".lv");
     root.querySelector("button").onclick = () => {
-      hidden = !hidden; body.style.display = lv.style.display = hidden ? "none" : "";
+      hidden = !hidden; body.style.display = lv.style.display = hidden ? "none" : ""; place();
     };
-    const mark = () => lv.querySelectorAll("button").forEach((b) => b.classList.toggle("on", +b.dataset.s === sims));
-    lv.querySelectorAll("button").forEach((b) => {
+    const mark = () => lv.querySelectorAll("button").forEach((b) =>
+      b.classList.toggle("on", b.dataset.b ? onBoard : +b.dataset.s === sims));
+    lv.querySelectorAll("button[data-s]").forEach((b) => {
       b.onclick = () => { sims = +b.dataset.s; localStorage.setItem("catanAdvisorSims", sims); mark(); };
     });
+    lv.querySelector("button[data-b]").onclick = () => {
+      onBoard = !onBoard; localStorage.setItem("catanAdvisorBoard", onBoard ? "1" : "0"); mark(); place();
+    };
     mark();
     const head = root.querySelector(".h");
     head.onmousedown = (e) => {
@@ -101,14 +110,30 @@
     return h;
   }
 
+  function place() {
+    const c = document.getElementById("game-canvas");
+    if (!ov) {
+      ov = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      ov.style.cssText = "position:fixed;pointer-events:none;z-index:2147483646;overflow:hidden";
+      document.documentElement.appendChild(ov);
+    }
+    const r = c && c.getBoundingClientRect();
+    if (!r || !r.height || !onBoard || hidden) { ov.style.display = "none"; return; }
+    const k = MINI / (HEX * r.height);
+    Object.assign(ov.style, { display: "", left: r.left + "px", top: r.top + "px", width: r.width + "px", height: r.height + "px" });
+    ov.setAttribute("viewBox", [-CX * r.height * k, -CY * r.height * k, r.width * k, r.height * k].map((v) => v.toFixed(1)).join(" "));
+  }
+
   function ghost(i) {
     body.querySelectorAll("svg g.ghost").forEach((g) => { g.style.display = +g.dataset.i === i ? "" : "none"; });
+    if (ov) ov.querySelectorAll("g.ghost").forEach((g) => { g.style.display = +g.dataset.i === i ? "" : "none"; });
     body.querySelectorAll(".mv").forEach((r) => r.classList.toggle("sel", +r.dataset.i === sel));
   }
 
   function show(a) {
     if (!panel) build();
     if (!a || !a.ok) {
+      if (ov) ov.innerHTML = "";
       body.innerHTML = `<div class="err">${esc((a && a.error) || "no data")}</div>` +
         ((a && a.warnings) || []).map((w) => `<div class="w">⚠ ${esc(w)}</div>`).join("") + (a && a.svg ? a.svg : "") +
         oppHtml(a && a.opp);
@@ -139,10 +164,13 @@
       r.onmouseenter = () => ghost(i);
       r.onmouseleave = () => ghost(sel);
     });
+    place();
+    ov.innerHTML = vinco ? "" : [...body.querySelectorAll("svg g.ghost")].map((g) => g.outerHTML).join("");
     ghost(sel);
   }
 
   setInterval(() => {
+    if (panel) place();
     if (busy || (!queue.length && !matches.length && panel && sims === simsSent)) return;
     const refresh = !panel || sims !== simsSent;
     simsSent = sims;

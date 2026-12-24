@@ -49,7 +49,8 @@ It only reads the game data Colonist sends to your browser; it never makes moves
 
 The model is `models/hexL.pt` (a 1.3M-parameter board-graph network trained by search-guided self-play). With
 jvstokes's 2,048-sim search it beat jvstokes's full bot in about 57% of 213 games; its raw network beats theirs 59%.
-The search spends more sims on moves the network is unsure of (`CATAN_ADVISOR_ADAPT=0` turns that off). It was trained without player trades, so it gives no advice on trade offers.
+The search spends more sims on moves the network is unsure of (`CATAN_ADVISOR_ADAPT=0` turns that off). It was trained
+without player trades, so its accept/decline estimate for open trade offers is only a rough hint.
 
 **Use it only in private games with people who know about it.** Assistance tools in games against other people
 are likely against Colonist's terms even in private rooms, and could get your account banned.
@@ -100,6 +101,13 @@ friendly robber. The panel warns when the room differs. Other settings still wor
 
 The panel covers setup, rolling, building, bank and port trades, dev cards, the robber, discards and Road Building.
 The opponent's hidden dev cards are filled in with the most common cards left in the deck.
+
+Panel features:
+- **Top 4 moves**: click or hover a move to show it as a ghost on the mini-map and on the Colonist board (`on board` toggles the board ghost).
+- **Strength**: `fast`, `normal` and `strong` run about 50, 200 and 800 search sims per move.
+- **Opponent tracker**: their resources, recent changes, the chance of each hidden dev card, cards played and the deck left.
+- **Move review**: a win-chance graph, a warning when a move costs 5+ points, and your costliest moves at game end.
+- **Trade offers**: your win chance if an open player trade is accepted, against now.
 All of these, plus the end of the game, have been checked in a full live game against a Colonist bot.
 
 To debug, set `CATAN_ADVISOR_TRACE=advice.jsonl` before starting the helper: it appends each update's phase,
