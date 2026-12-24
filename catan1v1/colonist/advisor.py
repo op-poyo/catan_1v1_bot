@@ -154,8 +154,7 @@ class Advisor:
             sr = self._search(g, dec, self._belief, self.budget(float(p.max())))
             p, v = sr["p"], sr["v"]
             out["sims"] = sr["sims"]
-            out["line"] = [d for d in (self.describe(game, codec.encode(a), a) for a in sr["line"])
-                           if d["kind"] in LINE_KINDS]  # fmt: skip
+            out["line"] = self._line(game, codec, sr["line"])
         if st["phase"] == D.P_ROBBER:
             p = drop_dominated_robber(p, g.state(), dec)
         me_decides = out["my_turn"]
@@ -303,6 +302,11 @@ class Advisor:
             if (h["x"], h["y"]) in cells:
                 names.append(f"{h['diceNumber']} {TILE_NAME[h['type']]}" if h["type"] else "desert")
         return " / ".join(names) or "coast"
+
+    def _line(self, game: ColonistGame, codec, line) -> list[dict]:
+        """The builds on the search's main line (which can pass through a 7, so also discards Colonist can't name)."""
+        acts = (int(a) for a in line if not E.A_DISCARD <= a < E.A_DISCARD + 5)
+        return [d for d in (self.describe(game, codec.encode(a), a) for a in acts) if d["kind"] in LINE_KINDS]
 
     def describe(self, game: ColonistGame, act: dict, j: int) -> dict:
         k, args = act["kind"], act["args"]

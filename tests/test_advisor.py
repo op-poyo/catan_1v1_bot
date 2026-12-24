@@ -82,3 +82,15 @@ def test_robber_never_suggests_a_tile_that_also_blocks_us_when_an_equal_one_bloc
     assert q[A.E.A_ROBBER + t1] == 0 and abs(q[A.E.A_ROBBER + t2] - 1) < 1e-9
     st["node_level"][tn[t1][0]] = 2  # a city on the shared tile: blocking it is no longer strictly worse
     assert (A.drop_dominated_robber(p, st, 0) == p).all()
+
+
+def test_main_line_through_a_seven_skips_the_discards(adv):
+    class Codec:
+        def encode(self, a):
+            if a >= A.E.A_DISCARD:
+                raise ValueError("discards are submitted as one 5-count vector")
+            return {"kind": "build_city", "args": [0]}
+
+    adv._tiles_of_corner = lambda game, c: "x"
+    line = adv._line(None, Codec(), [A.E.A_ROLL, A.E.A_DISCARD, A.E.A_DISCARD + 4, A.E.A_CITY])
+    assert [d["action"] for d in line] == [A.E.A_ROLL, A.E.A_CITY]
