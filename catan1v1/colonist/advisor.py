@@ -120,6 +120,16 @@ class Advisor:
         return torch.softmax(logits, -1)[0].numpy(), float(v.float()[0]), jm
 
     def advise(self, game: ColonistGame) -> dict:
+        self._belief = None
+        out = self._advise(game)
+        if game.ready:
+            try:
+                out["opp"] = game.opp_info(self._belief)
+            except Exception as e:  # the advice still stands without the tracker
+                out["opp_error"] = str(e)
+        return out
+
+    def _advise(self, game: ColonistGame) -> dict:
         out = {"ok": False, "warnings": game.warnings() if game.ready else [], "notes": []}
         try:
             st, notes = game.build()
@@ -138,8 +148,9 @@ class Advisor:
         dec = int(st["decision"])
         p, v, jm = self._scores(g, dec, only)
         codec = D.ActionCodec(game.bmap)
+        self._belief = self._vp_belief(game, g)
         if self.sims > 0 and only is None and st["phase"] != D.P_DISCARD and jm.sum() > 1 and not plain_settle2(st):
-            sr = self._search(g, dec, self._vp_belief(game, g, out["notes"]), self.budget(float(p.max())))
+            sr = self._search(g, dec, self._belief, self.budget(float(p.max())))
             p, v = sr["p"], sr["v"]
             out["sims"] = sr["sims"]
             out["line"] = [d for d in (self.describe(game, codec.encode(a), a) for a in sr["line"])
@@ -207,15 +218,11 @@ class Advisor:
         return out
 
     @staticmethod
-    def _vp_belief(game: ColonistGame, g: E.Game, notes: list):
+    def _vp_belief(game: ColonistGame, g: E.Game):
         """Odds of how many of the opponent's hidden dev cards are VP cards, from how long each went unplayed."""
         from catan import vp_belief as B
 
-        b = B.game_belief(g, game.seat(game.me), B.card_ages(game.opp_dev_events))
-        if b is not None:
-            odds = ", ".join(f"{k}: {_pct(2 * x - 1)}%" for k, x in enumerate(b))
-            notes.append(f"opponent's VP cards, odds from card timing: {odds}")
-        return b
+        return B.game_belief(g, game.seat(game.me), B.card_ages(game.opp_dev_events))
 
     def _discard(self, g: E.Game, player: int, n: int) -> dict:
         """Colonist discards all cards at once; the engine one at a time, so chain the model's picks."""

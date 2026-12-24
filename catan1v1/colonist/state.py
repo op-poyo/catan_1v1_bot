@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 import importlib
 import math
+from math import comb
 
 import numpy as np
 
@@ -33,6 +34,10 @@ TILE_NAME = {0: "desert", 1: "lumber", 2: "brick", 3: "wool", 4: "grain", 5: "or
 # Colonist development-card enums -> jvstokes order (knight, vp, road building, year of plenty, monopoly).
 DEV = {11: D.KNIGHT, 12: D.VPCARD, 13: D.MONO, 14: D.ROADB, 15: D.YOP}
 HIDDEN_DEV = 10
+DEV_NAME = {D.KNIGHT: "knight", D.VPCARD: "VP", D.ROADB: "road building", D.YOP: "year of plenty", D.MONO: "monopoly"}
+COSTS = {
+    "road": (1, 1, 0, 0, 0), "settlement": (1, 1, 1, 1, 0), "city": (0, 0, 0, 2, 3), "dev card": (0, 0, 1, 1, 1),
+}  # fmt: skip
 LOG_ROLL = 10
 
 _V = {
@@ -48,6 +53,37 @@ class Unsupported(RuntimeError):
 
 class Info(Exception):
     """Nothing for the model to decide; the message is shown instead."""
+
+
+def dev_odds(pool, h: int, vp_belief=None) -> dict[int, tuple[float, float]]:
+    """Expected count and chance of at least one of each dev card among ``h`` hidden cards drawn from
+    ``pool`` (the cards we haven't seen). ``vp_belief[v]``: odds that ``v`` of them are VP cards, e.g. from
+    card timing; by default the plain draw odds."""
+    pool = [int(x) for x in pool]
+    n, nv = sum(pool), pool[D.VPCARD]
+    h = min(h, n)
+    if h <= 0:
+        return {}
+    if vp_belief is None:
+        vp_belief = [comb(nv, v) * comb(n - nv, h - v) / comb(n, h) for v in range(h + 1)]
+    out = {}
+    for k in range(5):
+        if not pool[k]:
+            continue
+        mean = anyp = 0.0
+        for v, b in enumerate(vp_belief):
+            if b <= 0 or v > h:
+                continue
+            if k == D.VPCARD:
+                mean, anyp = mean + b * v, anyp + b * (v > 0)
+                continue
+            rest, others = h - v, n - nv
+            if rest <= 0 or others <= 0:
+                continue
+            mean += b * rest * pool[k] / others
+            anyp += b * (1 - comb(others - pool[k], rest) / comb(others, rest))
+        out[k] = (mean, anyp)
+    return out
 
 
 def merge(dst: dict, diff: dict) -> None:
@@ -85,6 +121,8 @@ class ColonistGame:
         self._turn_start: dict = {}
         self.opp_dev_events: list[tuple[str, int]] = []  # opponent's ("buy" | "play" | "end", turn), for card timing
         self._dev_seen: tuple[int, int] | None = None
+        self.opp_hist: list[dict] = []  # changes to the opponent's hand, newest last
+        self._opp_prev: np.ndarray | None = None
 
     # ---- messages -------------------------------------------------------------------------------
     def feed(self, msg: dict) -> bool:
@@ -101,6 +139,7 @@ class ColonistGame:
             self.bmap = None
             self._turn_key = None
             self.opp_dev_events, self._dev_seen = [], None
+            self.opp_hist, self._opp_prev = [], None
         elif t == DIFF and isinstance(p, dict) and self.gs is not None:
             merge(self.gs, p.get("diff") or {})
         elif t == LEGAL_CORNERS:
@@ -267,6 +306,40 @@ class ColonistGame:
         if (opp < 0).any() or int(opp.sum()) != n_opp:
             raise Unsupported("opponent hand doesn't add up from the bank counts")
         return {self.me: mine, self.opp: opp}
+
+    def opp_info(self, vp_belief=None, keep: int = 6) -> dict:
+        """The opponent's hand (from the bank counts), its recent changes and the odds of each hidden dev card."""
+        hand = self.hands()[self.opp]
+        turn = int(self.gs["currentState"].get("completedTurns", 0))
+        if self._opp_prev is not None and (hand != self._opp_prev).any():
+            d = hand - self._opp_prev
+            why = next((k for k, c in COSTS.items() if (d == -np.array(c)).all()), "")
+            self.opp_hist.append({"turn": turn, "d": [[RES_NAME[r], int(d[r])] for r in range(5) if d[r]], "why": why})
+            del self.opp_hist[:-keep]
+        self._opp_prev = hand
+        mine, _ = self._devs(self.me)
+        played = np.zeros((2, 5), np.int64)
+        for col in self.order:
+            for c in self._devs(col)[1]:
+                if c in DEV:
+                    played[self.seat(col), DEV[c]] += 1
+        pool = D.DEV_DECK - played.sum(0)
+        for c in mine:
+            if c in DEV:
+                pool[DEV[c]] -= 1
+        pool = np.maximum(pool, 0)
+        h = len(self._devs(self.opp)[0])
+        odds = dev_odds(pool, h, vp_belief)
+        return {
+            "res": {RES_NAME[r]: int(hand[r]) for r in range(5)},
+            "cards": int(hand.sum()),
+            "guess": bool(self.gs.get("bankState", {}).get("hideBankCards")),
+            "hist": list(self.opp_hist),
+            "dev_hidden": h,
+            "dev": [{"card": DEV_NAME[k], "mean": round(m, 2), "any": round(100 * a)} for k, (m, a) in odds.items()],
+            "dev_played": {DEV_NAME[k]: int(n) for k, n in enumerate(played[self.seat(self.opp)]) if n},
+            "deck_left": max(0, int(pool.sum()) - h),
+        }
 
     def dice(self) -> dcog.BalancedDice:
         bd = dcog.BalancedDice()
