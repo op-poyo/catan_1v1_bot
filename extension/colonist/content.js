@@ -64,6 +64,29 @@
       `<div class="n">Played: ${played || "none"} · ${o.deck_left} left in deck</div></div>`;
   }
 
+  function graph(pts) {
+    if (!pts || pts.length < 2) return "";
+    const W = 260, H = 44, n = pts.length;
+    const xy = pts.map((p, i) => `${(i * W / (n - 1)).toFixed(1)},${(H - p * H / 100).toFixed(1)}`).join(" ");
+    return `<svg width="${W}" height="${H}" style="margin:4px 0 0;background:#232837;border-radius:4px">` +
+      `<line x1="0" y1="${H / 2}" x2="${W}" y2="${H / 2}" stroke="#555" stroke-dasharray="2 3"/>` +
+      `<polyline points="${xy}" fill="none" stroke="#c6e26b" stroke-width="1.5"/></svg>`;
+  }
+
+  function reviewHtml(r, over) {
+    if (!r) return "";
+    let h = graph(r.points);
+    const l = r.last;
+    if (l && l.ended)
+      h += `<div class="w">You ended your turn; suggested: ${esc(l.best)}</div>`;
+    else if (l && l.loss >= r.shown_from)
+      h += `<div class="w">Last move cost ${l.loss} points (${l.before}% → ${l.after}%); suggested: ${esc(l.best)}</div>`;
+    if (over && r.worst && r.worst.length)
+      h += `<div class="opp"><div>Your costliest moves</div>` + r.worst.map((m) =>
+        `<div class="n">Turn ${m.turn}: −${m.loss} (${m.before}% → ${m.after}%); suggested: ${esc(m.best)}</div>`).join("") + "</div>";
+    return h;
+  }
+
   function ghost(i) {
     body.querySelectorAll("svg g.ghost").forEach((g) => { g.style.display = +g.dataset.i === i ? "" : "none"; });
     body.querySelectorAll(".mv").forEach((r) => r.classList.toggle("sel", +r.dataset.i === sel));
@@ -79,9 +102,11 @@
     }
     const key = a.moves.map((m) => m.text).join("|");
     if (key !== selKey) { sel = 0; selKey = key; }
-    const who = a.my_turn ? "Your move" : "Opponent to move (their likely move)";
+    const over = a.moves.length === 1 && a.moves[0].text === "Game over";
+    const who = over ? "" : a.my_turn ? "Your move" : "Opponent to move (their likely move)";
     body.innerHTML =
       `<div>${a.win == null ? "" : `<span class="win">${a.win}%</span> win chance`}</div><div class="n">${who}</div>` +
+      reviewHtml(a.review, over) +
       a.moves.map((m, i) => `<div class="mv${i === 0 ? " top" : ""}" data-i="${i}" title="click to show it on the map">` +
         `${esc(m.text)}<span class="pct">${m.p}%</span></div>`).join("") +
       (a.line && a.line.length && sel === 0 ? `<div class="n">Plan: ${a.line.map((m, i) => `${i + 1}. ${esc(m.text)}`).join(" · ")}</div>` : "") +

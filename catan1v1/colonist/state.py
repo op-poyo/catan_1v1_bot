@@ -121,6 +121,7 @@ class ColonistGame:
         self._turn_start: dict = {}
         self.opp_dev_events: list[tuple[str, int]] = []  # opponent's ("buy" | "play" | "end", turn), for card timing
         self._dev_seen: tuple[int, int] | None = None
+        self.game_id = 0  # bumped for each full game message (a new game or a reload)
         self.opp_hist: list[dict] = []  # changes to the opponent's hand, newest last
         self._opp_prev: np.ndarray | None = None
 
@@ -140,6 +141,7 @@ class ColonistGame:
             self._turn_key = None
             self.opp_dev_events, self._dev_seen = [], None
             self.opp_hist, self._opp_prev = [], None
+            self.game_id += 1
         elif t == DIFF and isinstance(p, dict) and self.gs is not None:
             merge(self.gs, p.get("diff") or {})
         elif t == LEGAL_CORNERS:

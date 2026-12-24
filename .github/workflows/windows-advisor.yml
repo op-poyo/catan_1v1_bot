@@ -7,6 +7,7 @@ on:
       - "catan1v1/**"
       - "models/hexL.pt"
       - "packaging/**"
+      - "extension/**"
       - ".github/workflows/windows-advisor.yml"
   workflow_dispatch:
 

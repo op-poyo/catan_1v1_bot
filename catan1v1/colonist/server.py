@@ -22,6 +22,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from .advisor import DEFAULT_MODEL, Advisor
+from .review import Review
 from .state import ColonistGame, D
 from .svg import render
 from .vinco import VincoGame
@@ -39,6 +40,7 @@ def create_app(model: str = DEFAULT_MODEL) -> FastAPI:
                        allow_methods=["*"], allow_headers=["*"])  # fmt: skip
     adv = Advisor(model)
     game = ColonistGame()
+    review = Review()
     lock = threading.Lock()
     trace = os.environ.get("CATAN_ADVISOR_TRACE")  # optional: append one line of advice per update (no game data)
     dump = os.environ.get("CATAN_ADVISOR_DUMP")  # optional: save the game state when advice fails
@@ -81,6 +83,11 @@ def create_app(model: str = DEFAULT_MODEL) -> FastAPI:
             if changed or body.get("refresh"):
                 last.clear()
                 last.update(advise())
+                if game.ready:
+                    try:
+                        last["review"] = review.update(game, last)
+                    except Exception as e:
+                        last["review_error"] = str(e)
                 if game.ready:
                     try:
                         last["svg"] = render(game, last.get("moves") or [], last.get("line"))
