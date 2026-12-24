@@ -64,12 +64,18 @@ def create_app(model: str = DEFAULT_MODEL) -> FastAPI:
                 out["error"] += f" (state saved to {dump})"
             return out
 
+    def set_sims(body: dict) -> None:
+        """The panel's strength buttons: search sims per move (0 = the net alone)."""
+        if isinstance(body.get("sims"), int):
+            adv.sims = max(0, min(2000, body["sims"]))
+
     last: dict = {"ok": False, "error": "waiting for a Colonist game (open or reload the game tab)"}
 
     @app.post("/frames")
     async def frames(req: Request):
         body = await req.json()
         with lock:
+            set_sims(body)
             changed = False
             for b64 in body.get("frames", []):
                 try:
@@ -114,6 +120,7 @@ def create_app(model: str = DEFAULT_MODEL) -> FastAPI:
             return {"ok": False, "error": "VINCO support is off (start the helper with CATAN_ADVISOR_VINCO=1)"}
         body = await req.json()
         with lock:
+            set_sims(body)
             changed = False
             for m in body.get("matches", []):
                 try:

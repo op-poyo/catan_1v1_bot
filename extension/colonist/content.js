@@ -5,6 +5,8 @@
   let busy = false;
   let panel, body, hidden = false;
   let sel = 0, selKey = "";
+  const LEVELS = [["fast", 50], ["normal", 200], ["strong", 800]];
+  let sims = +localStorage.getItem("catanAdvisorSims") || 200, simsSent = 0;
   window.addEventListener("message", (e) => {
     if (e.source !== window || !e.data || !e.data.catanAdvisor) return;
     if (e.data.frame) queue.push(e.data.frame);
@@ -27,11 +29,23 @@
       .opp{margin-top:6px;padding:5px 7px;border-radius:6px;background:#232837;font-size:12px}
       .res{display:flex;gap:4px;margin:3px 0}.res span{flex:1;text-align:center;border-radius:4px;padding:1px 0;color:#111;font-weight:600}
       .w{color:#ffcc80;font-size:11px;margin-top:4px}.n{color:#90a4ae;font-size:11px}.err{color:#ef9a9a}
-      svg{display:block;margin:6px auto 0}</style>
-      <div class="p"><div class="h"><span>Catan advisor</span><button title="hide">–</button></div><div class="b"></div></div>`;
+      svg{display:block;margin:6px auto 0}
+      .lv{display:flex;gap:4px;padding:0 10px 6px}.lv button{flex:1;background:#2a3040;color:#ccc;border:0;border-radius:4px;
+         padding:2px 0;cursor:pointer;font-size:11px}.lv button.on{background:#c6e26b;color:#111}</style>
+      <div class="p"><div class="h"><span>Catan advisor</span><button title="hide">–</button></div>
+      <div class="lv" title="search strength: stronger is slower">${LEVELS.map(([n, v]) =>
+        `<button data-s="${v}">${n}</button>`).join("")}</div><div class="b"></div></div>`;
     panel = root.querySelector(".p");
     body = root.querySelector(".b");
-    root.querySelector("button").onclick = () => { hidden = !hidden; body.style.display = hidden ? "none" : ""; };
+    const lv = root.querySelector(".lv");
+    root.querySelector("button").onclick = () => {
+      hidden = !hidden; body.style.display = lv.style.display = hidden ? "none" : "";
+    };
+    const mark = () => lv.querySelectorAll("button").forEach((b) => b.classList.toggle("on", +b.dataset.s === sims));
+    lv.querySelectorAll("button").forEach((b) => {
+      b.onclick = () => { sims = +b.dataset.s; localStorage.setItem("catanAdvisorSims", sims); mark(); };
+    });
+    mark();
     const head = root.querySelector(".h");
     head.onmousedown = (e) => {
       const r = host.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
@@ -125,8 +139,10 @@
   }
 
   setInterval(() => {
-    if (busy || (!queue.length && !matches.length && panel)) return;
-    const msg = vinco ? { vinco: true, matches, refresh: !panel } : { frames: queue, refresh: !panel };
+    if (busy || (!queue.length && !matches.length && panel && sims === simsSent)) return;
+    const refresh = !panel || sims !== simsSent;
+    simsSent = sims;
+    const msg = vinco ? { vinco: true, matches, refresh, sims } : { frames: queue, refresh, sims };
     queue = []; matches = [];
     busy = true;
     chrome.runtime.sendMessage(msg, (a) => { busy = false; show(a); });
