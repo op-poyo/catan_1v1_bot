@@ -85,7 +85,7 @@
           .map((d) => `${esc(d.card)} ${d.any}%`).join(", ")
       : "no hidden dev cards";
     const played = Object.entries(o.dev_played || {}).map(([k, n]) => `${n} ${esc(k)}`).join(", ");
-    return `<div class="opp"><div>Opponent: ${o.cards} cards${o.guess ? " (guess: hidden bank)" : ""}</div>` +
+    return `<div class="opp"><div>Opponent: ${o.cards} cards</div>` +
       `<div class="res">${res}</div>` +
       (hist ? `<div class="n">Recent: ${esc(hist)}</div>` : "") +
       `<div class="n">${dev}</div>` +

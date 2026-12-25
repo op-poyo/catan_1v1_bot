@@ -39,6 +39,10 @@ COSTS = {
     "road": (1, 1, 0, 0, 0), "settlement": (1, 1, 1, 1, 0), "city": (0, 0, 0, 2, 3), "dev card": (0, 0, 1, 1, 1),
 }  # fmt: skip
 LOG_ROLL = 10
+# Game-log entry types that move resource cards (Colonist's log enum).
+LOG_BUY_DEV, LOG_BUILT, LOG_STOLE_THIEF, LOG_STOLE_VICTIM, LOG_YOP = 1, 5, 14, 15, 21
+LOG_GOT, LOG_DISCARD, LOG_MONO, LOG_TRADE, LOG_BANK_TRADE = 47, 55, 86, 115, 116
+PIECE_COST = {0: COSTS["road"], 2: COSTS["settlement"], 3: COSTS["city"]}
 
 _V = {
     "N": lambda q, r: (q, r, 0), "S": lambda q, r: (q, r, 1), "NE": lambda q, r: (q + 1, r - 1, 1),
@@ -124,6 +128,7 @@ class ColonistGame:
         self.game_id = 0  # bumped for each full game message (a new game or a reload)
         self.opp_hist: list[dict] = []  # changes to the opponent's hand, newest last
         self._opp_prev: np.ndarray | None = None
+        self.hand_source = "bank"  # where hands() got the opponent's cards: "bank" counts or the game "log"
 
     # ---- messages -------------------------------------------------------------------------------
     def feed(self, msg: dict) -> bool:
@@ -259,8 +264,6 @@ class ColonistGame:
             w.append("friendly robber is off: the model was trained with it on")
         if self.settings.get("diceSetting") not in (None, 1):
             w.append("random dice: the model was trained with balanced dice")
-        if self.gs and self.gs.get("bankState", {}).get("hideBankCards"):
-            w.append("hidden bank: opponent hand is a guess")
         return w
 
     def phase(self) -> tuple[int, int]:
@@ -295,22 +298,73 @@ class ColonistGame:
             raise Unsupported(f"turn state {ts}, action state {a}")
         return (D.P_PRE_ROLL if ts == TS_ROLL else D.P_MAIN), cur
 
+    def ledger(self) -> dict[int, np.ndarray]:
+        """Both hands replayed from the game log. In 1v1 every resource move is public to us, steals included."""
+        h = {c: np.zeros(5, np.int64) for c in self.order}
+
+        def cards(xs) -> np.ndarray:
+            v = np.zeros(5, np.int64)
+            for c in xs or ():
+                if int(c) in C2J:
+                    v[C2J[int(c)]] += 1
+            return v
+
+        for e in _seq(self.gs.get("gameLogState") or {}):
+            t = e.get("text") or {}
+            k, col = t.get("type"), t.get("playerColor")
+            if k in (LOG_GOT, LOG_YOP):
+                h[col] += cards(t.get("cardsToBroadcast") if k == LOG_GOT else t.get("cardEnums"))
+            elif k == LOG_BUILT and t.get("pieceEnum") in PIECE_COST:
+                h[col] -= np.array(PIECE_COST[t["pieceEnum"]])
+            elif k == LOG_BUY_DEV:
+                h[col] -= np.array(COSTS["dev card"])
+            elif k in (LOG_STOLE_THIEF, LOG_STOLE_VICTIM):
+                # each side is sent its own version of a steal, so we are the thief in one and the victim in the other
+                thief, victim = (self.me, self.opp) if k == LOG_STOLE_THIEF else (self.opp, self.me)
+                v = cards(t.get("cardEnums"))
+                h[thief] += v
+                h[victim] -= v
+            elif k == LOG_DISCARD and t.get("areResourceCards", True):
+                h[col] -= cards(t.get("cardEnums"))
+            elif k == LOG_MONO and int(t.get("cardEnum", 0)) in C2J:
+                r, n = C2J[int(t["cardEnum"])], int(t.get("amountStolen", 0))
+                h[col][r] += n
+                for c in self.order:
+                    if c != col:
+                        h[c][r] -= n
+            elif k == LOG_TRADE:
+                g, r, o = cards(t.get("givenCardEnums")), cards(t.get("receivedCardEnums")), t["acceptingPlayerColor"]
+                h[col] += r - g
+                h[o] += g - r
+            elif k == LOG_BANK_TRADE:
+                h[col] += cards(t.get("receivedCardEnums")) - cards(t.get("givenCardEnums"))
+        return h
+
     def hands(self) -> dict[int, np.ndarray]:
+        """Both resource hands, exactly: from the bank counts, or from the game log if the bank counts don't fit."""
         gs = self.gs
-        bank = np.zeros(5, np.int64)
-        for k, v in gs["bankState"]["resourceCards"].items():
-            bank[C2J[int(k)]] = int(v)
         mine = np.zeros(5, np.int64)
         for c in gs["playerStates"][str(self.me)]["resourceCards"]["cards"]:
             mine[C2J[int(c)]] += 1
-        opp = 19 - bank - mine
         n_opp = len(gs["playerStates"][str(self.opp)]["resourceCards"]["cards"])
-        if (opp < 0).any() or int(opp.sum()) != n_opp:
-            raise Unsupported("opponent hand doesn't add up from the bank counts")
-        return {self.me: mine, self.opp: opp}
+
+        def fits(opp) -> bool:
+            return not (opp < 0).any() and int(opp.sum()) == n_opp
+
+        bank = np.full(5, -1, np.int64)
+        for k, v in (gs.get("bankState") or {}).get("resourceCards", {}).items():
+            bank[C2J[int(k)]] = int(v)
+        if (bank >= 0).all() and fits(19 - bank - mine):
+            self.hand_source = "bank"
+            return {self.me: mine, self.opp: 19 - bank - mine}
+        led = self.ledger()
+        if (led[self.me] == mine).all() and fits(led[self.opp]):
+            self.hand_source = "log"
+            return {self.me: mine, self.opp: led[self.opp]}
+        raise Unsupported("opponent hand doesn't add up from the bank counts or the game log")
 
     def opp_info(self, vp_belief=None, keep: int = 6) -> dict:
-        """The opponent's hand (from the bank counts), its recent changes and the odds of each hidden dev card."""
+        """The opponent's exact hand, its recent changes and the odds of each hidden dev card."""
         hand = self.hands()[self.opp]
         turn = int(self.gs["currentState"].get("completedTurns", 0))
         if self._opp_prev is not None and (hand != self._opp_prev).any():
@@ -335,7 +389,7 @@ class ColonistGame:
         return {
             "res": {RES_NAME[r]: int(hand[r]) for r in range(5)},
             "cards": int(hand.sum()),
-            "guess": bool(self.gs.get("bankState", {}).get("hideBankCards")),
+            "source": self.hand_source,
             "hist": list(self.opp_hist),
             "dev_hidden": h,
             "dev": [{"card": DEV_NAME[k], "mean": round(m, 2), "any": round(100 * a)} for k, (m, a) in odds.items()],
