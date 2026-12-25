@@ -9,7 +9,7 @@ from PyInstaller.utils.hooks import collect_submodules
 jv = os.path.abspath(os.environ.get("JVSTOKES_DIR", os.path.join("..", "jvstokes-catan")))
 lib = "catan.dll" if sys.platform == "win32" else "libcatan.so"
 datas = [
-    (os.path.join(SPECPATH, "..", "models", "hexL.pt"), "models"),
+    (os.path.join(SPECPATH, "..", "models", "net_a.pt"), "models"),
     (os.path.join(jv, "engine", lib), "jvstokes-catan/engine"),
     (os.path.join(jv, "LICENSE"), "jvstokes-catan"),
 ]

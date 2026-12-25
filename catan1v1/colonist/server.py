@@ -1,6 +1,6 @@
 """Local helper for the overlay extension (Colonist and VINCO): receives game data, returns the model's advice.
 
-Run: python -m catan1v1.colonist.server [--model models/hexL.pt] [--port 8765]
+Run: python -m catan1v1.colonist.server [--model models/net_a.pt] [--port 8765]
 Frames are only decoded in memory; nothing is logged or written to disk. Nothing is ever sent to either site.
 If advice fails, the error is shown in the panel and the traceback printed here. CATAN_ADVISOR_DUMP=<file> also
 saves the failing Colonist game state to that file, so the failure can be replayed.

@@ -5,7 +5,7 @@ on:
     branches: [ai/bench-and-tuning]
     paths:
       - "catan1v1/**"
-      - "models/hexL.pt"
+      - "models/net_a.pt"
       - "packaging/**"
       - "extension/**"
       - ".github/workflows/windows-advisor.yml"

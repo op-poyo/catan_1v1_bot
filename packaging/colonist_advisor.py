@@ -10,9 +10,9 @@ if getattr(sys, "frozen", False):
     os.environ.setdefault("JVSTOKES_DIR", os.path.join(root, "jvstokes-catan"))
     lib = "catan.dll" if os.name == "nt" else "libcatan.so"
     os.environ.setdefault("CATAN_LIB", os.path.join(root, "jvstokes-catan", "engine", lib))
-    model = os.path.join(root, "models", "hexL.pt")
+    model = os.path.join(root, "models", "net_a.pt")
 else:
-    model = os.path.join(os.path.dirname(__file__), "..", "models", "hexL.pt")
+    model = os.path.join(os.path.dirname(__file__), "..", "models", "net_a.pt")
 
 
 def selftest() -> None:

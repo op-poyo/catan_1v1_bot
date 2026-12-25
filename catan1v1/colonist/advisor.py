@@ -13,7 +13,7 @@ from ..rl.hexplus import HexPlus
 from ..rl.robber import drop_dominated_robber
 from .state import C2J, RES_NAME, TILE_NAME, ColonistGame, D, Info, Unsupported
 
-DEFAULT_MODEL = os.path.join(os.path.dirname(__file__), "..", "..", "models", "hexL.pt")
+DEFAULT_MODEL = os.path.join(os.path.dirname(__file__), "..", "..", "models", "net_a.pt")
 OBS_VERSION = 2
 DEFAULT_SIMS = int(os.environ.get("CATAN_ADVISOR_SIMS", "200"))
 # (lowest top-move confidence, share of the sims) as in rl.jvsearch.ADAPT: +3.6 points at equal average sims
