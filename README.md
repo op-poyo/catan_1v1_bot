@@ -8,6 +8,22 @@ A 1v1 Settlers of Catan engine and bot in Python, with a browser UI to play agai
 - **Web UI**: FastAPI backend with an SVG hex board; no frontend build step.
 - **RL hook**: fixed action space (311 actions), observation encoder (906 floats), a Gym-style `CatanEnv`, and `PolicyBot` to plug in a learned policy.
 
+## Status
+
+Goal: a fast 1v1 bot that beats jvstokes's bot about 70% of the time, then Qatan, the strongest open-source bot
+(VINCO rank #1 by its own README). Measured so far (paired boards with seats swapped, 95% ranges):
+
+| Result | Score |
+|---|---|
+| `hexL` + jvstokes's 2,048-sim search vs jvstokes's full bot | about 57% of 213 games |
+| `sunXL2` raw net vs Qatan's raw net | Qatan wins 59–65% |
+| Setup moves at 2,048 sims vs 256 (1,200 board pairs) | 52.3% (about 50.6–54.0) |
+| Robber moves at 2,048 sims vs 256 (300 board pairs) | 53.7% (50.6–56.7) |
+| Dominated-robber filter in the search bot (300 board pairs) | 48.8% (45.9–51.8), no gain |
+
+In progress: training on Qatan-labelled games (`catan1v1.rl.qatanteach`, then `catan1v1.rl.teacher train`), then
+self-play with Qatan as an opponent. Rough targets: even with Qatan in weeks, clearly ahead (55–60%) in months.
+
 ## Install
 
 ```bash
@@ -100,12 +116,14 @@ Room settings that match the training rules: 2 players, base map, **15 VP**, **d
 friendly robber. The panel warns when the room differs. Other settings still work, but the advice is less reliable.
 
 The panel covers setup, rolling, building, bank and port trades, dev cards, the robber, discards and Road Building.
-The opponent's hidden dev cards are filled in with the most common cards left in the deck.
+In 1v1 the opponent's resources are always known exactly, "Hide Bank Cards" included; only their unplayed dev cards are estimated, from the deck left and when they bought each card.
 
 Panel features:
 - **Top 4 moves**: click or hover a move to show it as a ghost on the mini-map and on the Colonist board (`on board` toggles the board ghost).
-- **Strength**: `fast`, `normal` and `strong` run about 50, 200 and 800 search sims per move.
-- **Opponent tracker**: their resources, recent changes, the chance of each hidden dev card, cards played and the deck left.
+- **Strength**: `fast`, `normal` and `strong` run about 50, 200 and 800 search sims per move; setup and robber moves get 8× that (up to 2,000).
+- **Plan**: the search's expected follow-up moves for the top suggestion, numbered on both boards.
+- **Sure wins**: when a win this turn needs no luck (builds, trades, Year of Plenty, Road Building, Knights), the top move reads "Wins this turn: …" with the full sequence.
+- **Opponent tracker**: their exact resources (from the bank counts, or replayed from the game log if Colonist withholds them), recent changes, the chance of each hidden dev card, cards played and the deck left.
 - **Move review**: a win-chance graph, a warning when a move costs 5+ points, and your costliest moves at game end.
 - **Trade offers**: your win chance if an open player trade is accepted, against now.
 All of these, plus the end of the game, have been checked in a full live game against a Colonist bot.
