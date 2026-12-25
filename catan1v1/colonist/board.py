@@ -173,6 +173,22 @@ class BalancedDice:
         self.recent, self.nrecent, self.recent_n = [0] * 6, 0, [0] * 11
         self.streak_who, self.streak, self.sevens, self.rolled = -1, 0, [0, 0], [0, 0]
 
+    def weights(self, p: int) -> np.ndarray:
+        """Unnormalised odds of totals 2..12 for player ``p``'s next roll (same rule as the engine's)."""
+        fresh = self.cards < 13
+        left = np.array(WAYS if fresh else self.left, float) / (36 if fresh else self.cards)
+        w = np.maximum(0.0, left * (1 - 0.34 * np.array(self.recent_n)))
+        players = int(self.rolled[0] or p == 0) + int(self.rolled[1] or p == 1)
+        sevens = sum(self.sevens)
+        f = 2.0 - self.sevens[p] / sevens * players if sevens >= players else 1.0
+        f += 0.4 * self.streak * (-1.0 if self.streak_who == p else 1.0)
+        w[5] *= min(2.0, max(0.0, f))
+        return w
+
+    def distribution(self, p: int) -> np.ndarray:
+        w = self.weights(p)
+        return w / w.sum() if w.sum() > 0 else np.array(WAYS) / 36.0
+
     def update(self, p: int, total: int) -> None:
         self.rolled[p] = 1
         if self.cards < 13:

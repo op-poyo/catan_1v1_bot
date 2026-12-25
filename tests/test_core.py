@@ -1,3 +1,5 @@
+import os
+
 import numpy as np
 import pytest
 
@@ -54,8 +56,12 @@ def test_vp_belief_sums_to_one():
 
 
 def test_matches_jvstokes_engine_move_by_move():
-    J = pytest.importorskip("catan1v1.external.jvstokes").E
-    JS = pytest.importorskip("catan.search")
+    jv = pytest.importorskip("catan1v1.external.jvstokes")
+    if not os.path.exists(os.path.join(jv.JV_DIR, "engine")):
+        pytest.skip("no jvstokes checkout")
+    J = jv.jv_engine()
+    from catan import search as JS
+
     rng = np.random.default_rng(2)
     for seed in range(3):
         j = J.Game(seed=seed, config=J.Config(auto_forced=0))

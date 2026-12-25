@@ -8,10 +8,10 @@ from __future__ import annotations
 
 import numpy as np
 
+from ..core import engine as E
 from ..fast import vec
 from ..rl.action_space import ACTIONS
 from . import jvstokes as J
-from .jvstokes import E
 
 ARENA_BASE = 1 << 15
 

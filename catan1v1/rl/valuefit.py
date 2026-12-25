@@ -1,22 +1,17 @@
 """Value fine-tune for our net: train the win estimate on low-noise labels, with the policy held near its start.
 
-Two label sources (the idea follows jvstokes's stage-3 value fine-tune; the code and net are ours):
-  opening  greedy self-play with explored setup settlements, stopped at turn ``--turn``; the label is the net's
-           own value at that point (or the result if the game ended), so opening positions get far less dice
-           noise than the final result gives them.
+Label source:
   late     positions from turn ``--turn-min`` on, from games of our net against itself and jvstokes's net,
            each labelled by the mean result of ``--rollouts`` greedy playouts.
 
-  python -m catan1v1.rl.valuefit opening --out runs/vf/open --boards 200000
   python -m catan1v1.rl.valuefit late --out runs/vf/late --positions 90000
-  python -m catan1v1.rl.valuefit train --data runs/vf/open,runs/vf/late --out models/hex2_vf.pt
+  python -m catan1v1.rl.valuefit train --data runs/vf/late --out models/hex2_vf.pt
 """
 
 from __future__ import annotations
 
 import argparse
 import glob
-import importlib.util
 import json
 import os
 import time
@@ -24,14 +19,14 @@ import time
 import numpy as np
 import torch
 
-from ..external.jvstokes import JV_DIR, E
+from ..core import engine as E
 from . import hexzero as H
 from .gpu import DEV
 from .jvsearch import TorchEvaluator
 
 # isort: split
-from catan import audit as A  # jvstokes is on sys.path via ..external.jvstokes
-from catan.rollout import _rollouts
+from ..core import tools as A
+from ..core.tools import rollouts as _rollouts
 
 STAGES = (("setup", -1, 0), ("t0-10", 0, 10), ("t11-24", 11, 24), ("t25-49", 25, 49), ("t50-79", 50, 79),
           ("t80+", 80, 10**6))  # fmt: skip
@@ -51,24 +46,6 @@ def _save(out: str, s: int, rows: dict, stats: dict) -> None:
 
 def _done(out: str, s: int) -> bool:
     return os.path.exists(os.path.join(out, f"shard_{s:05d}.npz"))
-
-
-def cmd_opening(a) -> None:
-    spec = importlib.util.spec_from_file_location("jv_opening_value", os.path.join(JV_DIR, "scripts/opening_value.py"))
-    ov = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(ov)
-    ev = TorchEvaluator(H.load(a.model))
-    os.makedirs(a.out, exist_ok=True)
-    shards = -(-a.boards // a.shard_boards)
-    for s in range(shards):
-        if _done(a.out, s):
-            continue
-        k = min(a.shard_boards, a.boards - s * a.shard_boards)
-        rows, stats = ov.generate(ev, k, turn=a.turn, explore=a.explore, top_k=a.top_k, keep=a.keep,
-                                  num_envs=a.envs, threads=8, seed=a.seed * 100_003 + s)  # fmt: skip
-        rows["game"] += s * 10_000_000
-        _save(a.out, s, rows, {**stats, "kind": "opening", "shard": s, "model": a.model, "turn": a.turn})
-        log(f"opening shard {s + 1}/{shards}: {json.dumps(stats)}")
 
 
 def sample_states(net, jv, n_pos: int, turn_min: int, keep: float, per_game: int, envs: int, seed: int) -> dict:
@@ -240,17 +217,6 @@ def cmd_train(a) -> None:
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(prog="python -m catan1v1.rl.valuefit")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    o = sub.add_parser("opening")
-    o.add_argument("--model", default="models/hex2_u425.pt")
-    o.add_argument("--out", required=True)
-    o.add_argument("--boards", type=int, default=200_000)
-    o.add_argument("--shard-boards", type=int, default=25_000)
-    o.add_argument("--turn", type=int, default=24)
-    o.add_argument("--explore", type=float, default=0.35)
-    o.add_argument("--top-k", type=int, default=8)
-    o.add_argument("--keep", type=float, default=0.1)
-    o.add_argument("--envs", type=int, default=2048)
-    o.add_argument("--seed", type=int, default=0)
     la = sub.add_parser("late")
     la.add_argument("--model", default="models/hex2_u425.pt")
     la.add_argument("--out", required=True)
@@ -274,7 +240,7 @@ def main(argv=None) -> None:
     t.add_argument("--log-every", type=int, default=1000)
     t.add_argument("--seed", type=int, default=0)
     a = ap.parse_args(argv)
-    {"opening": cmd_opening, "late": cmd_late, "train": cmd_train}[a.cmd](a)
+    {"late": cmd_late, "train": cmd_train}[a.cmd](a)
 
 
 if __name__ == "__main__":

@@ -13,13 +13,13 @@ import sys
 import numpy as np
 
 from catan1v1.bots import devbelief as DB
-from catan1v1.external.jvstokes import E
+from catan1v1.core import engine as E
 from catan1v1.rl import hexzero as H
 from catan1v1.rl.azloop import critical
 from catan1v1.rl.jvsearch import TorchEvaluator, search_config
 
 # isort: split
-from catan import search as S  # jvstokes is on sys.path via catan1v1.external.jvstokes
+from catan1v1.core import search as S
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--model", default="models/hexL_best.pt")

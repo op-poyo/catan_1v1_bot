@@ -25,7 +25,7 @@ from collections import defaultdict
 import numpy as np
 import torch
 
-from ..external.jvstokes import E
+from ..core import engine as E
 from . import hexzero as H
 from . import jvsearch as J
 from . import probes as P
@@ -33,9 +33,9 @@ from .gpu import DEV
 from .jvsearch import TorchEvaluator
 
 # isort: split
-from catan import distill as DI
-from catan import search as S
-from catan.setup_rollout import mover_values
+from ..core import search as S
+from ..core import tools as DI
+from ..core.tools import mover_values
 
 PHASES = E.PHASES
 KINDS = (("settle", E.A_SETTLE), ("city", E.A_CITY), ("road", E.A_ROAD), ("robber", E.A_ROBBER),

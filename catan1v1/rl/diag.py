@@ -19,7 +19,7 @@ import numpy as np
 import torch
 from torch import nn
 
-from ..external.jvstokes import E
+from ..core import engine as E
 from . import hexzero as H
 from .gpu import DEV
 from .jvsearch import make_player, match, search_player

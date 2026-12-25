@@ -13,11 +13,11 @@ import math
 
 import numpy as np
 
-from catan1v1.external.jvstokes import E
+from catan1v1.core import engine as E
 from catan1v1.rl import hexzero as H
 
 # isort: split
-from catan import audit as A
+from catan1v1.core import tools as A
 
 
 def run(ours, jv, n: int, at: int, our_seat: int, seed: int) -> tuple[np.ndarray, np.ndarray]:

@@ -1,8 +1,7 @@
-"""Our own board-graph network, trained in jvstokes's engine (fresh weights).
+"""Our own board-graph network (``graphnet``), trained from fresh weights.
 
-The net has the same graph design as jvstokes's released model (nodes, edges and tiles with message passing)
-but starts from scratch: it first copies our champion heuristic, then trains by PPO against itself, older
-copies, the champion and (for a share of games) jvstokes's released net.
+It first copies our champion heuristic, then trains by PPO against itself, older copies, the champion
+and (for a share of games) jvstokes's released net.
 
   python -m catan1v1.rl.hexzero bc --out models/hex_bc.pt --minutes 60
   python -m catan1v1.rl.hexzero ppo --init models/hex_bc.pt --out models/hex.pt --hours 20
@@ -22,20 +21,20 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
+from ..core import engine as E
 from ..external import jv_arena, jv_torch
-from ..external.jv_torch import HexNet
 from . import hexplus as HP
 from .gpu import DEV, _gae, champion_params, wilson
+from .graphnet import GraphNet
 
-E = jv_torch.E
-OBS = jv_torch.D.glob_offset + jv_torch.D.f_glob
+OBS = E.OBS_DIM
 NA = E.NUM_ACTIONS
 SELF, POOL, CHAMP, JV = range(4)
 NAMES = ("self", "pool", "champ", "jv")
 EVAL_ARENA_BASE = jv_arena.ARENA_BASE + 8192
 
 
-def make(**cfg) -> HexNet:
+def make(**cfg) -> GraphNet:
     net = HP.HexPlus(**cfg)
     for m in (net.o_node, net.o_edge, net.o_tile, net.heads["o_glob"], net.heads["o_value"]):
         nn.init.zeros_(m.weight)
@@ -54,7 +53,7 @@ def save(net, path: str, extra: dict | None = None) -> None:
     os.replace(path + ".tmp", path)
 
 
-def load(path: str, **extra) -> HexNet:
+def load(path: str, **extra) -> GraphNet:
     """``extra`` (e.g. ``attn=(3, 6), aux=True``) upgrades an older checkpoint; new parts start at zero."""
     ck = torch.load(path, map_location="cpu", weights_only=False)  # our own checkpoints (meta has numpy scalars)
     cfg = {**ck["cfg"], **{k: v for k, v in extra.items() if v}}

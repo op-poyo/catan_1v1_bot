@@ -15,12 +15,12 @@ import json
 import numpy as np
 import torch
 
-from catan1v1.external.jvstokes import E
+from catan1v1.core import engine as E
 from catan1v1.rl import hexzero as H
 from catan1v1.rl.jvsearch import TorchEvaluator, search_config
 
 # isort: split
-from catan import search as S
+from catan1v1.core import search as S
 
 PHASES = ("setup", "early", "mid", "late")
 

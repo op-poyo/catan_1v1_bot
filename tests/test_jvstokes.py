@@ -13,7 +13,7 @@ from catan1v1.external import jvstokes as J  # noqa: E402
 
 
 def test_legal_actions_match_jvstokes():
-    E, rng = J.E, random.Random(0)
+    E, rng = J.jv_engine(), random.Random(0)
     for seed in range(5):
         g = E.Game(seed=seed)
         g.auto_forced()

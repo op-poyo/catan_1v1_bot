@@ -8,7 +8,7 @@ torch = pytest.importorskip("torch")
 
 pytest.importorskip("catan1v1.external.jv_torch")
 Q = pytest.importorskip("catan1v1.external.qatan")
-from catan1v1.external.jvstokes import E  # noqa: E402
+from catan1v1.core import engine as E  # noqa: E402
 from catan1v1.rl import hexzero as H  # noqa: E402
 from catan1v1.rl import qatanmatch as M  # noqa: E402
 

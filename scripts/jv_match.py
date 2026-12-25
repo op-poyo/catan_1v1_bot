@@ -39,7 +39,7 @@ def _play(args):
     i, ours_name, jv_spec, seed, think = args
     from catan1v1.external import jvstokes as J
 
-    E = J.E
+    E = J.jv_engine()
     os.chdir(J.JV_DIR)
     from catan.players import load_player
 

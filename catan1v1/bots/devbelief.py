@@ -9,20 +9,17 @@ This generalises jvstokes's VP-only model (one 0.6 factor per turn for every non
 
 The posterior over hands (counts per type) is exact: a DP over cards, weighting each type by the cards still
 unseen, and excluding hands whose VP cards would already have won. The search samples its worlds from it
-(``search_set_dev_belief``, a small patch to jvstokes's engine: ``patches/jvstokes_dev_belief.patch``).
+(``SearchPool.set_dev_belief``).
 """
 
 from __future__ import annotations
 
-import ctypes
-
 import numpy as np
 
-from ..external.jvstokes import E
+from ..core import engine as E
 
 # isort: split
-from catan import search as S
-from catan import vp_belief as B
+from ..core import belief as B
 
 DECK = np.array([14, 5, 2, 2, 2])
 VP = E.DEV_CARDS.index("vp")
@@ -34,11 +31,7 @@ _G = {k: slice(_OFF + E.LAYOUT["glob"][k].start, _OFF + E.LAYOUT["glob"][k].stop
       for k in ("dev_me", "dev_new_me", "played_me", "played_op", "dev_hidden_op")}  # fmt: skip
 _G1 = {k: E.glob_index(k) for k in ("vp_pub_op", "vp_me", "vp_to_win")}
 
-HAS_DEV_BELIEF = hasattr(S.lib, "search_set_dev_belief")
-if HAS_DEV_BELIEF:
-    S.lib.search_set_dev_belief.restype = None
-    S.lib.search_set_dev_belief.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(ctypes.c_int8),
-                                            ctypes.POINTER(ctypes.c_double), ctypes.c_int]  # fmt: skip
+HAS_DEV_BELIEF = True
 
 
 def hand_posterior(ages, pool, public_vp: int, vp_to_win: int = 15, rates=RATES):
@@ -105,15 +98,5 @@ class VecDevTimer:
 
 
 def set_dev_belief(pool, j: int, belief) -> bool:
-    """Make search ``j`` of a jvstokes ``SearchPool`` sample the opponent's hand from ``belief`` (None: uniform)."""
-    if not HAS_DEV_BELIEF:
-        return False
-    if belief is None:
-        S.lib.search_set_dev_belief(pool._h, j, None, None, 0)
-        return True
-    h, p = belief
-    h = np.ascontiguousarray(h, np.int8)
-    p = np.ascontiguousarray(p, np.float64)
-    S.lib.search_set_dev_belief(pool._h, j, h.ctypes.data_as(ctypes.POINTER(ctypes.c_int8)),
-                                p.ctypes.data_as(ctypes.POINTER(ctypes.c_double)), len(p))  # fmt: skip
-    return True
+    """Make search ``j`` of a ``SearchPool`` sample the opponent's hand from ``belief`` (None: uniform)."""
+    return pool.set_dev_belief(j, belief)

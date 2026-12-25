@@ -21,14 +21,14 @@ import time
 import numpy as np
 import torch
 
-from ..external.jvstokes import E
+from ..core import engine as E
 from . import hexzero as H
 from . import jvsearch as J
 from .gpu import DEV
 from .jvsearch import second_settle
 
 # isort: split
-from catan.setup_rollout import mover_values
+from ..core.tools import mover_values
 
 
 def rollout_player(net, spec: str = "", threads: int = 8, seed: int = 0):

@@ -15,7 +15,7 @@ from collections import Counter
 
 import numpy as np
 
-from .jvstokes import E
+from ..core import engine as E
 
 QATAN_DIR = os.environ.get("QATAN_DIR", os.path.join(os.path.dirname(__file__), "..", "..", "..", "qatan"))
 if QATAN_DIR not in sys.path:

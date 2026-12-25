@@ -2,9 +2,8 @@ import numpy as np
 import pytest
 
 pytest.importorskip("catan1v1.external.jv_torch")
-from catan import vp_belief as B  # noqa: E402
-
 from catan1v1.bots import devbelief as D  # noqa: E402
+from catan1v1.core import belief as B
 
 
 def test_matches_jvstokes_vp_model_with_one_rate():
@@ -30,8 +29,7 @@ def test_hands_that_would_have_won_are_excluded():
 
 
 def test_timer_ages_and_search_runs():
-    from catan import search as S
-
+    from catan1v1.core import search as S
     from catan1v1.rl import hexzero as H
     from catan1v1.rl.jvsearch import match, search_player
 

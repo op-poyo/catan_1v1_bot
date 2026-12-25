@@ -14,12 +14,12 @@ import time
 import numpy as np
 import torch
 
-from ..external.jvstokes import E
+from ..core import engine as E
 from . import hexzero as H
 from .gpu import DEV, wilson
 
 # isort: split
-from catan import search as S  # jvstokes is on sys.path via ..external.jvstokes
+from ..core import search as S
 
 
 class TorchEvaluator:

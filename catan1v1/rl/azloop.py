@@ -40,16 +40,17 @@ import numpy as np
 import torch
 
 from ..bots import devbelief as DB
-from ..external.jvstokes import E
+from ..core import engine as E
+from ..external.jvstokes import ScriptedBots
 from . import hexplus as HP
 from . import hexzero as H
 from .gpu import DEV
 from .jvsearch import ADAPT, TorchEvaluator, search_config, second_settle
 
 # isort: split
-from catan import distill as DI
-from catan import luck as LK
-from catan import search as S
+from ..core import search as S
+from ..core import tools as DI
+from ..core import tools as LK
 
 KEYS = ("obs", "mask", "logits", "q", "visits", "root", "decider", "game", "ply", "turn", "w", "dev")
 VKEYS = ("v_obs", "v_decider", "v_game", "v_turn", "v_dev")
@@ -86,7 +87,7 @@ def opponents(jv, league: list[str], mix: str, jv_search: SearchOpp | None = Non
             continue
         group = {"jv": [("jv", jv)], "jvs": [("jvsearch", jv_search)],
                  "league": [(f"league:{os.path.basename(p)}", H.load(p).eval()) for p in league],
-                 "bots": [(f"bot:{b}", E.BOTS[b]) for b in ("greedy", "devrush", "city", "road")]}[name]  # fmt: skip
+                 "bots": [(f"bot:{b}", b) for b in ("greedy", "devrush", "city", "road")]}[name]  # fmt: skip
         opps += group
         wt += [share / len(group)] * len(group)
     wt = np.asarray(wt, np.float64)
@@ -183,6 +184,7 @@ def gen_shard(
     finals = np.zeros((n, E.FINAL_DIM), np.int32)
     rec = {k: [] for k in KEYS + ("upgraded", "cl") + VKEYS + ("v_cl",)}
     n_moves = n_full = n_dis = n_up = n_skip = n_crit = n_s2 = 0
+    bots = None
     while live.any():
         m = mask.astype(bool)
         acts = m.argmax(1).astype(np.int32)
@@ -192,8 +194,9 @@ def gen_shard(
             o = opps[k][1]
             if isinstance(o, SearchOpp):
                 o.act(env, idx, m, acts)
-            elif isinstance(o, int):
-                acts[idx] = env.bot_actions_idx(o, idx)
+            elif isinstance(o, str):  # one of jvstokes's scripted bots, run by his engine
+                bots = bots or ScriptedBots()
+                acts[idx] = bots.actions(env.get_flat_states(idx), o)
             else:
                 acts[idx] = H.act(o, obs[idx], m[idx], greedy=True)[0]
         free = live & ~by_opp & (m.sum(1) >= 2)
@@ -380,7 +383,7 @@ def load_rows(dirs: list[str], lam: float, tau: float, luck_coef: float = 1.0) -
     m = d["mask"]
     qc = DI.completed_q(d["q"].astype(np.float64), d["visits"], d["logits"].astype(np.float32), m, d["root"])
     d["pi"] = DI.soft_targets(d["logits"].astype(np.float32), qc, m, tau).astype(np.float16)
-    g = LK.returns(d["root"], d["z"], d["decider"], d["game"], d["ply"], lam, luck=luck_coef * d["luck"])
+    g = LK.lambda_returns(d["root"], d["z"], d["decider"], d["game"], d["ply"], lam, luck=luck_coef * d["luck"])
     d["g"] = np.clip(g, -1.0, 1.0).astype(np.float32)
     return d
 

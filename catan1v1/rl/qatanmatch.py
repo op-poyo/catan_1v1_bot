@@ -20,8 +20,8 @@ from collections import Counter
 
 import numpy as np
 
+from ..core import engine as E
 from ..external import qatan as Q
-from ..external.jvstokes import E
 from . import hexzero as H
 from .setupmatch import MOVES, Settle2, make
 

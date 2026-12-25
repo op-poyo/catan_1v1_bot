@@ -4,8 +4,7 @@ import pytest
 torch = pytest.importorskip("torch")
 
 pytest.importorskip("catan1v1.external.jv_torch")
-from catan import search as S  # noqa: E402
-
+from catan1v1.core import search as S  # noqa: E402
 from catan1v1.rl import azloop as A  # noqa: E402
 from catan1v1.rl import hexzero as H  # noqa: E402
 from catan1v1.rl.jvsearch import TorchEvaluator, search_config  # noqa: E402
@@ -15,7 +14,7 @@ def _shard(**kw):
     torch.manual_seed(0)
     net = H.make(d=16, dg=32, hid=16, blocks=2).to(H.DEV).eval()
     pools = [S.SearchPool(8, search_config(f"sims={s}", threads=1)) for s in (4, 8)]
-    opps = [("bot:greedy", A.E.BOTS["greedy"])]
+    opps = [("bot:greedy", "greedy")]
     return A.gen_shard(net, opps, np.ones(1), *pools, TorchEvaluator(net), 8, 0, 0.25, 0.0, threads=1, **kw)
 
 
@@ -30,7 +29,7 @@ def test_adaptive_full_searches():
 
 
 def test_critical_counts_hidden_cards_as_vp():
-    from catan1v1.external.jvstokes import E
+    from catan1v1.core import engine as E
 
     o = np.zeros((3, E.OBS_DIM), np.float32)
     for row, (vme, vop, hid) in enumerate([(10, 12, 2), (10, 12, 1), (10, 14, 0)]):
@@ -69,7 +68,7 @@ def test_interval_luck():
 
 
 def test_luck_targets(tmp_path):
-    from catan import azero as AZ
+    from catan1v1.core import tools as T
 
     d, info = _shard(p_value=0.5, luck=True)
     assert info["luck"]["roll"]["n"] > 0 and info["luck"]["unmatched"] == 0
@@ -79,7 +78,7 @@ def test_luck_targets(tmp_path):
     data.mkdir()
     np.savez_compressed(data / "shard_000.npz", **d)
     off = A.load_rows([str(data)], 0.97, 0.04, luck_coef=0.0)
-    plain = AZ.td_targets(off["root"], (off["z"] + 1) / 2, off["decider"], off["game"], off["ply"], 0.97)
+    plain = T.lambda_returns(off["root"], off["z"], off["decider"], off["game"], off["ply"], 0.97)
     assert np.allclose(off["g"], np.clip(plain, -1, 1), atol=1e-6)
     on = A.load_rows([str(data)], 0.97, 0.04)
     assert not np.allclose(on["g"], off["g"]) and np.all(np.abs(on["g"]) <= 1)
@@ -91,7 +90,7 @@ def test_adapt_tiers_and_dev_belief():
     net = H.make(d=16, dg=32, hid=16, blocks=2).to(H.DEV).eval()
     fast = S.SearchPool(8, search_config("sims=4", threads=1))
     full = [S.SearchPool(8, search_config(f"sims={max(8, int(16 * m))}", threads=1)) for _, m in A.ADAPT]
-    opps = [("bot:greedy", A.E.BOTS["greedy"])]
+    opps = [("bot:greedy", "greedy")]
     d, info = A.gen_shard(net, opps, np.ones(1), fast, full, TorchEvaluator(net), 8, 0, 0.25, 0.0, threads=1,
                           adapt=True, dev_belief=True)  # fmt: skip
     assert info["full"] > 0 and len(d["root"]) == len(d["z"]) == info["rows"]

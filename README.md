@@ -65,8 +65,8 @@ It only reads the game data Colonist sends to your browser; it never makes moves
 
 The model is `models/net_a.pt` (a 2.6M-parameter board-graph network: our self-play net `sunXL2`, then trained to
 copy QATAN's moves). Its raw network beats jvstokes's 63% and draws level with QATAN's (47%, 100 board pairs), and it
-searches about as fast as the older `hexL` on a CPU. `hexL` with jvstokes's 2,048-sim search beat jvstokes's full bot
-in about 57% of 213 games; `net_a` with search hasn't been measured against the full bots yet.
+searches about as fast as the older `hexL` on a CPU. `hexL` with 2,048-sim search beat jvstokes's full bot in about
+57% of 213 games; `net_a` with search hasn't been measured against the full bots yet.
 The search spends more sims on moves the network is unsure of (`CATAN_ADVISOR_ADAPT=0` turns that off). It was trained
 without player trades, so its accept/decline estimate for open trade offers is only a rough hint.
 
@@ -80,7 +80,7 @@ without player trades, so its accept/decline estimate for open trade offers is o
    **More info → Run anyway**, since the file isn't signed), wait for "Ready", then open or reload the Colonist tab.
    Close the window to stop it.
 
-The exe bundles Python, the model and jvstokes's engine, and is built and tested on GitHub's Windows machines by
+The exe bundles Python, the model and our engine (`catan1v1/core`), and is built and tested on GitHub's Windows machines by
 `.github/workflows/windows-advisor.yml`. The first start takes 10–20 s while it unpacks.
 
 ### Setup from source (once)
@@ -89,14 +89,15 @@ Needs Python 3.10+, a C++17 compiler (Linux or macOS; on Windows use WSL) and Ch
 
 ```bash
 git clone https://github.com/op-poyo/catan_1v1_bot.git
-git clone https://github.com/jvstokes/catan.git jvstokes-catan    # next to catan_1v1_bot: its game engine is used
-git -C jvstokes-catan apply ../catan_1v1_bot/patches/jvstokes_dev_belief.patch  # optional: whole-hand dev-card belief
-bash jvstokes-catan/engine/build.sh                               # builds jvstokes-catan/engine/libcatan.so
 cd catan_1v1_bot
 pip install -e ".[colonist]" numpy                                # or: uv pip install -e ".[colonist]" numpy
 ```
 
-If `jvstokes-catan` is elsewhere, set `JVSTOKES_DIR=/path/to/jvstokes-catan`.
+Our engine (`catan1v1/core/core.cpp`) compiles itself on first use.
+
+Benchmarks against jvstokes's bots, and VINCO games, also need his code next to this repo:
+`git clone https://github.com/jvstokes/catan.git jvstokes-catan && bash jvstokes-catan/engine/build.sh`
+(or set `JVSTOKES_DIR`).
 
 Then load the extension: open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick
 the `extension/colonist` folder.

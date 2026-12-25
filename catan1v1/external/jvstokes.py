@@ -20,10 +20,37 @@ from ..game import Action, ActionType, GameState, Phase
 from ..rules import COLONIST_1V1
 
 JV_DIR = os.environ.get("JVSTOKES_DIR", os.path.join(os.path.dirname(__file__), "..", "..", "..", "jvstokes-catan"))
-if JV_DIR not in sys.path:
-    sys.path.insert(0, os.path.abspath(JV_DIR))
 
-from catan import engine as E  # noqa: E402
+import numpy as np  # noqa: E402
+
+from ..core import engine as E  # noqa: E402
+
+BOT_NAMES = ("random", "greedy", "devrush", "city", "road")
+
+
+def jv_engine():
+    """jvstokes's own engine module, from his separate checkout (``JVSTOKES_DIR``); used only as an opponent."""
+    if os.path.abspath(JV_DIR) not in sys.path:
+        sys.path.insert(0, os.path.abspath(JV_DIR))
+    from catan import engine
+
+    return engine
+
+
+class ScriptedBots:
+    """jvstokes's scripted bots (part of his engine) choosing moves in positions from our engine."""
+
+    def __init__(self):
+        self.J = jv_engine()
+        self.game = self.J.Game(seed=0, config=self.J.Config(auto_forced=0))
+
+    def actions(self, states: np.ndarray, bot: str) -> np.ndarray:
+        out = np.empty(len(states), np.int32)
+        for k, s in enumerate(states):
+            self.game.set_state(self.J.decode_state(np.asarray(s, np.int32)))
+            out[k] = self.game.bot_action(self.J.BOTS[bot])
+        return out
+
 
 # jvstokes rules: 15 VP, discard above 9, friendly robber below 3 VP, balanced dice, no player trades.
 JV_RULES = replace(COLONIST_1V1, name="jvstokes_1v1", player_trades=False, friendly_robber_max_vp=2)
@@ -212,5 +239,5 @@ class OurPlayer:
             a = -1
         if a < 0 or not legal[a]:
             self.fallbacks += 1
-            a = E.A_END if legal[E.A_END] else int(game.bot_action(E.BOT_GREEDY))
+            a = E.A_END if legal[E.A_END] else int(np.flatnonzero(legal)[0])
         return a, None

@@ -14,14 +14,14 @@ import argparse
 import numpy as np
 import torch
 
-from ..external.jvstokes import E
+from ..core import engine as E
 from . import hexzero as H
 from . import jvsearch as J
 from .gpu import DEV
 
 # isort: split
-from catan import distill as DI
-from catan import search as S
+from ..core import search as S
+from ..core import tools as DI
 
 TOPO = E.topology()
 NODE_TILES = [np.flatnonzero((TOPO["tile_nodes"] == n).any(1)) for n in range(E.NUM_NODES)]

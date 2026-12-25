@@ -1,7 +1,8 @@
 """Our net + search vs jvstokes's full player (weights/policy.txt), one game at a time in jvstokes's engine.
 
-jvstokes loads its net through Apple-only MLX; here its evaluator is swapped for our PyTorch port of the same
-weights, so the full player (2,048-sim search, rollout-chosen openings, rollout checks) runs on Linux/CUDA.
+His code comes from his separate checkout (``JVSTOKES_DIR``). It loads its net through Apple-only MLX; here its
+evaluator is swapped for his weights in our net class, so his full player runs on Linux/CUDA. Our side plays in our
+own engine on a copy of each position.
 
 python scripts/fullbot_match.py --games 40 --workers 4 --ours "sims=2048" --out runs/fullbot/a.jsonl
 """
@@ -29,68 +30,42 @@ def _init(model: str, ours: str, theirs: str, belief: str = "", settle2: str = "
     mlx.core = types.SimpleNamespace(bfloat16=None)
     sys.modules.setdefault("mlx", mlx)
     sys.modules.setdefault("mlx.core", mlx.core)
-    from catan import players as P
-    from catan import search as S
-
+    from catan1v1.core import engine as CE
+    from catan1v1.core import search as CS
+    from catan1v1.external.jvstokes import jv_engine
     from catan1v1.rl import hexzero as H
     from catan1v1.rl import jvsearch as J
 
+    W["E"] = jv_engine()
+    from catan import players as P
+    from catan import search as JS
+
     jv = J.TorchEvaluator(H._JVNet())
     mine = J.TorchEvaluator(H.load(model))
-    W["E"] = J.E
-    S.load_evaluator = lambda *a, **k: jv
+    JS.load_evaluator = lambda *a, **k: jv
     W["theirs"] = P.load_player(theirs)
+    sp = CS.SearchPlayer(mine, J.search_config(ours), max_searches=1)
+    sp.use_belief = belief == "vp"
 
     class Ours(P.Player):
+        """Our net and search, on a copy of the position in our engine."""
+
         name = f"ours({ours})"
 
-        def __init__(self):
-            self.sp = S.SearchPlayer(mine, J.search_config(ours), max_searches=1)
-            self.sp.use_belief = belief == "vp"
-
         def act(self, game):
-            if settle2 == "plain" and game.phase == 0 and int(game.state()["setup_step"]) >= 2:
-                lg, _ = mine(game.obs(version=mine.obs_version)[None].astype(np.float32), None, 1)
-                return int(np.argmax(np.where(game.legal().astype(bool), lg[0], -np.inf))), None
+            g = CE.Game(config=CE.Config(auto_forced=0))
+            g.set_flat(np.asarray(W["E"].encode_state(game.state()), np.int32))
+            g.vp_belief = getattr(game, "vp_belief", None)
+            if settle2 == "plain" and g.phase == 0 and int(g.state()["setup_step"]) >= 2:
+                lg, _ = mine(g.obs(g.decision)[None].astype(np.float32), None, 1)
+                return int(np.argmax(np.where(g.legal().astype(bool), lg[0], -np.inf))), None
             if belief == "dev":
-                from catan1v1.bots.devbelief import set_dev_belief
+                if sp._single is None:
+                    sp._single = CS.SearchPool(1, sp.config)
+                sp._single.set_dev_belief(0, getattr(game, "dev_belief", None))
+            return int(sp.act(g)), None
 
-                if self.sp._single is None:
-                    self.sp._single = S.SearchPool(1, self.sp.config)
-                set_dev_belief(self.sp._single, 0, getattr(game, "dev_belief", None))
-            return int(self.sp.act(game)), None
-
-    if ours.startswith("late:"):  # our search + jvstokes's late-game rollout checks, no rollout openings
-        from catan import opening_player as OP
-
-        S.load_evaluator = lambda *a, **k: mine
-        q = dict(kv.split("=") for kv in ours[5:].split("&") if kv)
-        vp_at = int(q.pop("vp", 99))
-        inner = OP.load_opening_player("weights/catan.safetensors?" + "&".join(f"{k}={v}" for k, v in q.items()))
-
-        class Endgame(P.Player):
-            name = f"ours({ours})"
-
-            def reset(self, seat, seed):
-                inner.reset(seat, seed)
-
-            def act(self, game):
-                if game.phase == 0:
-                    return inner.main.act(game)
-                late = int(game.info()[3]) >= int(inner.opts["late"]) or max(map(game.public_vp, (0, 1))) >= vp_at
-                if late and game.phase >= 2 and int(game.legal().sum()) >= 2:
-                    try:
-                        return inner._check(game, "late")
-                    except Exception as e:  # noqa: BLE001
-                        print(f"late check failed: {e}", flush=True)
-                return inner.main.act(game)
-
-        W["ours"] = Endgame()
-    elif ":" in ours:  # a jvstokes player spec (e.g. their full player) driven by our net
-        S.load_evaluator = lambda *a, **k: mine
-        W["ours"] = P.load_player(ours)
-    else:
-        W["ours"] = Ours()
+    W["ours"] = Ours()
     W["belief"] = belief
 
 
@@ -140,7 +115,7 @@ def play(seed: int) -> dict:
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--model", default="models/hex2_u425.pt")
-    ap.add_argument("--ours", default="sims=2048", help="search config, or a jvstokes player spec; 'full' = policy.txt")
+    ap.add_argument("--ours", default="sims=2048", help="our search config")
     ap.add_argument("--theirs", default="")
     ap.add_argument("--games", type=int, default=40)
     ap.add_argument("--seed", type=int, default=0)
@@ -164,8 +139,6 @@ def main():
     from catan1v1.external.jvstokes import JV_DIR
 
     theirs = a.theirs or open(os.path.join(JV_DIR, "weights/policy.txt")).read().strip()
-    if a.ours == "full":
-        a.ours = open(os.path.join(JV_DIR, "weights/policy.txt")).read().strip()
     os.makedirs(os.path.dirname(a.out) or ".", exist_ok=True)
     done = set()
     if os.path.exists(a.out):

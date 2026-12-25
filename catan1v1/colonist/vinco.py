@@ -24,9 +24,10 @@ class VincoGame:
             return False
         mid = match.get("id")
         if self.adapter is None or (mid is not None and mid != self.adapter.tracker.match_id):
-            from catan.dcog import Adapter
+            from ..external.jvstokes import jv_engine
 
-            from ..external.jvstokes import E as _  # noqa: F401  (puts jvstokes-catan on sys.path)
+            jv_engine()  # puts jvstokes-catan on sys.path
+            from catan.dcog import Adapter
 
             self.adapter = Adapter()
         before = self.adapter.view and self.adapter.view.get("revision")

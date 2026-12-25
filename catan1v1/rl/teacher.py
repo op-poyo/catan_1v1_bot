@@ -18,13 +18,13 @@ import time
 import numpy as np
 import torch
 
-from ..external.jvstokes import E
+from ..core import engine as E
 from . import hexzero as H
 from .gpu import DEV
 from .jvsearch import TorchEvaluator, search_config
 
 # isort: split
-from catan import search as S
+from ..core import search as S
 
 PHASE_P = (0.5, 0.35, 0.1, 0.15)  # setup, early 1-20, mid 21-59, late 60+
 

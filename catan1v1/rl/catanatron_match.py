@@ -115,7 +115,7 @@ class Board:
     def to_jv(self, a) -> int | None:
         from catanatron.models.enums import ActionType as T
 
-        from ..external.jvstokes import E
+        from ..core import engine as E
 
         t, v = a.action_type, a.value
         if t == T.BUILD_SETTLEMENT:
@@ -153,7 +153,7 @@ class Board:
         for e, col in s.board.roads.items():
             roads[self.edge_ix[tuple(sorted(e))]] = s.color_to_index[col]
         b.update(buildings=own, levels=lev, roads=roads)
-        st = D._template()
+        st = D.template()
         st["tile_res"], st["tile_num"], st["node_port"] = self.tile_res, self.tile_num, self.node_port
         owner, level, road = self.bm.pieces(b, lambda q: q)
         st["node_owner"], st["node_level"], st["edge_owner"] = owner, level, road
@@ -189,7 +189,7 @@ class Board:
             st[f"p{q}_played"] = played[q].astype(np.int32)
             st[f"p{q}_settlements_left"], st[f"p{q}_cities_left"] = 5 - ns, 4 - nc
             st[f"p{q}_roads_left"] = 15 - int((road == q).sum())
-            st[f"p{q}_ratio"] = D._ratios(self.node_port, owner, q)
+            st[f"p{q}_ratio"] = D.ratios(self.node_port, owner, q)
             st[f"p{q}_n_settle"], st[f"p{q}_n_city"] = ns, nc
         bank = s.resource_freqdeck
         st["bank"] = np.array([bank[1], bank[0], bank[2], bank[3], bank[4]], np.int32)
@@ -226,7 +226,7 @@ class Board:
         st["balanced"] = int(bd is not None)
         if bd is not None:
             st.update(bd.fields())
-        g = D._scratch_game()
+        g = D.scratch_game()
         g.set_state(st)
         for q in (0, 1):
             st[f"p{q}_road_len"] = g.longest_road(q)
@@ -250,7 +250,7 @@ def our_player_class():
         def decide(self, game, playable_actions):
             import torch
 
-            from ..external.jvstokes import E
+            from ..core import engine as E
             from .jvsearch import TorchEvaluator, search_config
 
             if len(playable_actions) == 1:
@@ -277,7 +277,7 @@ def our_player_class():
                 return playable_actions[0]
             if self.sims:
                 if self.pool is None:
-                    from catan import search as S
+                    from ..core import search as S
 
                     self.ev = TorchEvaluator(self.net, fast=False)
                     self.pool = S.SearchPool(1, search_config(f"sims={self.sims}", threads=1))

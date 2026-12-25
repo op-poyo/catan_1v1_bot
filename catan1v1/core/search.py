@@ -216,3 +216,40 @@ class UniformEvaluator:
 
     def __call__(self, obs, mask, n):
         return np.zeros((n, E.NUM_ACTIONS), np.float32), np.full(n, self.value, np.float32)
+
+
+class SearchPlayer:
+    """Moves by search for a batch of ``VecEnv`` games (``__call__``) or a single ``Game`` (``act``)."""
+
+    def __init__(self, evaluator, config: SearchConfig | None = None, max_searches: int = 256):
+        self.evaluator, self.config = evaluator, config or SearchConfig()
+        self.pool = SearchPool(max_searches, self.config)
+        self._single: SearchPool | None = None
+        self.use_belief = False
+        self.moves = self.sims = 0
+        self.wall = 0.0
+
+    def __call__(self, env: E.VecEnv, obs: np.ndarray, mask: np.ndarray, idx: np.ndarray) -> np.ndarray:
+        t0 = time.perf_counter()
+        self.pool.set_roots_venv(env, idx)
+        self.pool.run(self.evaluator)
+        acts = np.array([self.pool.action(j) for j in range(len(idx))], np.int32)
+        self.sims += sum(int(self.pool.stats(j)["sims"]) for j in range(len(idx)))
+        self.moves += len(idx)
+        self.wall += time.perf_counter() - t0
+        assert mask[idx, acts].all(), "search returned an illegal move"
+        return acts
+
+    def act(self, game: E.Game, return_result: bool = False):
+        if self._single is None:
+            self._single = SearchPool(1, self.config)
+        self._single.set_vp_belief(0, getattr(game, "vp_belief", None) if self.use_belief else None)
+        self._single.set_root(0, game)
+        self._single.run(self.evaluator)
+        if return_result:
+            return {**self._single.result(0), **self._single.stats(0)}
+        return self._single.action(0)
+
+    def summary(self) -> dict:
+        return {"moves": self.moves, "mean_sims_per_move": self.sims / max(1, self.moves),
+                "moves_per_s": self.moves / max(self.wall, 1e-9)}  # fmt: skip

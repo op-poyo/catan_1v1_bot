@@ -11,10 +11,10 @@ from __future__ import annotations
 
 import numpy as np
 
-from ..external.jvstokes import E
+from ..core import engine as E
 
 # isort: split
-from catan import vp_belief as B
+from ..core import belief as B
 
 PLAYS = {E.A_KNIGHT, E.A_ROADB, *range(E.A_YOP, E.A_ROLL)}
 
