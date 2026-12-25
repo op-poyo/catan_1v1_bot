@@ -66,10 +66,15 @@ def _hexagon(cx: float, cy: float, attrs: str) -> str:
     return f'<polygon points="{pts}" {attrs}/>'
 
 
-def render(game: ColonistGame, moves: list[dict] | dict | None, line: list[dict] | None = None) -> str:
+def render(
+    game: ColonistGame,
+    moves: list[dict] | dict | None,
+    line: list[dict] | None = None,
+    extra: list[tuple[int, dict, int]] | None = None,
+) -> str:
     """The board, with each suggested move as a ghost in its own ``<g class="ghost" data-i=…>``: the first
     is shown, the panel shows the others when their row is clicked. ``line`` (the first move's plan) is
-    drawn in the first group."""
+    drawn in the first group. ``extra``: more hidden ghosts as (index, move, player colour), e.g. build options."""
     if isinstance(moves, dict):
         moves = [moves]
     moves = moves or []
@@ -109,5 +114,8 @@ def render(game: ColonistGame, moves: list[dict] | dict | None, line: list[dict]
         g = (_plan(board, corners, line or []) if i == 0 else []) + _ghost(board, corners, tiles, m, col)
         hide = "" if i == 0 else ' style="display:none"'
         out.append(f'<g class="ghost" data-i="{i}"{hide}>' + "".join(g) + "</g>")
+    for i, m, c in extra or []:
+        g = _ghost(board, corners, tiles, m, PLAYER.get(c, "#fff"))
+        out.append(f'<g class="ghost" data-i="{i}" style="display:none">' + "".join(g) + "</g>")
     return ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="-130 -125 260 250" width="260" height="250">'
             + "".join(out) + "</svg>")  # fmt: skip

@@ -25,6 +25,7 @@ SETTLE2 = os.environ.get("CATAN_ADVISOR_SETTLE2", "search")
 KEY_PHASES = (D.P_SETUP_SETTLE, D.P_SETUP_ROAD, D.P_ROBBER)
 KEY_SIMS = int(os.environ.get("CATAN_ADVISOR_KEY_SIMS", "8"))
 MAX_SIMS = 2000
+OPTION_SIMS = int(os.environ.get("CATAN_ADVISOR_OPTION_SIMS", "48"))  # re-scoring build options
 LINE_KINDS = ("build_road", "build_settlement", "build_city")
 
 
@@ -194,91 +195,168 @@ class Advisor:
             out["roll"] = self._roll_values(g, dec)
         if out["my_turn"] and st["phase"] in (D.P_PRE_ROLL, D.P_MAIN) and only is None:
             out["options"] = self._options(game, codec, st, cfg, dec)
+            opp = 1 - dec
+            out["threats"] = [r for r in self._options(game, codec, st, cfg, opp, search=False, first=200)
+                              if r["kind"] != "Dev card"]  # fmt: skip
+            mine = {b.get("corner") for r in out["options"] if r["kind"] == "Settlement" for b in r.get("best", [])}
+            for r in out["threats"]:
+                for b in r.get("best", []):
+                    b["contested"] = r["kind"] == "Settlement" and b.get("corner") in mine
         out["legal_mismatch"] = self._check_legal(game, st, jm)
         out["trades"] = self._trades(game, st, cfg, dec)
         out["ok"] = True
         return out
 
-    @torch.no_grad()
-    def _options(self, game: ColonistGame, codec, st: dict, cfg, me: int, top: int = 3) -> list[dict]:
-        """Best spots for each kind of build, as if you had the cards now: your win chance after building there
-        minus holding those cards, by the net's value (no search), and the cards you're missing."""
-        out = []
-        for kind, cost, lo, hi in (("Settlement", COSTS["settlement"], E.A_SETTLE, E.A_CITY),
-                                   ("City", COSTS["city"], E.A_CITY, E.A_ROAD),
-                                   ("Road", COSTS["road"], E.A_ROAD, E.A_ROBBER)):  # fmt: skip
-            cost = np.array(cost)
-            res = np.asarray(st[f"p{me}_res"], np.int64)
+    def _value(self, games: list, seat: int, search: bool = False) -> np.ndarray:
+        """Each position's value in [-1, 1] for ``seat``: the net's, or a short search's (``OPTION_SIMS``)."""
+        v, rest = np.zeros(len(games)), []
+        for i, h in enumerate(games):
+            if h.over:
+                v[i] = 1.0 if h.winner == seat else -1.0
+            else:
+                rest.append(i)
+        if search and self.sims > 0:
+            for i in rest:
+                h = games[i]
+                x = self._search(h, h.decision, None, OPTION_SIMS)["v"]
+                v[i] = x if h.decision == seat else -x
+        elif rest:
+            obs = np.stack([games[i].obs(games[i].decision) for i in rest]).astype(np.float32)
+            with torch.no_grad():
+                x = self.net(torch.from_numpy(obs))[1].float().numpy()
+            for i, xv in zip(rest, x):
+                v[i] = xv if games[i].decision == seat else -xv
+        return v
+
+    @staticmethod
+    def _afford(st: dict, seat: int, cost) -> dict:
+        """``st`` with ``seat`` to move in its main phase, holding at least ``cost``."""
+        res = np.asarray(st[f"p{seat}_res"], np.int64)
+        return {**st, f"p{seat}_res": np.maximum(res, cost).astype(np.int32), "phase": D.P_MAIN, "cur": seat,
+                "decision": seat}  # fmt: skip
+
+    @staticmethod
+    def _trade_plan(res, cost, ratio) -> str:
+        """Bank or port trades that cover the missing cards from cards the build doesn't use ("" if none can)."""
+        res, cost, ratio = (np.asarray(x, np.int64) for x in (res, cost, ratio))
+        spare, steps = res - np.minimum(res, cost), {}
+        for r in np.flatnonzero(cost > res):
+            for _ in range(int(cost[r] - res[r])):
+                gives = [k for k in range(5) if k != r and spare[k] >= ratio[k]]
+                if not gives:
+                    return ""
+                k = max(gives, key=lambda k: spare[k] - ratio[k])
+                spare[k] -= ratio[k]
+                steps[(k, r)] = steps.get((k, r), 0) + 1
+        return ", ".join(f"{n * int(ratio[k])} {RES_NAME[k]} → {n} {RES_NAME[r]}" for (k, r), n in steps.items())
+
+    def _options(self, game: ColonistGame, codec, st: dict, cfg, seat: int, top: int = 3, search: bool = True,
+                 first: int = 100) -> list[dict]:  # fmt: skip
+        """Best spots for each kind of build for ``seat``, as if it had the cards now: its win chance after building
+        there (``win``, the builder still to move), the cards it's missing and how bank trades could cover them.
+        Candidates are ranked by the net, and the top ones re-scored by a short search (``search``). Each spot
+        gets a ghost index ``i`` from ``first`` on."""
+        out, n_ghost = [], first
+        res = np.asarray(st[f"p{seat}_res"], np.int64)
+        ratio = st[f"p{seat}_ratio"]
+        for kind, key, lo, hi in (("Settlement", "settlement", E.A_SETTLE, E.A_CITY),
+                                  ("City", "city", E.A_CITY, E.A_ROAD), ("Road", "road", E.A_ROAD, E.A_ROBBER),
+                                  ("Dev card", "dev card", E.A_BUYDEV, E.A_BUYDEV + 1)):  # fmt: skip
+            cost = np.array(COSTS[key])
             need = np.maximum(cost - res, 0)
-            st2 = {**st, f"p{me}_res": np.maximum(res, cost).astype(np.int32), "phase": D.P_MAIN, "cur": me,
-                   "decision": me}  # fmt: skip
+            row = {"kind": kind, "need": ", ".join(f"{int(n)} {RES_NAME[r]}" for r, n in enumerate(need) if n)}
+            if need.any():
+                row["trade"] = self._trade_plan(res, cost, ratio)
+            st2 = self._afford(st, seat, cost)
             g = E.Game(seed=0, config=cfg)
             g.set_state(st2)
-            acts = [a for a in np.flatnonzero(g.legal()) if lo <= a < hi]
-            row = {"kind": kind, "need": ", ".join(f"{int(n)} {RES_NAME[r]}" for r, n in enumerate(need) if n)}
-            if not acts and kind == "Settlement":
-                row.update(self._settle_targets(game, st2, cfg, me, top))
-                out.append(row)
+            acts = [int(a) for a in np.flatnonzero(g.legal()) if lo <= a < hi]
+            if kind == "Dev card":
+                if acts:
+                    codes, probs = g.chance_outcomes(E.A_BUYDEV)
+                    after = []
+                    for c in codes:
+                        h = g.clone()
+                        h.apply_outcome(E.A_BUYDEV, int(c))
+                        after.append(h)
+                    v = self._value(after, seat)
+                    win = _pct(float(probs @ v) / float(probs.sum()))
+                    row["best"] = [{"text": "Buy a development card", "win": win}]
+                    out.append(row)
                 continue
-            if not acts:
+            target = None
+            if not acts and kind == "Settlement":
+                target = self._settle_targets(st2, cfg, seat)
+                if not target:
+                    row["none"] = "no open spot within two roads"
+                    out.append(row)
+                    continue
+                games = [g, *(t[1] for t in target)]
+                acts = [E.A_SETTLE + t[0] for t in target]
+                row["target"] = True
+            elif not acts:
                 row["none"] = "no settlement to upgrade" if kind == "City" else "no road spot"
                 out.append(row)
                 continue
-            games = [g]
-            for a in acts:
-                h = g.clone()
-                h.apply(int(a))
-                games.append(h)
-            obs = np.stack([h.obs(me) for h in games]).astype(np.float32)
-            v = self.net(torch.from_numpy(obs))[1].float().numpy()
-            v = np.where([h.decision == me for h in games], v, -v)
-            order = np.argsort(-v[1:])[:top]
-            row["best"] = [{**self.describe(game, codec.encode(int(acts[i])), int(acts[i])), "win": _pct(v[i + 1]),
-                            "delta": _pct(v[i + 1]) - _pct(v[0])} for i in order]  # fmt: skip
+            else:
+                games = [g]
+                for a in acts:
+                    h = g.clone()
+                    h.apply(a)
+                    games.append(h)
+            v = self._value(games, seat)
+            order = list(np.argsort(-v[1:])[: top + 1])
+            if search and self.sims > 0:
+                sv = self._value([games[0], *(games[k + 1] for k in order)], seat, search=True)
+                v = v.copy()
+                v[0] = sv[0]
+                for k, x in zip(order, sv[1:]):
+                    v[k + 1] = x
+                order = sorted(order, key=lambda k: -v[k + 1])
+            row["best"] = []
+            for k in order[:top]:
+                a = acts[k]
+                b = {**self.describe(game, codec.encode(a), a), "win": _pct(v[k + 1]), "i": n_ghost}
+                if target:
+                    b["roads"] = target[k][2]
+                n_ghost += 1
+                row["best"].append(b)
             out.append(row)
         return out
 
-    @torch.no_grad()
-    def _settle_targets(self, game: ColonistGame, st: dict, cfg, me: int, top: int, reach: int = 2) -> dict:
-        """No settlement spot is open yet: the best empty spots within ``reach`` roads of your network, valued as if
-        the settlement were already there (``roads`` = roads still needed)."""
+    @staticmethod
+    def _settle_targets(st: dict, cfg, seat: int, reach: int = 2) -> list[tuple]:
+        """No settlement spot is open yet: [(corner, position with a settlement there, roads needed)] for the empty
+        spots within ``reach`` roads of ``seat``'s network."""
         T = D.topology()
         owner, roads = np.asarray(st["node_owner"]), np.asarray(st["edge_owner"])
         dist = np.full(E.NUM_NODES, 99)
         for e, (a, b) in enumerate(T.edge_nodes):
-            if roads[e] == me:
+            if roads[e] == seat:
                 dist[a] = dist[b] = 0
         for d in range(reach):
             for e, (a, b) in enumerate(T.edge_nodes):
                 if roads[e] >= 0:
                     continue
                 for x, y in ((a, b), (b, a)):
-                    if dist[x] == d and owner[x] in (-1, me) and dist[y] > d + 1:
+                    if dist[x] == d and owner[x] in (-1, seat) and dist[y] > d + 1:
                         dist[y] = d + 1
         spots = [n for n in range(E.NUM_NODES) if 1 <= dist[n] <= reach and owner[n] < 0
                  and all(owner[m] < 0 for e in T.node_edges[n] for m in T.edge_nodes[e])]  # fmt: skip
-        if not spots or int(st[f"p{me}_settlements_left"]) <= 0:
-            return {"none": "no open spot within two roads"}
-        games = []
-        for n in [None, *spots]:
+        if int(st[f"p{seat}_settlements_left"]) <= 0:
+            return []
+        out = []
+        for n in spots:
             s = {k: (v.copy() if isinstance(v, np.ndarray) else v) for k, v in st.items()}
-            if n is not None:
-                s["node_owner"][n], s["node_level"][n] = me, 1
-                s[f"p{me}_settlements_left"] -= 1
-                s[f"p{me}_n_settle"] += 1
-                s[f"p{me}_res"] = s[f"p{me}_res"] - np.array(COSTS["settlement"], np.int32)
-                s[f"p{me}_ratio"] = D.ratios(np.asarray(s["node_port"]), s["node_owner"], me)
+            s["node_owner"][n], s["node_level"][n] = seat, 1
+            s[f"p{seat}_settlements_left"] -= 1
+            s[f"p{seat}_n_settle"] += 1
+            s[f"p{seat}_res"] = s[f"p{seat}_res"] - np.array(COSTS["settlement"], np.int32)
+            s[f"p{seat}_ratio"] = D.ratios(np.asarray(s["node_port"]), s["node_owner"], seat)
             h = E.Game(seed=0, config=cfg)
             h.set_state(s)
-            games.append(h)
-        v = self.net(torch.from_numpy(np.stack([h.obs(me) for h in games]).astype(np.float32)))[1].float().numpy()
-        codec = D.ActionCodec(game.bmap)
-        best = []
-        for i in np.argsort(-v[1:])[:top]:
-            a = E.A_SETTLE + spots[i]
-            best.append({**self.describe(game, codec.encode(a), a), "win": _pct(v[i + 1]),
-                         "delta": _pct(v[i + 1]) - _pct(v[0]), "roads": int(dist[spots[i]])})  # fmt: skip
-        return {"best": best, "target": True}
+            out.append((n, h, int(dist[n])))
+        return out
 
     @torch.no_grad()
     def _roll_values(self, g: E.Game, roller: int) -> dict:

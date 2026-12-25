@@ -102,7 +102,9 @@ def create_app(model: str = DEFAULT_MODEL) -> FastAPI:
                         last["luck_error"] = str(e)
                 if game.ready:
                     try:
-                        last["svg"] = render(game, last.get("moves") or [], last.get("line"))
+                        extra = [(b["i"], b, col) for key, col in (("options", game.me), ("threats", game.opp))
+                                 for r in last.get(key) or [] for b in r.get("best", []) if "i" in b]  # fmt: skip
+                        last["svg"] = render(game, last.get("moves") or [], last.get("line"), extra)
                     except Exception as e:  # the panel still works without the map
                         last["svg_error"] = str(e)
                 if trace:

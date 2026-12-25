@@ -35,6 +35,7 @@
       .win{font-size:22px;font-weight:700}.mv{margin:4px 0;padding:5px 7px;border-radius:6px;background:#2a3040}
       .mv.top{background:#3b4a1f;border:1px solid #c6e26b}.pct{float:right;color:#bbb}
       .mv{cursor:pointer}.mv.sel{outline:2px solid #ffeb3b}
+      .opt{cursor:pointer;text-decoration:underline dotted}.opt.sel{outline:1px solid #ffeb3b}
       .opp{margin-top:6px;padding:5px 7px;border-radius:6px;background:#232837;font-size:12px}
       .res{display:flex;gap:4px;margin:3px 0}.res span{flex:1;text-align:center;border-radius:4px;padding:1px 0;color:#111;font-weight:600}
       .w{color:#ffcc80;font-size:11px;margin-top:4px}.n{color:#90a4ae;font-size:11px}.err{color:#ef9a9a}
@@ -115,15 +116,14 @@
     return h;
   }
 
-  function optionsHtml(opts) {
+  function optionsHtml(opts, title, tip, mine) {
     if (!opts || !opts.length) return "";
-    const sg = (x) => (x > 0 ? "+" : "") + x;
-    return `<div class="opp" title="Best spots if you had the cards now: win chance after building there, vs holding the cards (the net alone, no search)">` +
-      `<div>Build options</div>` + opts.map((o) => `<div class="n"><b>${o.kind}</b>` +
-        (o.need ? ` (need ${esc(o.need)})` : " (affordable)") + ": " +
+    const spot = (b) => `<span class="opt" data-i="${b.i}">${esc(b.text.replace(/^(Settlement|City|Road) (at |between )?/, ""))}</span> ` +
+      `${mine ? b.win : 100 - b.win}%${b.roads ? ` (${b.roads} road${b.roads > 1 ? "s" : ""})` : ""}${b.contested ? " ⚔" : ""}`;
+    return `<div class="opp" title="${tip}"><div>${title}</div>` + opts.map((o) => `<div class="n"><b>${o.kind}</b>` +
+        (o.need ? ` (need ${esc(o.need)}${o.trade ? `; or trade ${esc(o.trade)}` : ""})` : " (affordable)") + ": " +
         (o.none ? esc(o.none) : (o.target ? "not reachable yet; best targets: " : "") +
-          o.best.map((b) => `${esc(b.text.replace(/^(Settlement|City|Road) (at |between )?/, ""))} ${sg(b.delta)}` +
-            (b.roads ? ` (${b.roads} road${b.roads > 1 ? "s" : ""})` : "")).join(" · ")) +
+          o.best.map((b) => (b.i === undefined ? `${b.win}%` : spot(b))).join(" · ")) +
         "</div>").join("") + "</div>";
   }
 
@@ -167,7 +167,7 @@
   function ghost(i) {
     body.querySelectorAll("svg g.ghost").forEach((g) => { g.style.display = +g.dataset.i === i ? "" : "none"; });
     if (ov) ov.querySelectorAll("g.ghost").forEach((g) => { g.style.display = +g.dataset.i === i ? "" : "none"; });
-    body.querySelectorAll(".mv").forEach((r) => r.classList.toggle("sel", +r.dataset.i === sel));
+    body.querySelectorAll(".mv,.opt").forEach((r) => r.classList.toggle("sel", +r.dataset.i === sel));
   }
 
   function show(a) {
@@ -194,11 +194,13 @@
         `<b>${t.delta >= 0 ? "Accept" : "Decline"}</b>: ${t.accept}% if accepted vs ${t.decline}% now ` +
         `(${t.delta >= 0 ? "+" : ""}${t.delta})</div>`).join("") +
       (a.svg || "") +
-      optionsHtml(a.options) + oppHtml(a.opp) +
+      optionsHtml(a.options, "Build options", "Best spots if you had the cards now, with your win chance after building there (compare with your win chance above). Hover or click a spot to see it on the board.", true) +
+      optionsHtml(a.threats, "Their threats", "The opponent's best spots if they had the cards, with your win chance after they build there (net only). ⚔ = also one of your best spots.", false) +
+      oppHtml(a.opp) +
       (a.warnings || []).map((w) => `<div class="w">⚠ ${esc(w)}</div>`).join("") +
       (a.legal_mismatch || []).map((w) => `<div class="w">⚠ ${esc(w)}</div>`).join("") +
       (a.notes || []).map((w) => `<div class="n">${esc(w)}</div>`).join("");
-    body.querySelectorAll(".mv").forEach((r) => {
+    body.querySelectorAll(".mv,.opt").forEach((r) => {
       const i = +r.dataset.i;
       r.onclick = () => { sel = i; show(a); };
       r.onmouseenter = () => ghost(i);

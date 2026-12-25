@@ -117,7 +117,10 @@ def test_build_options_on_your_turn():
         if not a.get("options"):
             continue
         seen += 1
-        assert a["my_turn"] and [o["kind"] for o in a["options"]] == ["Settlement", "City", "Road"]
-        for o in a["options"]:
-            assert "none" in o or (1 <= len(o["best"]) <= 3 and all(isinstance(b["delta"], int) for b in o["best"]))
+        assert a["my_turn"] and [o["kind"] for o in a["options"]][:3] == ["Settlement", "City", "Road"]
+        assert [o["kind"] for o in a["threats"]] == ["Settlement", "City", "Road"]
+        for o in a["options"] + a["threats"]:
+            assert "none" in o or (1 <= len(o["best"]) <= 3 and all(0 <= b["win"] <= 100 for b in o["best"]))
+        ghosts = [b["i"] for o in a["options"] + a["threats"] for b in o.get("best", []) if "i" in b]
+        assert len(ghosts) == len(set(ghosts))
     assert seen > 10
