@@ -69,6 +69,19 @@ def test_match_against_bare_qatan(tmp_path):
     assert not {"desync", "fallback", "missing", "hand_fix", "bank_fix"} & set(r["bridge"])
 
 
+def test_qatan_plays_only_setup_moves(tmp_path):
+    torch.manual_seed(0)
+    model = str(tmp_path / "tiny.pt")
+    H.save(H.make(d=16, dg=32, hid=16, blocks=2), model)
+    out = str(tmp_path / "r.json")
+    M.main(["--model", model, "--a", "plain", "--a-settle2", "qatan:preset=bare,device=cpu", "--moves", "setup",
+            "--b", "plain", "--pairs", "1", "--threads", "1", "--out", out])  # fmt: skip
+    r = json.load(open(out))
+    assert r["a"] == "plain [setup: qatan:preset=bare,device=cpu]"
+    assert 0 < r["bridge"]["moves"] <= 8
+    assert not {"desync", "fallback", "missing", "hand_fix", "bank_fix"} & set(r["bridge"])
+
+
 def test_teacher_shards_train(tmp_path):
     from catan1v1.rl import qatanteach as QT
     from catan1v1.rl import teacher as T

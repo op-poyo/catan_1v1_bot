@@ -23,7 +23,7 @@ import numpy as np
 from ..external import qatan as Q
 from ..external.jvstokes import E
 from . import hexzero as H
-from .setupmatch import make
+from .setupmatch import MOVES, Settle2, make
 
 
 def side(kind: str, net, n: int, threads: int, seed: int = 0):
@@ -42,7 +42,9 @@ def paired_match(a, b, pairs: int, seed: int = 0, threads: int = 8, log=None, lo
     seeds = np.random.default_rng(seed).integers(1, 2**63, pairs, dtype=np.uint64)
     st = np.stack([E.encode_state(d) for d, _, _ in boards])
     env.set_states(np.arange(games), np.repeat(st, 2, 0), np.repeat(seeds, 2))
-    qs = [s for s in (a, b) if isinstance(s, Q.QatanSide)]
+    qs = [
+        p for s in (a, b) for p in (s, getattr(s, "main", None), getattr(s, "alt", None)) if isinstance(p, Q.QatanSide)
+    ]
     mirrors = [Q.Mirror(*boards[i // 2][1:], seed=seed + i) for i in range(games)] if qs else []
     for s in qs:
         s.mirrors = mirrors
@@ -105,7 +107,10 @@ def main(argv=None) -> None:
     ap = argparse.ArgumentParser(prog="python -m catan1v1.rl.qatanmatch")
     ap.add_argument("--model", required=True)
     ap.add_argument("--a", default="search:sims=256,settle2=plain")
+    ap.add_argument("--a-settle2", default="", help="who plays side a's --moves (any side kind, qatan included)")
     ap.add_argument("--b", default="qatan:preset=v53_fast")
+    ap.add_argument("--b-settle2", default="")
+    ap.add_argument("--moves", choices=sorted(MOVES), default="settle2")
     ap.add_argument("--pairs", type=int, default=100)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--threads", type=int, default=16)
@@ -114,10 +119,16 @@ def main(argv=None) -> None:
     a = ap.parse_args(argv)
     net = H.load(a.model).eval()
     n = 2 * a.pairs
-    sa, sb = side(a.a, net, n, a.threads, a.seed), side(a.b, net, n, a.threads, a.seed + 1)
+    sa, sb = (
+        Settle2(side(m, net, n, a.threads, a.seed + k), side(s, net, n, a.threads, a.seed + 2 + k), MOVES[a.moves])
+        if s
+        else side(m, net, n, a.threads, a.seed + k)
+        for k, (m, s) in enumerate(((a.a, a.a_settle2), (a.b, a.b_settle2)))
+    )
     r = paired_match(sa, sb, a.pairs, a.seed, a.threads, log=lambda s: print(s, flush=True), log_every=a.log_every)
-    r.update(a=a.a, b=a.b, model=a.model)
-    print(f"{a.a} vs {a.b}: {100 * r['rate']:.1f}% per pair ({100 * r['lo']:.1f}-{100 * r['hi']:.1f}, "
+    name = lambda m, s: m + (f" [{a.moves}: {s}]" if s else "")  # noqa: E731
+    r.update(a=name(a.a, a.a_settle2), b=name(a.b, a.b_settle2), model=a.model)
+    print(f"{r['a']} vs {r['b']}: {100 * r['rate']:.1f}% per pair ({100 * r['lo']:.1f}-{100 * r['hi']:.1f}, "
           f"{a.pairs} pairs) {r['pair_scores']} {r['secs']}s", flush=True)  # fmt: skip
     print(f"  seconds per move (a, b): {r['secs_per_move']}; bridge: {r['bridge']}", flush=True)
     if a.out:
