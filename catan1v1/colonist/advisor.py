@@ -190,10 +190,30 @@ class Advisor:
                 steps = [self.describe(game, codec.encode(a), a)["text"] for a in wl]
                 moves[0]["text"] = "Wins this turn: " + ", then ".join(steps)
         out["moves"] = moves
+        if st["phase"] == D.P_PRE_ROLL:
+            out["roll"] = self._roll_values(g, dec)
         out["legal_mismatch"] = self._check_legal(game, st, jm)
         out["trades"] = self._trades(game, st, cfg, dec)
         out["ok"] = True
         return out
+
+    @torch.no_grad()
+    def _roll_values(self, g: E.Game, roller: int) -> dict:
+        """The net's value (roller's view) after each dice total, and the totals' odds; keys are totals as text."""
+        codes, probs = g.chance_outcomes(E.A_ROLL)
+        vals, obs, rows = {}, [], []
+        for c in codes:
+            h = g.clone()
+            h.apply_outcome(E.A_ROLL, int(c))
+            if h.over:
+                vals[str(c)] = 1.0 if h.winner == roller else -1.0
+            else:
+                obs.append(h.obs(h.decision))
+                rows.append((str(c), 1.0 if h.decision == roller else -1.0))
+        if obs:
+            v = self.net(torch.from_numpy(np.stack(obs).astype(np.float32)))[1].float().numpy()
+            vals.update({c: s * float(x) for (c, s), x in zip(rows, v)})
+        return {"roller": roller, "v": vals, "p": {str(c): float(p) for c, p in zip(codes, probs)}}
 
     def _trades(self, game: ColonistGame, st: dict, cfg, dec: int) -> list[dict]:
         """Your win chance if each open player trade goes through, against now (the net's value of both

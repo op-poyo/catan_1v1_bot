@@ -90,3 +90,18 @@ def test_ledger_entry_effects(entry, me, opp):
     after = g.ledger()
     assert (after[g.me] - before[g.me] == me).all()
     assert (after[g.opp] - before[g.opp] == opp).all()
+
+
+def test_luck_report_counts_the_log():
+    from catan1v1.colonist.luck import Luck
+    from catan1v1.colonist.state import LOG_DISCARD, LOG_ROLL, _seq
+
+    luck, r, g = Luck(), None, None
+    for g in _replay():
+        r = luck.update(g, {})
+    log = [e.get("text") or {} for e in _seq(g.gs["gameLogState"])]
+    you, them = r["you"], r["them"]
+    assert you["rolls"] + them["rolls"] == sum(t.get("type") == LOG_ROLL for t in log)
+    discarded = sum(len(t["cardEnums"]) for t in log if t.get("type") == LOG_DISCARD)
+    assert sum(s["discard_own7"] + s["discard_their7"] for s in (you, them)) == discarded
+    assert you["expected"] > 0 and them["expected"] > 0 and r["dice_win"] == 0 and not r["partial"]

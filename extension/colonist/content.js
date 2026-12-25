@@ -115,6 +115,24 @@
     return h;
   }
 
+  function luckHtml(l, over) {
+    if (!l || !(l.you.rolls + l.them.rolls)) return "";
+    const sg = (x) => (x > 0 ? "+" : "") + x;
+    let h = `<div class="n" title="Dice: win-chance points gained from rolls vs an average roll (yours minus theirs). ` +
+      `Cards: cards produced minus the average for your buildings.">Luck: dice ${sg(l.dice_win)} pts · cards you ` +
+      `${sg(l.you.cards_luck)}, them ${sg(l.them.cards_luck)}</div>`;
+    if (!over) return h;
+    const rows = [["Rolls (7s)", (s) => `${s.rolls} (${s.sevens})`], ["Dice luck, win pts", (s) => sg(s.win)],
+      ["Cards: got / average", (s) => `${s.got} / ${s.expected}`], ["Blocked by robber: cards (rolls)", (s) => `${s.blocked} (${s.blocked_rolls})`],
+      ["Discarded on own 7s", (s) => s.discard_own7], ["Discarded on their 7s", (s) => s.discard_their7],
+      ["Cards stolen from", (s) => s.stolen], ["Robber blocks placed", (s) => s.blocks],
+      ["Robbed back next turn", (s) => s.quick_replies]];
+    h += `<div class="opp"><div>Luck report${l.partial ? " (counts from before the reload are partial)" : ""}</div>` +
+      `<table style="width:100%;font-size:11px"><tr><td></td><td>You</td><td>Them</td></tr>` +
+      rows.map(([k, f]) => `<tr><td>${k}</td><td>${f(l.you)}</td><td>${f(l.them)}</td></tr>`).join("") + "</table></div>";
+    return h;
+  }
+
   function place() {
     const c = document.getElementById("game-canvas");
     if (!ov) {
@@ -155,7 +173,7 @@
     const who = over ? "" : a.my_turn ? "Your move" : "Opponent to move (their likely move)";
     body.innerHTML =
       `<div>${a.win == null ? "" : `<span class="win">${a.win}%</span> win chance`}</div><div class="n">${who}</div>` +
-      reviewHtml(a.review, over) +
+      reviewHtml(a.review, over) + luckHtml(a.luck, over) +
       a.moves.map((m, i) => `<div class="mv${i === 0 ? " top" : ""}" data-i="${i}" title="click to show it on the map">` +
         `${esc(m.text)}<span class="pct">${m.p}%</span></div>`).join("") +
       (a.line && a.line.length && sel === 0 ? `<div class="n">Plan: ${a.line.map((m, i) => `${i + 1}. ${esc(m.text)}`).join(" · ")}</div>` : "") +

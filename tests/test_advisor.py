@@ -102,3 +102,13 @@ def test_main_line_through_a_seven_skips_the_discards(adv):
     adv._tiles_of_corner = lambda game, c: "x"
     line = adv._line(None, Codec(), [A.E.A_ROLL, A.E.A_DISCARD, A.E.A_DISCARD + 4, A.E.A_CITY])
     assert [d["action"] for d in line] == [A.E.A_ROLL, A.E.A_CITY]
+
+
+def test_roll_values_cover_every_total(adv):
+    g = A.E.Game(seed=3, config=A.E.Config(auto_forced=0))
+    rng = np.random.default_rng(3)
+    while not g.legal()[A.E.A_ROLL]:
+        g.apply(int(rng.choice(g.legal_actions())))
+    r = adv._roll_values(g, g.decision)
+    assert set(r["v"]) == set(r["p"]) == {str(t) for t in range(2, 13)}
+    assert abs(sum(r["p"].values()) - 1) < 1e-9 and all(-1 <= v <= 1 for v in r["v"].values())
