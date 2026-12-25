@@ -125,8 +125,7 @@ def ports_of(node_port: np.ndarray) -> np.ndarray:
 class Arena:
     """``n`` jvstokes-refereed games; our side observes them through slots ``base..base+n-1`` of our C pool."""
 
-    def __init__(self, n: int, seed: int = 0, threads: int = 4, base: int = ARENA_BASE, rules=None,
-                 priv: bool = False):
+    def __init__(self, n: int, seed: int = 0, threads: int = 4, base: int = ARENA_BASE, rules=None, priv: bool = False):
         from ..rl import gpu
 
         self.n = n

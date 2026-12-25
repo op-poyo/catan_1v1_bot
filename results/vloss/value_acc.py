@@ -24,5 +24,7 @@ for m in sys.argv[1:]:
     p, y = np.clip((v + 1) / 2, 1e-4, 1 - 1e-4), (z + 1) / 2
     ll = -(y * np.log(p) + (1 - y) * np.log(1 - p))
     per = " ".join(f"ph{k}:{ll[phase == k].mean():.4f}" for k in np.unique(phase))
-    print(f"{m}: logloss {ll.mean():.4f} | se {((v - z) ** 2).mean():.4f} | se_vs_search {((v - root) ** 2).mean():.4f}"
-          f" | sign-acc {(np.sign(v) == np.sign(z))[z != 0].mean():.4f} | n {len(v)} | {per}")
+    print(
+        f"{m}: logloss {ll.mean():.4f} | se {((v - z) ** 2).mean():.4f} | se_vs_search {((v - root) ** 2).mean():.4f}"
+        f" | sign-acc {(np.sign(v) == np.sign(z))[z != 0].mean():.4f} | n {len(v)} | {per}"
+    )

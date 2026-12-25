@@ -15,6 +15,7 @@ def _signature(gs: dict) -> tuple:
         for part in ("tileCornerStates", "tileEdgeStates")
         for k, v in sorted((ms.get(part) or {}).items())
     )
+
     def n(p: dict, k: str) -> int:
         return len((p.get(k) or {}).get("cards") or [])
 
