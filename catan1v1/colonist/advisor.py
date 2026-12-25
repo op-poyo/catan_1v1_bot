@@ -98,11 +98,13 @@ class Advisor:
 
         if self._pool is None:
             self._ev = _Evaluator(self.net)
-            self._pool = S.SearchPool(1, S.SearchConfig(sims=self.sims, threads=1, obs_version=OBS_VERSION))
+            self._pool = S.SearchPool(
+                1, S.SearchConfig(sims=self.sims, threads=1, gumbel_scale=0.0, obs_version=OBS_VERSION)
+            )
         pool = self._pool
         sims = sims or self.sims
         if pool.config.sims != sims:
-            pool.configure(S.SearchConfig(sims=sims, threads=1, obs_version=OBS_VERSION))
+            pool.configure(S.SearchConfig(sims=sims, threads=1, gumbel_scale=0.0, obs_version=OBS_VERSION))
         pool.set_vp_belief(0, vp_belief)
         pool.set_root(0, g, player)
         pool.run(self._ev)
@@ -113,7 +115,7 @@ class Advisor:
         return {
             "p": r["policy"].astype(np.float64),
             "v": float(st["root_search_value"]),
-            "line": main_line(best, player, int(r["action"])) if best is not None else [],
+            "line": main_line(best, player, int(np.argmax(r["policy"]))) if best is not None else [],
             "sims": int(st["sims"]),
         }
 
