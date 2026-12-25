@@ -105,3 +105,19 @@ def test_luck_report_counts_the_log():
     discarded = sum(len(t["cardEnums"]) for t in log if t.get("type") == LOG_DISCARD)
     assert sum(s["discard_own7"] + s["discard_their7"] for s in (you, them)) == discarded
     assert you["expected"] > 0 and them["expected"] > 0 and r["dice_win"] == 0 and not r["partial"]
+
+
+def test_build_options_on_your_turn():
+    from catan1v1.colonist.advisor import Advisor
+
+    adv, seen = Advisor(), 0
+    adv.sims = 0
+    for g in _replay():
+        a = adv.advise(g)
+        if not a.get("options"):
+            continue
+        seen += 1
+        assert a["my_turn"] and [o["kind"] for o in a["options"]] == ["Settlement", "City", "Road"]
+        for o in a["options"]:
+            assert "none" in o or (1 <= len(o["best"]) <= 3 and all(isinstance(b["delta"], int) for b in o["best"]))
+    assert seen > 10

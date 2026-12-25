@@ -115,6 +115,18 @@
     return h;
   }
 
+  function optionsHtml(opts) {
+    if (!opts || !opts.length) return "";
+    const sg = (x) => (x > 0 ? "+" : "") + x;
+    return `<div class="opp" title="Best spots if you had the cards now: win chance after building there, vs holding the cards (the net alone, no search)">` +
+      `<div>Build options</div>` + opts.map((o) => `<div class="n"><b>${o.kind}</b>` +
+        (o.need ? ` (need ${esc(o.need)})` : " (affordable)") + ": " +
+        (o.none ? esc(o.none) : (o.target ? "not reachable yet; best targets: " : "") +
+          o.best.map((b) => `${esc(b.text.replace(/^(Settlement|City|Road) (at |between )?/, ""))} ${sg(b.delta)}` +
+            (b.roads ? ` (${b.roads} road${b.roads > 1 ? "s" : ""})` : "")).join(" · ")) +
+        "</div>").join("") + "</div>";
+  }
+
   function luckHtml(l, over) {
     if (!l || !(l.you.rolls + l.them.rolls)) return "";
     const sg = (x) => (x > 0 ? "+" : "") + x;
@@ -182,7 +194,7 @@
         `<b>${t.delta >= 0 ? "Accept" : "Decline"}</b>: ${t.accept}% if accepted vs ${t.decline}% now ` +
         `(${t.delta >= 0 ? "+" : ""}${t.delta})</div>`).join("") +
       (a.svg || "") +
-      oppHtml(a.opp) +
+      optionsHtml(a.options) + oppHtml(a.opp) +
       (a.warnings || []).map((w) => `<div class="w">⚠ ${esc(w)}</div>`).join("") +
       (a.legal_mismatch || []).map((w) => `<div class="w">⚠ ${esc(w)}</div>`).join("") +
       (a.notes || []).map((w) => `<div class="n">${esc(w)}</div>`).join("");
