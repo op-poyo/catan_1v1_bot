@@ -1,7 +1,9 @@
 import pytest
 
-from catan1v1.colonist import advisor as A
-from catan1v1.rl import hexzero as H
+pytest.importorskip("torch")
+pytest.importorskip("catan1v1.external.jvstokes")
+from catan1v1.colonist import advisor as A  # noqa: E402
+from catan1v1.rl import hexzero as H  # noqa: E402
 
 
 @pytest.fixture

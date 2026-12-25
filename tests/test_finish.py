@@ -1,5 +1,8 @@
-from catan1v1.bots import finish as F
-from catan1v1.external.jvstokes import E
+import pytest
+
+pytest.importorskip("catan1v1.external.jvstokes")
+from catan1v1.bots import finish as F  # noqa: E402
+from catan1v1.external.jvstokes import E  # noqa: E402
 
 
 def test_win_lines_win_and_never_roll_or_buy():

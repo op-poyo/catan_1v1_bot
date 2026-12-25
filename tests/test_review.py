@@ -2,7 +2,8 @@ import json
 
 import numpy as np
 import pytest
-import torch
+
+torch = pytest.importorskip("torch")
 
 pytest.importorskip("catan1v1.external.jv_torch")
 from catan1v1.rl import hexzero as H  # noqa: E402

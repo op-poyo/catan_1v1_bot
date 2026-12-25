@@ -5,7 +5,8 @@ import os
 import numpy as np
 import pytest
 
-from catan1v1.colonist.state import C2J, ColonistGame
+pytest.importorskip("catan1v1.external.jvstokes")
+from catan1v1.colonist.state import C2J, ColonistGame  # noqa: E402
 
 FIXTURE = os.path.join(os.path.dirname(__file__), "data", "colonist_hidden_bank.json.gz")
 

@@ -3,6 +3,7 @@ from pathlib import Path
 import pytest
 
 pytest.importorskip("fastapi")
+pytest.importorskip("catan1v1.external.jvstokes")
 from catan1v1.colonist.state import D  # noqa: E402
 
 FIXTURE = Path(D.__file__).resolve().parents[1] / "tests" / "fixtures" / "dcog_synthetic_match.json.gz"

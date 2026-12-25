@@ -3,7 +3,8 @@ from collections import Counter
 
 import numpy as np
 import pytest
-import torch
+
+torch = pytest.importorskip("torch")
 
 pytest.importorskip("catan1v1.external.jv_torch")
 Q = pytest.importorskip("catan1v1.external.qatan")

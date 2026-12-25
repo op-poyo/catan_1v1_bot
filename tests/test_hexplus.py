@@ -1,6 +1,7 @@
 import numpy as np
 import pytest
-import torch
+
+torch = pytest.importorskip("torch")
 
 pytest.importorskip("catan1v1.external.jv_torch")
 from catan1v1.external.jvstokes import E  # noqa: E402
