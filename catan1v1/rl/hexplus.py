@@ -15,8 +15,8 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
+from ..core import engine as E
 from ..external.jv_torch import NE, NN, HexNet, _mix
-from ..external.jvstokes import E
 
 VP_BINS = 31
 N_DEV = len(E.DEV_CARDS)

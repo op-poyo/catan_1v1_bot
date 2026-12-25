@@ -7,3 +7,5 @@ __pycache__/
 build/
 dist/
 *.so
+catan1v1/core/_core.so
+catan1v1/core/_core.dll

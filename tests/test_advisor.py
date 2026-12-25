@@ -1,3 +1,4 @@
+import numpy as np
 import pytest
 
 pytest.importorskip("torch")
@@ -19,8 +20,12 @@ def test_loads_attention_net_and_searches_with_adaptive_budget(adv):
         assert [adv.budget(x) for x in (0.3, 0.7, 0.995, 0.9999)] == [128, 64, 16, 8]
     assert adv.budget(0.9999, key=True) == 64 * A.KEY_SIMS
     g = A.E.Game(seed=1)
-    for _ in range(80):
-        g.apply(g.bot_action(1))
+    rng = np.random.default_rng(1)
+    for k in range(400):
+        if k >= 80 and len(g.legal_actions()) > 1:
+            break
+        g.apply(int(rng.choice(g.legal_actions())))
+    assert not g.over
     r = adv._search(g, g.decision, None, 16)
     assert r["sims"] == 16 and adv._search(g, g.decision)["sims"] == 64
 

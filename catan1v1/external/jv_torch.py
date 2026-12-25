@@ -13,7 +13,7 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
-from .jvstokes import E
+from ..core import engine as E
 
 D = E.OBS_V2
 NN, NE, NT = D.num_nodes, D.num_edges, D.num_tiles

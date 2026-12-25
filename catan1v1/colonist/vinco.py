@@ -2,21 +2,21 @@
 
 The extension copies the page's own ``/api/games/...`` responses to the local helper; nothing is ever sent to
 VINCO. jvstokes's ``dcog.Adapter`` tracks the match (board mapping, hidden hand, balanced dice) into an engine state.
+It needs a jvstokes-catan checkout, so VINCO support isn't part of the Windows build.
 """
 
 from __future__ import annotations
 
 import numpy as np
 
-from ..external.jvstokes import E
-from .state import D
+from ..core import engine as E
 
 RES = ("brick", "lumber", "wool", "grain", "ore")
 
 
 class VincoGame:
     def __init__(self):
-        self.adapter: D.Adapter | None = None
+        self.adapter = None
 
     def feed(self, match: dict) -> bool:
         """Track one match response; a new match id starts over. Returns whether the view changed."""
@@ -24,7 +24,11 @@ class VincoGame:
             return False
         mid = match.get("id")
         if self.adapter is None or (mid is not None and mid != self.adapter.tracker.match_id):
-            self.adapter = D.Adapter()
+            from catan.dcog import Adapter
+
+            from ..external.jvstokes import E as _  # noqa: F401  (puts jvstokes-catan on sys.path)
+
+            self.adapter = Adapter()
         before = self.adapter.view and self.adapter.view.get("revision")
         self.adapter.observe(match)
         view = self.adapter.view

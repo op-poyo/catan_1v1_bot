@@ -1,4 +1,4 @@
-"""Entry point for the one-file Colonist advisor build (PyInstaller): helper, model and jvstokes engine bundled."""
+"""Entry point for the one-file Colonist advisor build (PyInstaller): helper, model and our engine bundled."""
 
 from __future__ import annotations
 
@@ -7,9 +7,6 @@ import sys
 
 if getattr(sys, "frozen", False):
     root = sys._MEIPASS  # type: ignore[attr-defined]
-    os.environ.setdefault("JVSTOKES_DIR", os.path.join(root, "jvstokes-catan"))
-    lib = "catan.dll" if os.name == "nt" else "libcatan.so"
-    os.environ.setdefault("CATAN_LIB", os.path.join(root, "jvstokes-catan", "engine", lib))
     model = os.path.join(root, "models", "net_a.pt")
 else:
     model = os.path.join(os.path.dirname(__file__), "..", "models", "net_a.pt")
@@ -20,7 +17,7 @@ def selftest() -> None:
     import torch
 
     from catan1v1.colonist.advisor import Advisor
-    from catan1v1.external.jvstokes import E
+    from catan1v1.core import engine as E
 
     adv = Advisor(model)
     g = E.Game(seed=0)

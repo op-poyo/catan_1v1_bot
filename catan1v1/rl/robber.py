@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 
-from ..external.jvstokes import E
+from ..core import engine as E
 
 
 def _offset(name: str) -> int:

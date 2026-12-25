@@ -8,7 +8,7 @@ import numpy as np
 import torch
 
 from ..bots.finish import win_line
-from ..external.jvstokes import E
+from ..core import engine as E
 from ..rl.hexplus import HexPlus
 from ..rl.robber import drop_dominated_robber
 from .state import C2J, RES_NAME, TILE_NAME, ColonistGame, D, Info, Unsupported
@@ -94,7 +94,7 @@ class Advisor:
 
     def _search(self, g: E.Game, player: int, vp_belief=None, sims: int | None = None) -> dict:
         """jvstokes's search with our net: visit shares, searched value and the main line for ``player``."""
-        from catan import search as S
+        from ..core import search as S
 
         if self._pool is None:
             self._ev = _Evaluator(self.net)
@@ -276,7 +276,7 @@ class Advisor:
     @staticmethod
     def _vp_belief(game: ColonistGame, g: E.Game):
         """Odds of how many of the opponent's hidden dev cards are VP cards, from how long each went unplayed."""
-        from catan import vp_belief as B
+        from ..core import belief as B
 
         return B.game_belief(g, game.seat(game.me), B.card_ages(game.opp_dev_events))
 

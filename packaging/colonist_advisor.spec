@@ -1,20 +1,16 @@
 # PyInstaller spec for the one-file Colonist advisor. Build from the repo root:
-#   JVSTOKES_DIR=../jvstokes-catan pyinstaller packaging/colonist_advisor.spec
-# Needs jvstokes-catan's engine built first (engine/catan.dll on Windows, engine/libcatan.so elsewhere).
+#   pyinstaller packaging/colonist_advisor.spec
+# Needs our engine built first: python -c "from catan1v1.core import engine" (or engine.build()).
 import os
 import sys
 
 from PyInstaller.utils.hooks import collect_submodules
 
-jv = os.path.abspath(os.environ.get("JVSTOKES_DIR", os.path.join("..", "jvstokes-catan")))
-lib = "catan.dll" if sys.platform == "win32" else "libcatan.so"
+lib = "_core.dll" if sys.platform == "win32" else "_core.so"
 datas = [
     (os.path.join(SPECPATH, "..", "models", "net_a.pt"), "models"),
-    (os.path.join(jv, "engine", lib), "jvstokes-catan/engine"),
-    (os.path.join(jv, "LICENSE"), "jvstokes-catan"),
+    (os.path.join(SPECPATH, "..", "catan1v1", "core", lib), "catan1v1/core"),
 ]
-for f in ("__init__.py", "engine.py", "dcog.py", "vp_belief.py", "search.py"):
-    datas.append((os.path.join(jv, "catan", f), "jvstokes-catan/catan"))
 
 a = Analysis(
     [os.path.join(SPECPATH, "colonist_advisor.py")],

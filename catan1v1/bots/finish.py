@@ -7,9 +7,11 @@ buying a dev card, Monopoly (it depends on the opponent's hidden hand) and endin
 
 from __future__ import annotations
 
+import sys
+
 import numpy as np
 
-from ..external.jvstokes import E
+from ..core import engine as E
 
 PRE_ROLL, MAIN, ROBBER, FREE_ROAD = (E.PHASES.index(p) for p in ("pre_roll", "main", "robber", "free_road"))
 _SKIP = np.zeros(E.NUM_ACTIONS, bool)
@@ -40,9 +42,7 @@ _KEY = [
 
 
 def _flat(g: E.Game) -> np.ndarray:
-    arr = np.empty(E.STATE_SIZE, np.int32)
-    E.lib.game_get_state(g._h, arr.ctypes.data_as(E._i32p))
-    return arr
+    return g.flat() if hasattr(g, "flat") else np.asarray(sys.modules[type(g).__module__].encode_state(g.state()))
 
 
 def _hopeless(s: np.ndarray, me: int, need: int) -> bool:
@@ -107,8 +107,9 @@ def first_moves(env, idx: np.ndarray, max_nodes: int = 20000) -> np.ndarray:
     for j in range(len(idx)):
         if st[j, ph] not in (PRE_ROLL, MAIN, ROBBER, FREE_ROAD) or _hopeless(st[j], int(st[j, cur]), 1):
             continue
-        g = E.Game(config=env.config)
-        E.lib.game_set_state(g._h, np.ascontiguousarray(st[j]).ctypes.data_as(E._i32p))
+        eng = sys.modules[type(env).__module__]  # our engine or jvstokes's (same state layout)
+        g = eng.Game(config=env.config)
+        g.set_state(eng.decode_state(st[j]))
         line = win_line(g, max_nodes)
         if line:
             out[j] = line[0]

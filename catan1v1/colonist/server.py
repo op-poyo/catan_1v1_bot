@@ -23,7 +23,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .advisor import DEFAULT_MODEL, Advisor
 from .review import Review
-from .state import ColonistGame, D
+from .state import ColonistGame
 from .svg import render
 from .vinco import VincoGame
 from .wire import game_message
@@ -125,7 +125,7 @@ def create_app(model: str = DEFAULT_MODEL) -> FastAPI:
             for m in body.get("matches", []):
                 try:
                     changed |= vinco.feed(m)
-                except D.DcogError as e:
+                except RuntimeError as e:  # the VINCO tracker's errors
                     vlast.clear()
                     vlast.update(ok=False, error=f"could not follow the game: {e}")
                     return vlast

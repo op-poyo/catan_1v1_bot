@@ -8,17 +8,13 @@ Resource enums: Colonist 1 lumber, 2 brick, 3 wool, 4 grain, 5 ore; jvstokes bri
 from __future__ import annotations
 
 import copy
-import importlib
 import math
 from math import comb
 
 import numpy as np
 
-from ..external.jvstokes import E  # noqa: F401  (puts jvstokes-catan on sys.path)
+from . import board as D
 
-dcog = importlib.import_module("catan.dcog")
-
-D = dcog
 FULL, DIFF, LEGAL_CORNERS, LEGAL_EDGES, LEGAL_TILES = 4, 91, 30, 31, 33
 # Colonist actionState values
 A_ROBBER = (24, 25)
@@ -397,8 +393,8 @@ class ColonistGame:
             "deck_left": max(0, int(pool.sum()) - h),
         }
 
-    def dice(self) -> dcog.BalancedDice:
-        bd = dcog.BalancedDice()
+    def dice(self) -> D.BalancedDice:
+        bd = D.BalancedDice()
         for e in _seq(self.gs.get("gameLogState") or {}):
             t = e.get("text") or {}
             if t.get("type") == LOG_ROLL:
@@ -417,7 +413,7 @@ class ColonistGame:
         if self.bmap is None:
             self.bmap = D.map_board(b)
         bm = self.bmap
-        st = D._template()
+        st = D.template()
         st["tile_res"], st["tile_num"] = bm.tiles(b)
         st["node_port"] = bm.node_ports(b)
         owner, level, roads = bm.pieces(b, self.seat)
@@ -483,7 +479,7 @@ class ColonistGame:
             st[f"p{q}_settlements_left"] = 5 - ns
             st[f"p{q}_cities_left"] = 4 - nc
             st[f"p{q}_roads_left"] = 15 - int((roads == q).sum())
-            st[f"p{q}_ratio"] = D._ratios(st["node_port"], owner, q)
+            st[f"p{q}_ratio"] = D.ratios(st["node_port"], owner, q)
             st[f"p{q}_n_settle"] = ns
             st[f"p{q}_n_city"] = nc
         bank = 19 - hands[self.me] - hands[self.opp]
@@ -493,7 +489,7 @@ class ColonistGame:
         st["setup_step"] = min(nroads, 4) if phase in (D.P_SETUP_SETTLE, D.P_SETUP_ROAD) else 4
         st["last_settle"] = -1
         if phase == D.P_SETUP_ROAD:
-            T = D.engine_topology()
+            T = D.topology()
             lone = [
                 int(n) for n in np.flatnonzero(owner == cur) if not any(roads[e] == cur for e in T.node_edges[int(n)])
             ]
@@ -516,7 +512,7 @@ class ColonistGame:
         st["nactions"] = 0
         st.update(self.dice().fields())
         notes.append("same-turn bank-trade limits aren't tracked yet")
-        g = D._scratch_game()
+        g = D.scratch_game()
         g.set_state(st)
         for q in (0, 1):
             st[f"p{q}_road_len"] = g.longest_road(q)
