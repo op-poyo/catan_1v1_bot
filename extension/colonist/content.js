@@ -3,7 +3,9 @@
   let queue = [], matches = [];
   const vinco = location.hostname === "catan.dcog.com";
   let busy = false;
-  let panel, body, hidden = false;
+  let panel, body, hidden = false, side, sideHost;
+  // Collapsed sections of the side panel (plan, build options, threats), kept between games.
+  const fold = JSON.parse(localStorage.getItem("catanAdvisorFold") || "{}");
   let sel = 0, selKey = "", shownId = 0, pending = false, lastA = null, toggleHide, toggleBoard;
   const LEVELS = [["fast", 50], ["normal", 200], ["strong", 800]];
   let sims = +localStorage.getItem("catanAdvisorSims") || 200, simsSent = 0;
@@ -31,6 +33,7 @@
       .prog{height:4px;background:#2a3040;border-radius:2px;margin:4px 0;overflow:hidden}
       .prog i{display:block;height:100%;width:0;background:#c6e26b;transition:width .2s}
       .h{display:flex;justify-content:space-between;align-items:center;padding:7px 10px;cursor:move;font-weight:600}
+      .st{cursor:pointer;font-weight:600;margin-top:6px}.st:hover{color:#c6e26b}
       .h button{background:none;border:0;color:#aaa;cursor:pointer;font-size:14px}
       .b{padding:0 10px 10px}
       .win{font-size:22px;font-weight:700}.mv{margin:4px 0;padding:5px 7px;border-radius:6px;background:#2a3040}
@@ -50,7 +53,11 @@
     panel = root.querySelector(".p");
     body = root.querySelector(".b");
     const lv = root.querySelector(".lv");
-    toggleHide = () => { hidden = !hidden; body.style.display = lv.style.display = hidden ? "none" : ""; place(); };
+    toggleHide = () => {
+      hidden = !hidden; body.style.display = lv.style.display = hidden ? "none" : "";
+      if (sideHost) sideHost.style.display = hidden || !side.innerHTML && !fold.side ? "none" : "";
+      place();
+    };
     root.querySelector("button").onclick = toggleHide;
     const mark = () => lv.querySelectorAll("button").forEach((b) =>
       b.classList.toggle("on", b.dataset.b ? onBoard : +b.dataset.s === sims));
@@ -60,15 +67,38 @@
     toggleBoard = () => { onBoard = !onBoard; localStorage.setItem("catanAdvisorBoard", onBoard ? "1" : "0"); mark(); place(); };
     lv.querySelector("button[data-b]").onclick = toggleBoard;
     mark();
-    const head = root.querySelector(".h");
+    drag(host, root.querySelector(".h"));
+    document.documentElement.appendChild(host);
+    // The side panel: our plan, build options and their threats, each section foldable.
+    sideHost = document.createElement("div");
+    sideHost.style.cssText = "position:fixed;top:12px;right:304px;z-index:2147483647;display:none";
+    const sroot = sideHost.attachShadow({ mode: "open" });
+    sroot.innerHTML = root.querySelector("style").outerHTML +
+      `<div class="p"><div class="h"><span>Plan &amp; threats</span><button title="fold">–</button></div><div class="b"></div></div>`;
+    side = sroot.querySelector(".b");
+    sroot.querySelector("button").onclick = () => fold_("side");
+    drag(sideHost, sroot.querySelector(".h"));
+    document.documentElement.appendChild(sideHost);
+  }
+
+  function drag(host, head) {
     head.onmousedown = (e) => {
+      if (e.target.tagName === "BUTTON") return;
       const r = host.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
       const mv = (m) => { host.style.left = m.clientX - dx + "px"; host.style.top = m.clientY - dy + "px"; host.style.right = "auto"; };
       const up = () => { removeEventListener("mousemove", mv); removeEventListener("mouseup", up); };
       addEventListener("mousemove", mv); addEventListener("mouseup", up);
     };
-    document.documentElement.appendChild(host);
   }
+
+  function fold_(k) {
+    fold[k] = !fold[k];
+    localStorage.setItem("catanAdvisorFold", JSON.stringify(fold));
+    if (lastA) show(lastA);
+  }
+
+  const sec = (k, title, tip, html) => !html ? "" :
+    `<div class="st" data-k="${k}" title="${tip}">${fold[k] ? "▸" : "▾"} ${title}</div>${fold[k] ? "" : html}`;
 
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
@@ -125,7 +155,7 @@
     if (!opts || !opts.length) return "";
     const spot = (b) => `<span class="opt" data-i="${b.i}">${esc(b.text.replace(/^(Settlement|City|Road) (at |between )?/, ""))}</span> ` +
       `${mine ? b.win : 100 - b.win}%${b.roads ? ` (${b.roads} road${b.roads > 1 ? "s" : ""})` : ""}${b.contested ? " ⚔" : ""}`;
-    return `<div class="opp" title="${tip}"><div>${title}</div>` + opts.map((o) => `<div class="n"><b>${o.kind}</b>` +
+    return `<div class="opp"${tip ? ` title="${tip}"` : ""}>${title ? `<div>${title}</div>` : ""}` + opts.map((o) => `<div class="n"><b>${o.kind}</b>` +
         (o.need ? ` (need ${esc(o.need)}${o.trade ? `; or trade ${esc(o.trade)}` : ""})` : " (affordable)") + ": " +
         (o.none ? esc(o.none) : (o.target ? "not reachable yet; best targets: " : "") +
           o.best.map((b) => (b.i === undefined ? `${b.win}%` : spot(b))).join(" · ")) +
@@ -172,7 +202,8 @@
   function ghost(i) {
     body.querySelectorAll("svg g.ghost").forEach((g) => { g.style.display = +g.dataset.i === i ? "" : "none"; });
     if (ov) ov.querySelectorAll("g.ghost").forEach((g) => { g.style.display = +g.dataset.i === i ? "" : "none"; });
-    body.querySelectorAll(".mv,.opt").forEach((r) => r.classList.toggle("sel", +r.dataset.i === sel));
+    [...body.querySelectorAll(".mv"), ...(side ? side.querySelectorAll(".opt") : [])]
+      .forEach((r) => r.classList.toggle("sel", +r.dataset.i === sel));
   }
 
   // The search's progress on the net's instant answer (``pending``), updated in place between answers.
@@ -188,6 +219,7 @@
     lastA = a; shownId = (a && a.id) || 0; pending = !!(a && a.pending);
     if (!a || !a.ok) {
       if (ov) ov.innerHTML = "";
+      if (sideHost) sideHost.style.display = "none";
       body.innerHTML = `<div class="err">${esc((a && a.error) || "no data")}</div>` +
         ((a && a.warnings) || []).map((w) => `<div class="w">⚠ ${esc(w)}</div>`).join("") + (a && a.svg ? a.svg : "") +
         oppHtml(a && a.opp);
@@ -203,27 +235,37 @@
         a.ready ? `<div class="n">Searched ahead while you waited</div>` : "") +
       reviewHtml(a.review, over) + luckHtml(a.luck, over) +
       a.moves.map((m, i) => `<div class="mv${i === 0 ? " top" : ""}" data-i="${i}" title="click to show it on the map">` +
-        `${esc(m.text)}<span class="pct">${m.p}%</span></div>`).join("") +
-      (a.line && a.line.length && sel === 0 ? `<div class="n">Plan: ${a.line.map((m, i) => `${i + 1}. ${esc(m.text)}`).join(" · ")}</div>` : "") +
+        `${esc(m.text)}<span class="pct">${m.p}%</span>` +
+        ((m.line || []).slice(1).some((x) => x.kind === "build_settlement") ? `<div class="n">pairs with ` +
+          m.line.slice(1).filter((x) => x.kind === "build_settlement").map((x) => esc(x.text.replace(/^Settlement at /, ""))).join(" · ") +
+          `</div>` : "") +
+        `</div>`).join("") +
       (a.trades || []).map((t) => t.error ? `<div class="n">${esc(t.text)} (${esc(t.error)})</div>` :
         `<div class="opp" style="border:1px solid ${t.delta >= 0 ? "#c6e26b" : "#ef9a9a"}">${esc(t.text)}<br>` +
         `<b>${t.delta >= 0 ? "Accept" : "Decline"}</b>: ${t.accept}% if accepted vs ${t.decline}% now ` +
         `(${t.delta >= 0 ? "+" : ""}${t.delta})</div>`).join("") +
       (a.svg || "") +
-      optionsHtml(a.options, "Build options", "Best spots if you had the cards now, with your win chance after building there (compare with your win chance above). Hover or click a spot to see it on the board.", true) +
-      optionsHtml(a.threats, "Their threats", "The opponent's best spots if they had the cards, with your win chance after they build there (net only). ⚔ = also one of your best spots.", false) +
       oppHtml(a.opp) +
       (a.warnings || []).map((w) => `<div class="w">⚠ ${esc(w)}</div>`).join("") +
       (a.legal_mismatch || []).map((w) => `<div class="w">⚠ ${esc(w)}</div>`).join("") +
       (a.notes || []).map((w) => `<div class="n">${esc(w)}</div>`).join("");
-    body.querySelectorAll(".mv,.opt").forEach((r) => {
+    const plan = a.line && a.line.length ? a.line.map((m, i) => `${i + 1}. ${esc(m.text)}`).join(" · ") : "";
+    side.innerHTML = fold.side ? "" :
+      sec("plan", "Our plan", "The builds the search expects you to make with its top move", plan && `<div class="n">${plan}</div>`) +
+      sec("options", "Build options", "Best spots if you had the cards now, with your win chance after building there (compare with your win chance above). Hover or click a spot to see it on the board.", optionsHtml(a.options, "", "", true)) +
+      sec("threats", "Their threats", "The opponent's best spots if they had the cards, with your win chance after they build there (net only). ⚔ = also one of your best spots.", optionsHtml(a.threats, "", "", false));
+    sideHost.style.display = !hidden && (side.innerHTML || fold.side) ? "" : "none";
+    side.querySelectorAll(".st").forEach((t) => { t.onclick = () => fold_(t.dataset.k); });
+    [...body.querySelectorAll(".mv"), ...side.querySelectorAll(".opt")].forEach((r) => {
       const i = +r.dataset.i;
       r.onclick = () => { sel = i; show(a); };
       r.onmouseenter = () => ghost(i);
       r.onmouseleave = () => ghost(sel);
     });
     place();
-    ov.innerHTML = vinco ? "" : [...body.querySelectorAll("svg g.ghost")].map((g) => g.outerHTML).join("");
+    // On the real board the ghosts sit over busy art, so they are drawn nearly solid (the mini-map keeps them see-through).
+    ov.innerHTML = vinco ? "" : "<style>g.ghost [opacity]{opacity:.95}</style>" +
+      [...body.querySelectorAll("svg g.ghost")].map((g) => g.outerHTML).join("");
     ghost(sel);
     progress(a);
   }

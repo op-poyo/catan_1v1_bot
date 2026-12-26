@@ -111,7 +111,8 @@ def render(
                        f'fill="{PLAYER.get(c["owner"], "#000")}" stroke="#000"/>')  # fmt: skip
     col = PLAYER.get(game.turn_col if game.turn_col is not None else game.me, "#fff")
     for i, m in enumerate(moves):
-        g = (_plan(board, corners, line or []) if i == 0 else []) + _ghost(board, corners, tiles, m, col)
+        plan = m["line"] if m.get("line") else (line or [] if i == 0 else [])  # a setup move's own pairing
+        g = _plan(board, corners, plan) + _ghost(board, corners, tiles, m, col)
         hide = "" if i == 0 else ' style="display:none"'
         out.append(f'<g class="ghost" data-i="{i}"{hide}>' + "".join(g) + "</g>")
     for i, m, c in extra or []:

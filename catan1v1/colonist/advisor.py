@@ -89,6 +89,17 @@ class Cancelled(Exception):
     """Raised inside a search when the position it's for is no longer current."""
 
 
+def own_line(trees: list[dict], player: int, first: int) -> list[int]:
+    """``main_line`` from ``first``, in the world tree that searched ``first`` most ([] if none did)."""
+    best, most = None, 0
+    for t in trees:
+        kids = np.flatnonzero((t["parent"] == 0) & (t["action"] == first))
+        kids = kids[kids > 0]
+        if len(kids) and int(t["visits"][kids].max()) > most:
+            best, most = t, int(t["visits"][kids].max())
+    return main_line(best, player, first) if best is not None else []
+
+
 def _certain(a: int) -> bool:
     """Moves with no dice or card luck in them (builds, setup pieces, bank trades, end turn)."""
     return a < E.A_ROBBER or a == E.A_END or E.A_TRADE <= a < E.A_KNIGHT
@@ -187,6 +198,8 @@ class Advisor:
             "p": r["policy"].astype(np.float64),
             "v": float(st["root_search_value"]),
             "line": main_line(best, player, int(np.argmax(r["policy"]))) if best is not None else [],
+            # each top move's own main line (in setup: the second settlement it pairs with)
+            "lines": {int(a): own_line(trees, player, int(a)) for a in np.argsort(-r["policy"])[: self.top]},
             "sims": int(st["sims"]),
             "trees": trees,
         }
@@ -237,6 +250,7 @@ class Advisor:
         g = E.Game(seed=0, config=cfg)
         g.set_state(st)
         only = {"yop": range(E.A_YOP, E.A_MONO), "mono": range(E.A_MONO, E.A_ROLL)}.get(game.special)
+        lines: dict[int, list[int]] = {}
         dec = int(st["decision"])
         p, v, jm = self._scores(g, dec, only)
         codec = D.ActionCodec(game.bmap)
@@ -251,6 +265,7 @@ class Advisor:
             v = v if hit["v"] is None else hit["v"]
             out["sims"], out["ready"] = hit["sims"], True
             out["line"] = self._line(game, codec, hit["line"])
+            lines = hit.get("lines", {})
         elif self.quick and self.sims > 0:
             out["quick"] = True
         elif self.sims > 0 and only is None and st["phase"] != D.P_DISCARD and jm.sum() > 1 and not plain_settle2(st):
@@ -259,6 +274,7 @@ class Advisor:
             p, v = sr["p"], sr["v"]
             out["sims"] = sr["sims"]
             out["line"] = self._line(game, codec, sr["line"])
+            lines = sr["lines"]
             if st["phase"] == D.P_SETUP_SETTLE:
                 self._keep_roads(g, dec, sr["trees"], len(p))
         if not self.quick:
@@ -277,6 +293,8 @@ class Advisor:
                     break
                 j = int(a)
                 moves.append({"p": round(float(p[a]) * 100, 1), **self.describe(game, codec.encode(j), j)})
+                if st["phase"] == D.P_SETUP_SETTLE and len(lines.get(j, [])) > 1:
+                    moves[-1]["line"] = self._line(game, codec, lines[j])
             if wl and moves:
                 steps = [self.describe(game, codec.encode(a), a)["text"] for a in wl]
                 moves[0]["text"] = "Wins this turn: " + ", then ".join(steps)
@@ -360,7 +378,7 @@ class Advisor:
             if key in self._ready or st["phase"] == D.P_DISCARD or jm.sum() <= 1 or plain_settle2(st) or win_line(h):
                 continue
             sr = self._search(h, me, last["belief"], self.budget(float(q.max()), st["phase"] in KEY_PHASES))
-            self._store(key, {"p": sr["p"], "v": sr["v"], "line": sr["line"], "sims": sr["sims"]})
+            self._store(key, {"p": sr["p"], "v": sr["v"], "line": sr["line"], "lines": sr["lines"], "sims": sr["sims"]})
             if st["phase"] == D.P_SETUP_SETTLE:
                 self._keep_roads(h, me, sr["trees"], len(q))
             done += 1
