@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import warnings
 
 import numpy as np
 import torch
@@ -108,8 +109,10 @@ class _OrtEvaluator(_Evaluator):
         g = E.Game(seed=0)
         x = torch.from_numpy(np.stack([g.obs(0, version=OBS_VERSION)] * 16).astype(np.float32))
         buf, axes = io.BytesIO(), {"obs": {0: "b"}, "logits": {0: "b"}, "value": {0: "b"}}
-        torch.onnx.export(net, (x,), buf, input_names=["obs"], output_names=["logits", "value"], dynamic_axes=axes,
-                          opset_version=17, dynamo=False)  # fmt: skip
+        with warnings.catch_warnings():  # tracer notes about shapes that are fixed by the board
+            warnings.simplefilter("ignore")
+            torch.onnx.export(net, (x,), buf, input_names=["obs"], output_names=["logits", "value"],
+                              dynamic_axes=axes, opset_version=17, dynamo=False)  # fmt: skip
         self.session = ort.InferenceSession(buf.getvalue(), providers=["CPUExecutionProvider"])
         ref, got = net(x)[0].detach().numpy(), self.session.run(None, {"obs": x.numpy()})[0]
         if not np.allclose(ref, got, atol=1e-3):
@@ -163,7 +166,8 @@ class Advisor:
         from ..core import search as S
 
         if self._pool is None:
-            self._ev = evaluator(self.net)
+            if self._ev is None:
+                self._ev = evaluator(self.net)
             self._pool = S.SearchPool(
                 1, S.SearchConfig(sims=self.sims, threads=1, gumbel_scale=0.0, obs_version=OBS_VERSION)
             )
@@ -195,9 +199,17 @@ class Advisor:
             keep = np.zeros_like(jm)
             keep[only] = True
             jm &= keep
-        logits, v = self.net(torch.from_numpy(obs))[:2]
-        logits = logits.float().masked_fill(~torch.from_numpy(jm[None]), -1e9)
-        return torch.softmax(logits, -1)[0].numpy(), float(v.float()[0]), jm
+        logits, v = self._net(obs)
+        logits = np.where(jm, logits[0].astype(np.float64), -np.inf)
+        p = np.exp(logits - logits.max())
+        return p / p.sum(), float(v[0]), jm
+
+    def _net(self, obs: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """The net's move logits and values for a batch of observations (ONNX Runtime when available)."""
+        if self._ev is None:
+            self._ev = evaluator(self.net)
+        lg, v = self._ev(obs, None, len(obs))
+        return np.asarray(lg), np.asarray(v, np.float64).reshape(-1)
 
     def advise(self, game: ColonistGame) -> dict:
         self._belief = None
@@ -296,6 +308,14 @@ class Advisor:
                     key = (h.obs(dec, version=OBS_VERSION).tobytes(), self.sims)
                     self._store(key, {"p": road, "v": None, "line": [], "sims": int(road.sum())})
 
+    def warm(self) -> None:
+        """Build the net's runtime and the search pools now (about 2 s), so the first advice isn't held up."""
+        g = E.Game(seed=0)
+        self._net(g.obs(g.decision, version=OBS_VERSION)[None].astype(np.float32))
+        self._search(g, g.decision, sims=16)
+        self._search_values([g.clone() for _ in range(16)])
+        self.status = {}
+
     def _tick(self, rows: int) -> None:
         if self.stop():
             raise Cancelled
@@ -383,8 +403,7 @@ class Advisor:
                 v[i] = x if games[i].decision == seat else -x
         elif rest:
             obs = np.stack([games[i].obs(games[i].decision) for i in rest]).astype(np.float32)
-            with torch.no_grad():
-                x = self.net(torch.from_numpy(obs))[1].float().numpy()
+            x = self._net(obs)[1]
             for i, xv in zip(rest, x):
                 v[i] = xv if games[i].decision == seat else -xv
         return v
@@ -534,7 +553,7 @@ class Advisor:
                 obs.append(h.obs(h.decision))
                 rows.append((str(c), 1.0 if h.decision == roller else -1.0))
         if obs:
-            v = self.net(torch.from_numpy(np.stack(obs).astype(np.float32)))[1].float().numpy()
+            v = self._net(np.stack(obs).astype(np.float32))[1]
             vals.update({c: s * float(x) for (c, s), x in zip(rows, v)})
         return {"roller": roller, "v": vals, "p": {str(c): float(p) for c, p in zip(codes, probs)}}
 

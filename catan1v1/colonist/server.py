@@ -58,6 +58,7 @@ def create_app(model: str = DEFAULT_MODEL) -> FastAPI:
     app.add_middleware(CORSMiddleware, allow_origin_regex=r"chrome-extension://.*|https://colonist\.io|https://catan\.dcog\.com",
                        allow_methods=["*"], allow_headers=["*"])  # fmt: skip
     adv = Advisor(model)
+    adv.warm()
     game = ColonistGame()
     review = Review()
     luck = Luck()
@@ -197,13 +198,16 @@ def create_app(model: str = DEFAULT_MODEL) -> FastAPI:
                         last.update(_failed(e, "reading a game message"), id=next(ids))
                         return dict(last)
             if changed or body.get("refresh"):
+                t0 = time.perf_counter()
                 stop_work()
+                t1 = time.perf_counter()
                 snap = copy.deepcopy(game)
                 adv.quick = True
                 try:
                     first = decorate(snap, advise(snap), quick=True)
                 finally:
                     adv.quick = False
+                first["ms"] = {"wait": round(1000 * (t1 - t0)), "first": round(1000 * (time.perf_counter() - t1))}
                 with pub:
                     keep = {k: last[k] for k in ("review", "luck") if k in last}
                     last.clear()
