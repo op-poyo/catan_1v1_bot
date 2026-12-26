@@ -97,6 +97,12 @@ def _split(total: int) -> tuple[int, int]:
     return a, total - a
 
 
+_KIND_AT = np.array([E.A_SETTLE, E.A_CITY, E.A_ROAD, E.A_ROBBER, E.A_BUYDEV, E.A_TRADE, E.A_KNIGHT, E.A_ROADB,
+                     E.A_YOP, E.A_MONO, E.A_ROLL, E.A_END, E.A_DISCARD])  # fmt: skip
+_KINDS = ("settle", "city", "road", "robber", "buydev", "trade", "knight", "roadb", "yop", "mono", "roll", "end",
+          "discard")  # fmt: skip
+
+
 def to_jv(action) -> int:
     """jvstokes action index of a cppanatron action."""
     t, v = action.action_type, action.value
@@ -333,6 +339,9 @@ class QatanSide:
                     a = -1
             if a < 0 or not mask[i, a]:
                 self.stats["illegal" if a >= 0 else "fallback"] += 1
+                if a >= 0:
+                    kind = _KINDS[int(np.searchsorted(_KIND_AT, a, side="right")) - 1]
+                    self.stats[f"illegal:{kind}:{games[i].current_prompt}"] += 1
                 a = self._network_pick(fasts[i], games[i], mask[i]) if i in fasts else -1
                 if a < 0:
                     a = E.A_END if mask[i, E.A_END] else int(np.flatnonzero(mask[i])[0])
