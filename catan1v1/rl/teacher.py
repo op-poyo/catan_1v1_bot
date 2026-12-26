@@ -127,18 +127,19 @@ def metrics(net, d, batch: int = 2048) -> dict:
     return out
 
 
+def rows(p) -> int:
+    with np.load(p) as d:
+        return len(d["z"])
+
+
 def train(a) -> None:
+    """Streams the shards in random groups of --group, so the data never has to fit in memory at once."""
     paths = sorted(glob.glob(os.path.join(a.data, "shard_*.npz")))
-    hold, tr = load(paths[-1:]), load(paths[:-1])
+    hold, paths = load(paths[-1:]), paths[:-1]
     net = H.load(a.model, attn=tuple(int(x) for x in a.attn.split(",") if x))
-    print(f"train {len(tr['z'])} rows, holdout {len(hold['z'])}; before {metrics(net.eval(), hold)}", flush=True)
-    obs, mask = torch.from_numpy(tr["obs"]), torch.from_numpy(tr["mask"])
-    pol = torch.from_numpy(tr["pol"])
-    vt = torch.from_numpy(a.z_mix * tr["z"] + (1 - a.z_mix) * tr["root"])
-    n = len(vt)
-    k = kinds(tr["mask"], tr["pol"].argmax(1))
-    wt = torch.from_numpy(np.array([1.0, a.weight_setup, a.weight_robber], np.float32)[k])
-    print(f"setup rows {int((k == 1).sum())}, robber rows {int((k == 2).sum())}", flush=True)
+    n = sum(rows(p) for p in paths)
+    print(f"train {n} rows in {len(paths)} shards, holdout {len(hold['z'])}; before {metrics(net.eval(), hold)}",
+          flush=True)  # fmt: skip
     ref = None
     if a.keep > 0:
         import copy
@@ -147,36 +148,47 @@ def train(a) -> None:
     opt = torch.optim.Adam(net.parameters(), lr=a.lr, eps=1e-5)
     scaler = torch.amp.GradScaler(DEV.type, enabled=DEV.type == "cuda")
     rng = np.random.default_rng(0)
+    w_kind = np.array([1.0, a.weight_setup, a.weight_robber], np.float32)
     steps, s, tot = int(a.epochs * n / a.batch), 0, np.zeros(2)
     net.train()
     while s < steps:
-        perm = torch.from_numpy(rng.permutation(n))
-        for b0 in range(0, n - a.batch + 1, a.batch):
+        order = rng.permutation(len(paths))
+        for g0 in range(0, len(order), a.group):
             if s >= steps:
                 break
-            j = perm[b0 : b0 + a.batch]
-            o, m = obs[j].to(DEV).float(), mask[j].to(DEV)
-            t, z, w = pol[j].to(DEV).float(), vt[j].to(DEV), wt[j].to(DEV)
-            if ref is not None:
-                with torch.no_grad():
-                    t = (1 - a.keep) * t + a.keep * torch.softmax(H.forward(ref, o, m)[0].float(), -1)
-            for pg in opt.param_groups:
-                pg["lr"] = a.lr * min(1.0, (s + 1) / 200)
-            lg, v = H.forward(net, o, m)
-            pl = (-(t * torch.log_softmax(lg, -1).clamp(min=-30)).sum(-1) * w).sum() / w.sum()
-            vl = ((v - z) ** 2).mean()
-            loss = pl + a.value_coef * vl
-            opt.zero_grad(set_to_none=True)
-            scaler.scale(loss).backward()
-            scaler.unscale_(opt)
-            torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
-            scaler.step(opt)
-            scaler.update()
-            tot += [pl.item(), vl.item()]
-            s += 1
-            if s % 500 == 0 or s == steps:
-                print(f"step {s}/{steps} pol {tot[0] / 500:.4f} val {tot[1] / 500:.4f}", flush=True)
-                tot[:] = 0
+            tr = load([paths[i] for i in order[g0 : g0 + a.group]])
+            obs, mask = torch.from_numpy(tr["obs"]), torch.from_numpy(tr["mask"])
+            pol = torch.from_numpy(tr["pol"])
+            vt = torch.from_numpy(a.z_mix * tr["z"] + (1 - a.z_mix) * tr["root"])
+            wt = torch.from_numpy(w_kind[kinds(tr["mask"], tr["pol"].argmax(1))])
+            del tr
+            perm = torch.from_numpy(rng.permutation(len(vt)))
+            for b0 in range(0, len(vt) - a.batch + 1, a.batch):
+                if s >= steps:
+                    break
+                j = perm[b0 : b0 + a.batch]
+                o, m = obs[j].to(DEV).float(), mask[j].to(DEV)
+                t, z, w = pol[j].to(DEV).float(), vt[j].to(DEV), wt[j].to(DEV)
+                if ref is not None:
+                    with torch.no_grad():
+                        t = (1 - a.keep) * t + a.keep * torch.softmax(H.forward(ref, o, m)[0].float(), -1)
+                for pg in opt.param_groups:
+                    pg["lr"] = a.lr * min(1.0, (s + 1) / 200)
+                lg, v = H.forward(net, o, m)
+                pl = (-(t * torch.log_softmax(lg, -1).clamp(min=-30)).sum(-1) * w).sum() / w.sum()
+                vl = ((v - z) ** 2).mean()
+                loss = pl + a.value_coef * vl
+                opt.zero_grad(set_to_none=True)
+                scaler.scale(loss).backward()
+                scaler.unscale_(opt)
+                torch.nn.utils.clip_grad_norm_(net.parameters(), 1.0)
+                scaler.step(opt)
+                scaler.update()
+                tot += [pl.item(), vl.item()]
+                s += 1
+                if s % 500 == 0 or s == steps:
+                    print(f"step {s}/{steps} pol {tot[0] / 500:.4f} val {tot[1] / 500:.4f}", flush=True)
+                    tot[:] = 0
     net.eval()
     print(f"after {metrics(net, hold)}", flush=True)
     H.save(net, a.out, {"teacher": vars(a)})
@@ -205,6 +217,7 @@ def main(argv=None) -> None:
     t.add_argument("--weight-setup", type=float, default=1.0, help="loss weight of setup settlement/road rows")
     t.add_argument("--weight-robber", type=float, default=1.0, help="loss weight of robber-tile rows")
     t.add_argument("--attn", default="", help="attention after these blocks, e.g. 3,6,9 (new ones start at zero)")
+    t.add_argument("--group", type=int, default=12, help="shards held in memory at once (about 0.2 GB each)")
     t.add_argument("--keep", type=float, default=0.0, help="share of the target taken from the starting net's policy")
     a = ap.parse_args(argv)
     gen(a) if a.cmd == "gen" else train(a)
