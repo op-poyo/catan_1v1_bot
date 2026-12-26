@@ -56,6 +56,10 @@ def rollout_player(net, spec: str = "", threads: int = 8, seed: int = 0):
 
 def make(kind: str, net, n: int, threads: int):
     name, _, spec = kind.partition(":")
+    if name == "reply":
+        from .opening import reply_player
+
+        return reply_player(net, spec)
     return rollout_player(net, spec, threads) if name == "rollout" else J.make_player(kind, net, n, threads)
 
 
