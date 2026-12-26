@@ -84,8 +84,10 @@ def paired_match(a, b, pairs: int, seed: int = 0, threads: int = 8, log=None, lo
     pair = win.reshape(pairs, 2).mean(1)
     se = pair.std(ddof=1) / np.sqrt(pairs) if pairs > 1 else 0.0
     stats: Counter = Counter()
+    detail: Counter = Counter()  # the mirrors' reasons: missing:<move>, turn_desync:<phase>:<prompt>
     for m in mirrors:
         stats.update({k: v for k, v in m.stats.items() if ":" not in k})
+        detail.update({k: v for k, v in m.stats.items() if ":" in k})
     for s in qs:
         stats.update(s.stats)
     return {
@@ -98,6 +100,7 @@ def paired_match(a, b, pairs: int, seed: int = 0, threads: int = 8, log=None, lo
         "second": float(win[seat == 1].mean()),
         "draws": int(((res != 0) & (res != 1)).sum()),
         "bridge": dict(stats),
+        "mirror": dict(detail.most_common(12)),
         "secs_per_move": [round(t / max(1, m), 3) for t, m in zip(secs, moves)],
         "secs": round(time.time() - t0),
     }
@@ -131,6 +134,7 @@ def main(argv=None) -> None:
     print(f"{r['a']} vs {r['b']}: {100 * r['rate']:.1f}% per pair ({100 * r['lo']:.1f}-{100 * r['hi']:.1f}, "
           f"{a.pairs} pairs) {r['pair_scores']} {r['secs']}s", flush=True)  # fmt: skip
     print(f"  seconds per move (a, b): {r['secs_per_move']}; bridge: {r['bridge']}", flush=True)
+    print(f"  draws (action cap): {r['draws']}; mirror: {r['mirror']}", flush=True)
     if a.out:
         json.dump(r, open(a.out, "w"), indent=1)
 
