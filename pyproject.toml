@@ -17,7 +17,7 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=8", "httpx>=0.27", "ruff>=0.5", "numpy>=1.24"]
 rl = ["torch>=2.2"]
-colonist = ["torch>=2.2", "msgpack>=1.0"]
+colonist = ["torch>=2.2", "msgpack>=1.0", "onnx>=1.16", "onnxruntime>=1.18"]
 # Catanatron's bots as benchmark opponents (catan1v1.rl.catanatron_match); GPL-3, used only as an external opponent
 catanatron = ["catanatron @ git+https://github.com/bcollazo/catanatron@ecf9311 ; python_version >= '3.11'"]
 

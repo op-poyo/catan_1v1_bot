@@ -88,6 +88,39 @@ def _pct(v: float) -> int:
     return round(50 * (v + 1))
 
 
+class _OrtEvaluator(_Evaluator):
+    """The same net exported to ONNX Runtime: the same outputs (to float rounding), about twice as fast on a CPU."""
+
+    def __init__(self, net):
+        import io
+
+        import onnxruntime as ort
+
+        g = E.Game(seed=0)
+        x = torch.from_numpy(np.stack([g.obs(0, version=OBS_VERSION)] * 16).astype(np.float32))
+        buf, axes = io.BytesIO(), {"obs": {0: "b"}, "logits": {0: "b"}, "value": {0: "b"}}
+        torch.onnx.export(net, (x,), buf, input_names=["obs"], output_names=["logits", "value"], dynamic_axes=axes,
+                          opset_version=17, dynamo=False)  # fmt: skip
+        self.session = ort.InferenceSession(buf.getvalue(), providers=["CPUExecutionProvider"])
+        ref, got = net(x)[0].detach().numpy(), self.session.run(None, {"obs": x.numpy()})[0]
+        if not np.allclose(ref, got, atol=1e-3):
+            raise RuntimeError("ONNX export differs from the net")
+
+    def __call__(self, obs, mask, n):
+        lg, v = self.session.run(None, {"obs": np.ascontiguousarray(obs[:n], dtype=np.float32)})
+        return lg, v
+
+
+def evaluator(net) -> _Evaluator:
+    """ONNX Runtime when it's installed (CATAN_ADVISOR_ORT=0 to turn it off), else torch."""
+    if os.environ.get("CATAN_ADVISOR_ORT", "1") != "0":
+        try:
+            return _OrtEvaluator(net)
+        except Exception:  # not installed, or the export failed: torch gives the same answers, just slower
+            pass
+    return _Evaluator(net)
+
+
 class Advisor:
     def __init__(self, model: str = DEFAULT_MODEL, top: int = 4, sims: int = DEFAULT_SIMS):
         ck = torch.load(model, map_location="cpu", weights_only=False)  # our own checkpoint (meta has numpy scalars)
@@ -115,7 +148,7 @@ class Advisor:
         from ..core import search as S
 
         if self._pool is None:
-            self._ev = _Evaluator(self.net)
+            self._ev = evaluator(self.net)
             self._pool = S.SearchPool(
                 1, S.SearchConfig(sims=self.sims, threads=1, gumbel_scale=0.0, obs_version=OBS_VERSION)
             )
@@ -249,7 +282,7 @@ class Advisor:
         if not games:
             return []
         if self._ev is None:
-            self._ev = _Evaluator(self.net)
+            self._ev = evaluator(self.net)
         pool = self._opt_pool
         if pool is None or pool.n < len(games):
             pool = self._opt_pool = S.SearchPool(

@@ -27,7 +27,7 @@ def selftest() -> None:
     sr = adv._search(g, int(g.decision))
     assert sr["sims"] > 0 and abs(sr["p"].sum() - 1) < 1e-3, sr["sims"]
     msg = f"torch {torch.__version__}, {int(jm.sum())} legal moves, value {v:+.2f}, search {sr['sims']} sims"
-    print(f"selftest ok: {msg}")
+    print(f"selftest ok: {msg}, {type(adv._ev).__name__}")
 
 
 def main() -> None:
