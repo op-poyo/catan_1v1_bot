@@ -342,7 +342,11 @@ class QatanSide:
                 if a >= 0:
                     kind = _KINDS[int(np.searchsorted(_KIND_AT, a, side="right")) - 1]
                     self.stats[f"illegal:{kind}:{games[i].current_prompt}"] += 1
-                a = self._network_pick(fasts[i], games[i], mask[i]) if i in fasts else -1
+                ok = mask[i].copy()
+                ok[E.A_TRADE : E.A_KNIGHT] = 0  # no more bank trades, or QATAN can loop on trades until the action cap
+                if not ok.any():
+                    ok = mask[i]
+                a = self._network_pick(fasts[i], games[i], ok) if i in fasts else -1
                 if a < 0:
                     a = E.A_END if mask[i, E.A_END] else int(np.flatnonzero(mask[i])[0])
             self.last_ok[k] = i in fasts and mask[i, a]
