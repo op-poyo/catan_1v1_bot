@@ -26,6 +26,7 @@ KEY_PHASES = (D.P_SETUP_SETTLE, D.P_SETUP_ROAD, D.P_ROBBER)
 KEY_SIMS = int(os.environ.get("CATAN_ADVISOR_KEY_SIMS", "8"))
 MAX_SIMS = 2000
 OPTION_SIMS = int(os.environ.get("CATAN_ADVISOR_OPTION_SIMS", "48"))  # re-scoring build options
+ROAD_VISITS = 128  # a settlement's road search is reused once it has this many visits
 LINE_KINDS = ("build_road", "build_settlement", "build_city")
 
 
@@ -68,6 +69,21 @@ def main_line(tree: dict, player: int, first: int, max_len: int = 8, min_visits:
     return out
 
 
+def follow_ups(trees: list[dict], player: int, n: int) -> dict[int, np.ndarray]:
+    """For each first move, the visits of ``player``'s next moves right after it (e.g. the setup road after a
+    settlement), summed over the worlds' search trees."""
+    out: dict[int, np.ndarray] = {}
+    for t in trees:
+        par, act, kind, who, vis = (t[k] for k in ("parent", "action", "kind", "player", "visits"))
+        par = par.copy()
+        par[0] = -1
+        for node in np.flatnonzero(par == 0):
+            if kind[node] == 1 and who[node] == player:
+                kids = np.flatnonzero(par == node)
+                np.add.at(out.setdefault(int(act[node]), np.zeros(n)), act[kids], vis[kids])
+    return out
+
+
 def _pct(v: float) -> int:
     return round(50 * (v + 1))
 
@@ -81,6 +97,7 @@ class Advisor:
         self.top = top
         self.sims = sims
         self._pool = self._opt_pool = self._ev = None
+        self._roads: dict[bytes, np.ndarray] = {}  # setup road visits from the settlement search, by position
 
     def budget(self, pmax: float, key: bool = False) -> int:
         """Sims for a move the net is ``pmax`` sure of (``ADAPT``), or the fixed budget. Robber and setup moves
@@ -118,6 +135,7 @@ class Advisor:
             "v": float(st["root_search_value"]),
             "line": main_line(best, player, int(np.argmax(r["policy"]))) if best is not None else [],
             "sims": int(st["sims"]),
+            "trees": trees,
         }
 
     @torch.no_grad()
@@ -167,12 +185,17 @@ class Advisor:
             p, v = np.zeros_like(p), 1.0
             p[wl[0]] = 1.0
             out["line"] = self._line(game, codec, wl)
+        elif (road := self._roads.get(g.obs(dec, version=OBS_VERSION).tobytes())) is not None:
+            p = road / road.sum()  # the settlement search already searched this road: no need to wait for it again
+            out["sims"] = int(road.sum())
         elif self.sims > 0 and only is None and st["phase"] != D.P_DISCARD and jm.sum() > 1 and not plain_settle2(st):
             key = st["phase"] in KEY_PHASES
             sr = self._search(g, dec, self._belief, self.budget(float(p.max()), key))
             p, v = sr["p"], sr["v"]
             out["sims"] = sr["sims"]
             out["line"] = self._line(game, codec, sr["line"])
+            if st["phase"] == D.P_SETUP_SETTLE:
+                self._keep_roads(g, dec, sr["trees"], len(p))
         if st["phase"] == D.P_ROBBER:
             p = drop_dominated_robber(p, g.state(), dec)
         me_decides = out["my_turn"]
@@ -206,6 +229,17 @@ class Advisor:
         out["trades"] = self._trades(game, st, cfg, dec)
         out["ok"] = True
         return out
+
+    def _keep_roads(self, g: E.Game, dec: int, trees: list[dict], n: int, min_visits: int = ROAD_VISITS) -> None:
+        """Remember the road searched under each well-searched settlement, so the road advice is instant once the
+        settlement is placed."""
+        self._roads.clear()
+        for a, road in follow_ups(trees, dec, n).items():
+            if road.sum() >= min_visits:
+                h = g.clone()
+                h.apply(a)
+                if h.decision == dec and h.state()["phase"] == D.P_SETUP_ROAD:
+                    self._roads[h.obs(dec, version=OBS_VERSION).tobytes()] = road
 
     def _search_values(self, games: list, sims: int = OPTION_SIMS) -> list[float]:
         """Short searches of several positions at once (one batched net call per step): each one's searched value

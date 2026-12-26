@@ -112,3 +112,17 @@ def test_roll_values_cover_every_total(adv):
     r = adv._roll_values(g, g.decision)
     assert set(r["v"]) == set(r["p"]) == {str(t) for t in range(2, 13)}
     assert abs(sum(r["p"].values()) - 1) < 1e-9 and all(-1 <= v <= 1 for v in r["v"].values())
+
+
+def test_follow_ups_collects_the_road_under_each_settlement():
+    # root -> settle 3 (player 0 to move again) -> roads 110 (5) and 111 (2); root -> settle 7 (opponent's node)
+    tree = {
+        "parent": np.array([0, 0, 1, 1, 0], np.int32),
+        "action": np.array([0, 3, 110, 111, 7], np.int32),
+        "kind": np.array([1, 1, 1, 1, 1], np.int8),
+        "player": np.array([0, 0, 0, 0, 1], np.int8),
+        "visits": np.array([10, 8, 5, 2, 2], np.int32),
+    }
+    out = A.follow_ups([tree, tree], 0, 249)
+    assert list(out) == [3]
+    assert out[3][110] == 10 and out[3][111] == 4 and out[3].sum() == 14
