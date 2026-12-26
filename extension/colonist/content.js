@@ -11,9 +11,7 @@
   // Colonist draws hex size 0.0716·h with the centre tile at (0.481·h, 0.4717·h) from the canvas's top-left
   // (h = canvas height; measured at several window sizes). The mini-map's hex size is 22 units.
   const HEX = 0.0716, CX = 0.481, CY = 0.4717, MINI = 22;
-  // With the board's PIXI transform from page.js (a = scale, tx/ty = origin, in the canvas's screen units): the
-  // hex size is 42.5 and the centre tile sits at (0, 12.9) in the board container's own coordinates.
-  const LHEX = 42.5, LY = 12.9;
+  // page.js measures the board on Colonist's PIXI stage: hex size and centre tile (x, y), in the canvas's screen units.
   let bt = null;
   window.addEventListener("message", (e) => {
     if (e.source !== window || !e.data || !e.data.catanAdvisor) return;
@@ -80,10 +78,16 @@
     const res = RES.map(([r, c]) => `<span style="background:${c}" title="${r}">${o.res[r]}</span>`).join("");
     const hist = (o.hist || []).slice(-4).reverse().map((h) =>
       h.d.map(([r, n]) => `${n > 0 ? "+" : "−"}${Math.abs(n)} ${r}`).join(" ") + (h.why ? ` (${h.why})` : "")).join(" · ");
+    const DEVCOL = { knight: "#7e57c2", vp: "#f9a825", "road building": "#8d6e63",
+      "year of plenty": "#43a047", monopoly: "#e53935" };
     const dev = o.dev_hidden
-      ? `${o.dev_hidden} hidden dev card${o.dev_hidden > 1 ? "s" : ""}: ` +
-        o.dev.filter((d) => d.any > 0).sort((x, y) => y.mean - x.mean)
-          .map((d) => `${esc(d.card)} ${d.any}%`).join(", ")
+      ? `${o.dev_hidden} hidden dev card${o.dev_hidden > 1 ? "s" : ""}, chance they hold each:` +
+        o.dev.slice().sort((x, y) => y.any - x.any).map((d) =>
+          `<div style="display:flex;align-items:center;gap:4px;margin-top:2px" title="expected ${d.mean} of them">` +
+          `<span style="width:92px">${esc(d.card)}</span>` +
+          `<span style="flex:1;height:8px;background:#333;border-radius:4px;overflow:hidden">` +
+          `<span style="display:block;height:100%;width:${d.any}%;background:${DEVCOL[String(d.card).toLowerCase()] || "#90a4ae"}"></span></span>` +
+          `<span style="width:32px;text-align:right">${d.any}%</span></div>`).join("")
       : "no hidden dev cards";
     const played = Object.entries(o.dev_played || {}).map(([k, n]) => `${n} ${esc(k)}`).join(", ");
     return `<div class="opp"><div>Opponent: ${o.cards} cards</div>` +
@@ -156,8 +160,8 @@
     if (!r || !r.height || !onBoard || hidden) { ov.style.display = "none"; return; }
     let hex = HEX * r.height, cx = CX * r.height, cy = CY * r.height;
     if (bt && bt[3] > 0) {
-      const [a, tx, ty, sw] = bt, u = r.width / sw;
-      hex = a * LHEX * u; cx = tx * u; cy = (ty + a * LY) * u;
+      const [size, x, y, sw] = bt, u = r.width / sw;
+      hex = size * u; cx = x * u; cy = y * u;
     }
     const k = MINI / hex;
     Object.assign(ov.style, { display: "", left: r.left + "px", top: r.top + "px", width: r.width + "px", height: r.height + "px" });

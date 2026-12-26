@@ -80,7 +80,7 @@ class Advisor:
         self.net.eval()
         self.top = top
         self.sims = sims
-        self._pool = None
+        self._pool = self._opt_pool = self._ev = None
 
     def budget(self, pmax: float, key: bool = False) -> int:
         """Sims for a move the net is ``pmax`` sure of (``ADAPT``), or the fixed budget. Robber and setup moves
@@ -207,6 +207,29 @@ class Advisor:
         out["ok"] = True
         return out
 
+    def _search_values(self, games: list, sims: int = OPTION_SIMS) -> list[float]:
+        """Short searches of several positions at once (one batched net call per step): each one's searched value
+        for its own player to move."""
+        from ..core import search as S
+
+        if not games:
+            return []
+        if self._ev is None:
+            self._ev = _Evaluator(self.net)
+        pool = self._opt_pool
+        if pool is None or pool.n < len(games):
+            pool = self._opt_pool = S.SearchPool(
+                max(16, len(games)), S.SearchConfig(sims=sims, threads=1, gumbel_scale=0.0, obs_version=OBS_VERSION)
+            )
+        for i in range(pool.n):
+            if i < len(games):
+                pool.set_vp_belief(i, None)
+                pool.set_root(i, games[i], games[i].decision)
+            else:
+                pool.deactivate(i)
+        pool.run(self._ev)
+        return [float(pool.stats(i)["root_search_value"]) for i in range(len(games))]
+
     def _value(self, games: list, seat: int, search: bool = False) -> np.ndarray:
         """Each position's value in [-1, 1] for ``seat``: the net's, or a short search's (``OPTION_SIMS``)."""
         v, rest = np.zeros(len(games)), []
@@ -216,10 +239,8 @@ class Advisor:
             else:
                 rest.append(i)
         if search and self.sims > 0:
-            for i in rest:
-                h = games[i]
-                x = self._search(h, h.decision, None, OPTION_SIMS)["v"]
-                v[i] = x if h.decision == seat else -x
+            for i, x in zip(rest, self._search_values([games[i] for i in rest])):
+                v[i] = x if games[i].decision == seat else -x
         elif rest:
             obs = np.stack([games[i].obs(games[i].decision) for i in rest]).astype(np.float32)
             with torch.no_grad():
@@ -256,7 +277,7 @@ class Advisor:
         there (``win``, the builder still to move), the cards it's missing and how bank trades could cover them.
         Candidates are ranked by the net, and the top ones re-scored by a short search (``search``). Each spot
         gets a ghost index ``i`` from ``first`` on."""
-        out, n_ghost = [], first
+        out, pending, n_ghost = [], [], first
         res = np.asarray(st[f"p{seat}_res"], np.int64)
         ratio = st[f"p{seat}_ratio"]
         for kind, key, lo, hi in (("Settlement", "settlement", E.A_SETTLE, E.A_CITY),
@@ -306,13 +327,15 @@ class Advisor:
                     games.append(h)
             v = self._value(games, seat)
             order = list(np.argsort(-v[1:])[: top + 1])
-            if search and self.sims > 0:
-                sv = self._value([games[0], *(games[k + 1] for k in order)], seat, search=True)
-                v = v.copy()
-                v[0] = sv[0]
-                for k, x in zip(order, sv[1:]):
-                    v[k + 1] = x
-                order = sorted(order, key=lambda k: -v[k + 1])
+            pending.append((row, games, v.copy(), order, acts, target))
+            out.append(row)
+        if search and self.sims > 0:  # re-score every kind's top candidates in one batched search
+            picks = [(j, k) for j, (_, _, _, order, _, _) in enumerate(pending) for k in order]
+            sv = self._value([pending[j][1][k + 1] for j, k in picks], seat, search=True)
+            for (j, k), x in zip(picks, sv):
+                pending[j][2][k + 1] = x
+        for row, _games, v, order, acts, target in pending:
+            order = sorted(order, key=lambda k: -v[k + 1])
             row["best"] = []
             for k in order[:top]:
                 a = acts[k]
@@ -321,7 +344,6 @@ class Advisor:
                     b["roads"] = target[k][2]
                 n_ghost += 1
                 row["best"].append(b)
-            out.append(row)
         return out
 
     @staticmethod

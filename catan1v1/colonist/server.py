@@ -1,7 +1,9 @@
 """Local helper for the overlay extension (Colonist and VINCO): receives game data, returns the model's advice.
 
 Run: python -m catan1v1.colonist.server [--model models/net_a.pt] [--port 8765]
-Frames are only decoded in memory; nothing is logged or written to disk. Nothing is ever sent to either site.
+Colonist game messages are saved locally, one file per game (JSON lines), to the `games` folder next to the program
+(CATAN_ADVISOR_GAMES=<folder> to change it, =0 to turn it off), so finished games can be replayed and reviewed.
+Login and chat traffic is never decoded or kept. Nothing is ever sent to either site.
 If advice fails, the error is shown in the panel and the traceback printed here. CATAN_ADVISOR_DUMP=<file> also
 saves the failing Colonist game state to that file, so the failure can be replayed.
 VINCO (catan.dcog.com) support is off unless CATAN_ADVISOR_VINCO=1.
@@ -15,6 +17,7 @@ import json
 import os
 import sys
 import threading
+import time
 import traceback
 
 import uvicorn
@@ -35,6 +38,18 @@ def _failed(e: Exception, where: str) -> dict:
     return {"ok": False, "error": f"advisor error at {where}: {type(e).__name__}: {e}"}
 
 
+def games_folder() -> str:
+    """``games`` next to the exe, or in the current folder when run from source."""
+    base = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.getcwd()
+    return os.path.join(base, "games")
+
+
+def load_game(path: str) -> list[dict]:
+    """The messages of one saved game, in order (feed them to a fresh ``ColonistGame``)."""
+    with open(path) as f:
+        return [json.loads(line) for line in f if line.strip()]
+
+
 def create_app(model: str = DEFAULT_MODEL) -> FastAPI:
     app = FastAPI()
     app.add_middleware(CORSMiddleware, allow_origin_regex=r"chrome-extension://.*|https://colonist\.io|https://catan\.dcog\.com",
@@ -46,6 +61,22 @@ def create_app(model: str = DEFAULT_MODEL) -> FastAPI:
     lock = threading.Lock()
     trace = os.environ.get("CATAN_ADVISOR_TRACE")  # optional: append one line of advice per update (no game data)
     dump = os.environ.get("CATAN_ADVISOR_DUMP")  # optional: save the game state when advice fails
+    games_dir = os.environ.get("CATAN_ADVISOR_GAMES", games_folder())
+    saved = {"id": None, "file": None}
+
+    def save(m: dict) -> None:
+        """Append one game message to the current game's file (a new file for each new game or reload)."""
+        if games_dir == "0":
+            return
+        try:
+            if saved["id"] != game.game_id or saved["file"] is None:
+                os.makedirs(games_dir, exist_ok=True)
+                saved["id"] = game.game_id
+                saved["file"] = os.path.join(games_dir, time.strftime("%Y%m%d-%H%M%S") + f"-{game.game_id}.jsonl")
+            with open(saved["file"], "a") as f:
+                f.write(json.dumps(m, default=str) + "\n")
+        except OSError as e:
+            print(f"could not save the game: {e}", file=sys.stderr)
 
     def where() -> str:
         try:
@@ -82,8 +113,10 @@ def create_app(model: str = DEFAULT_MODEL) -> FastAPI:
             for b64 in body.get("frames", []):
                 try:
                     m = game_message(base64.b64decode(b64))
-                    if m is not None and game.feed(m):
-                        changed = True
+                    if m is not None:
+                        changed |= game.feed(m)
+                        if game.ready:
+                            save(m)
                 except Exception as e:
                     last.clear()
                     last.update(_failed(e, "reading a game message"))

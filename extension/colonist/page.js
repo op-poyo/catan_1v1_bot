@@ -35,9 +35,22 @@
     };
   }
   if (location.hostname.endsWith("colonist.io")) {
-    // Where the board is drawn: the transform of the biggest container on Colonist's PIXI stage, so the board
-    // ghosts follow its scale and position in any layout or zoom.
-    let req, cc, last = "", tries = 0;
+    // Where the board is drawn: the land tiles' faces on Colonist's PIXI stage (their mean centre is the centre
+    // tile, their spacing gives the hex size), so the board ghosts follow its scale and position in any layout or zoom.
+    let req, cc, tiles = [], last = "", tries = 0;
+    const faces = (root) => {
+      const out = [];
+      const walk = (o) => {
+        for (const c of o.children || []) {
+          let n = "";
+          try { n = (c.texture && c.texture.textureCacheIds && c.texture.textureCacheIds[0]) || ""; } catch {}
+          if (/^tile_(?!shore).*_empty$/.test(n)) out.push(c);
+          else walk(c);
+        }
+      };
+      walk(root);
+      return out;
+    };
     const find = () => {
       if (!req) {
         const key = Object.keys(window).find((k) => k.startsWith("webpackChunk"));
@@ -63,10 +76,13 @@
       try {
         if (!cc && tries++ % 8 === 0) cc = find();
         const app = cc && cc.app, st = app && app.stage;
-        if (st && st.children && st.children.length) {
-          const b = st.children.reduce((m, c) => ((c.children || []).length > (m.children || []).length ? c : m));
-          const t = b.worldTransform;
-          if (t && t.a > 0) msg = [t.a, t.tx, t.ty, app.screen.width].map((v) => (+v).toFixed(3)).join(",");
+        if (st && (tiles.length < 3 || tiles.some((t) => t.destroyed || !t.parent))) tiles = faces(st);
+        if (tiles.length >= 3) {
+          const c = tiles.map((t) => { const b = t.getBounds(); return [b.x + b.width / 2, b.y + b.height / 2]; });
+          const x = c.reduce((s, p) => s + p[0], 0) / c.length, y = c.reduce((s, p) => s + p[1], 0) / c.length;
+          let d = Infinity;
+          for (const p of c) for (const q of c) { const e = Math.hypot(p[0] - q[0], p[1] - q[1]); if (e > 1 && e < d) d = e; }
+          if (d < Infinity) msg = [d / Math.sqrt(3), x, y, app.screen.width].map((v) => (+v).toFixed(3)).join(",");
         }
       } catch {}
       if (msg !== last) { last = msg; window.postMessage({ catanAdvisor: true, board: msg }, location.origin); }
