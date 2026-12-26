@@ -27,6 +27,7 @@
     root.innerHTML = `<style>
       .p{font:13px system-ui,sans-serif;background:rgba(20,24,33,.93);color:#eee;border-radius:10px;width:280px;
          box-shadow:0 4px 18px rgba(0,0,0,.4);user-select:none}
+      .b.wait{opacity:.45;transition:opacity .2s}
       .h{display:flex;justify-content:space-between;align-items:center;padding:7px 10px;cursor:move;font-weight:600}
       .h button{background:none;border:0;color:#aaa;cursor:pointer;font-size:14px}
       .b{padding:0 10px 10px}
@@ -223,6 +224,14 @@
     const msg = vinco ? { vinco: true, matches, refresh, sims } : { frames: queue, refresh, sims };
     queue = []; matches = [];
     busy = true;
-    chrome.runtime.sendMessage(msg, (a) => { busy = false; show(a); });
+    // A slow answer (deep setup or robber search) means the shown advice is for an earlier position: dim it and hide
+    // its board ghost until the new advice arrives.
+    const wait = setTimeout(() => { if (body) body.classList.add("wait"); if (ov) ov.style.visibility = "hidden"; }, 400);
+    chrome.runtime.sendMessage(msg, (a) => {
+      clearTimeout(wait); busy = false;
+      if (body) body.classList.remove("wait");
+      if (ov) ov.style.visibility = "";
+      show(a);
+    });
   }, 200);
 })();
