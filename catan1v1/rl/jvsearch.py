@@ -98,11 +98,13 @@ def search_player(net, n: int, spec: str = "", threads: int = 8):
     ``belief=dev`` samples the opponent's whole dev hand from card timing (``bots.devbelief``, needs ``observe``).
     ``adapt=1`` spends sims by the net's confidence in its top move: see ``ADAPT``.
     ``ptemp=T`` divides the net's move logits by T in the search (T > 1: flatter priors, more alternatives tried).
+    Root noise is off (``gumbel_scale=0.0``, as in the advisor) unless the spec sets it.
     ``finish=1`` plays the first move of a sure win this turn when one exists (``bots.finish``).
     ``robber=dom`` swaps a robber tile that another legal tile beats on every count for that tile (``rl.robber``).
     ``settle2=plain`` takes the net's top move for the second settlement instead of searching (setupmatch: 54.0%
     per board pair against searching it, 300 pairs, sunXL at 256 sims)."""
     kv = dict(x.split("=") for x in filter(None, spec.split(",")))
+    kv.setdefault("gumbel_scale", "0.0")
     bel = kv.pop("belief", "0")
     dev = bel == "dev"
     belief = not dev and int(bel) and getattr(net, "has_aux", False)
