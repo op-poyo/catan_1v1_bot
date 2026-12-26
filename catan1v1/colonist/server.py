@@ -1,6 +1,6 @@
 """Local helper for the overlay extension (Colonist and VINCO): receives game data, returns the model's advice.
 
-Run: python -m catan1v1.colonist.server [--model models/net_a.pt] [--port 8765]
+Run: python -m catan1v1.colonist.server [--model models/net_a2.pt] [--port 8765]
 Colonist game messages are saved locally, one file per game (JSON lines), to the `games` folder next to the program
 (CATAN_ADVISOR_GAMES=<folder> to change it, =0 to turn it off), so finished games can be replayed and reviewed.
 Login and chat traffic is never decoded or kept. Nothing is ever sent to either site.

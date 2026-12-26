@@ -7,9 +7,9 @@ import sys
 
 if getattr(sys, "frozen", False):
     root = sys._MEIPASS  # type: ignore[attr-defined]
-    model = os.path.join(root, "models", "net_a.pt")
+    model = os.path.join(root, "models", "net_a2.pt")
 else:
-    model = os.path.join(os.path.dirname(__file__), "..", "models", "net_a.pt")
+    model = os.path.join(os.path.dirname(__file__), "..", "models", "net_a2.pt")
 
 
 def selftest() -> None:

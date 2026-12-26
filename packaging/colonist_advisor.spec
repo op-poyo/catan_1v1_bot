@@ -8,7 +8,7 @@ from PyInstaller.utils.hooks import collect_submodules
 
 lib = "_core.dll" if sys.platform == "win32" else "_core.so"
 datas = [
-    (os.path.join(SPECPATH, "..", "models", "net_a.pt"), "models"),
+    (os.path.join(SPECPATH, "..", "models", "net_a2.pt"), "models"),
     (os.path.join(SPECPATH, "..", "catan1v1", "core", lib), "catan1v1/core"),
 ]
 
