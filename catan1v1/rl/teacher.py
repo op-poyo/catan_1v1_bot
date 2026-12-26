@@ -95,8 +95,11 @@ def gen(a) -> None:
 
 
 def load(paths):
+    """Rows from these shards, minus games cut off at the action limit (z = 0): those are stuck loops."""
     parts = [dict(np.load(p)) for p in paths]
-    return {k: np.concatenate([d[k] for d in parts]) for k in parts[0]}
+    d = {k: np.concatenate([d[k] for d in parts]) for k in parts[0]}
+    keep = d["z"] != 0
+    return d if keep.all() else {k: v[keep] for k, v in d.items()}
 
 
 def kinds(mask: np.ndarray, act: np.ndarray) -> np.ndarray:
@@ -129,7 +132,7 @@ def metrics(net, d, batch: int = 2048) -> dict:
 
 def rows(p) -> int:
     with np.load(p) as d:
-        return len(d["z"])
+        return int((d["z"] != 0).sum())
 
 
 def train(a) -> None:
