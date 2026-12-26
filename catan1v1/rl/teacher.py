@@ -130,7 +130,7 @@ def metrics(net, d, batch: int = 2048) -> dict:
 def train(a) -> None:
     paths = sorted(glob.glob(os.path.join(a.data, "shard_*.npz")))
     hold, tr = load(paths[-1:]), load(paths[:-1])
-    net = H.load(a.model)
+    net = H.load(a.model, attn=tuple(int(x) for x in a.attn.split(",") if x))
     print(f"train {len(tr['z'])} rows, holdout {len(hold['z'])}; before {metrics(net.eval(), hold)}", flush=True)
     obs, mask = torch.from_numpy(tr["obs"]), torch.from_numpy(tr["mask"])
     pol = torch.from_numpy(tr["pol"])
@@ -204,6 +204,7 @@ def main(argv=None) -> None:
     t.add_argument("--z-mix", type=float, default=0.5)
     t.add_argument("--weight-setup", type=float, default=1.0, help="loss weight of setup settlement/road rows")
     t.add_argument("--weight-robber", type=float, default=1.0, help="loss weight of robber-tile rows")
+    t.add_argument("--attn", default="", help="attention after these blocks, e.g. 3,6,9 (new ones start at zero)")
     t.add_argument("--keep", type=float, default=0.0, help="share of the target taken from the starting net's policy")
     a = ap.parse_args(argv)
     gen(a) if a.cmd == "gen" else train(a)
