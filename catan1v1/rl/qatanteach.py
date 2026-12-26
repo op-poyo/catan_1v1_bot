@@ -4,7 +4,8 @@ Each game is our side (``setupmatch`` kinds; ``plain`` by default) against QATAN
 referee and the game mirrored into QATAN's simulator (``catan1v1.external.qatan``). QATAN's move is recorded at
 its own turns and, with probability --p-ours, at our side's turns as well (DAgger: labels on the positions our
 net reaches, which our side then plays its own move from). A row is the position from the mover's view, the
-move as one-hot ``pol``, and the game result ``z`` (``root`` = ``z``, so value targets are the result).
+move as one-hot ``pol``, the game result ``z`` and QATAN's own win estimate ``root`` (its critic, for the mover;
+``teacher train --z-mix`` blends the two as the value target).
 Each shard logs how often our net's top move already matches QATAN's (``agree``) on QATAN's and our turns.
 
   python -m catan1v1.rl.qatanteach --model runs/sunXL2/best.pt --out runs/qteach/data --hours 8
@@ -40,7 +41,7 @@ def gen_shard(student, net, qside, n: int, seed: int, p_ours: float, threads: in
     obs, mask, player = env.obs, env.mask, env.player
     q_seat = (np.arange(n) + seed) % 2
     res = np.full(n, -9)
-    rec = {k: [] for k in ("obs", "mask", "act", "top", "decider", "game", "by")}
+    rec = {k: [] for k in ("obs", "mask", "act", "top", "decider", "game", "by", "qv")}
     while (res == -9).any():
         live = res == -9
         m = mask.astype(bool)
@@ -62,6 +63,7 @@ def gen_shard(student, net, qside, n: int, seed: int, p_ours: float, threads: in
                 rec["decider"].append(player[k].astype(np.int8))
                 rec["game"].append(k.astype(np.int32))
                 rec["by"].append(ours[k].astype(np.int8))
+                rec["qv"].append(qside.values(k))
         idx = np.flatnonzero(ours)
         if len(idx):
             student.player = player
@@ -83,7 +85,8 @@ def gen_shard(student, net, qside, n: int, seed: int, p_ours: float, threads: in
     d["pol"][np.arange(len(act)), act] = 1
     w = res[d["game"]]
     d["z"] = np.where(w == d["decider"], 1.0, np.where(w == 1 - d["decider"], -1.0, 0.0)).astype(np.float32)
-    d["root"] = d["z"].copy()
+    qv = d.pop("qv")
+    d["root"] = np.where(np.isnan(qv), d["z"], qv).astype(np.float32)
     stats: Counter = Counter(qside.stats)
     for mr in mirrors:
         stats.update({k: v for k, v in mr.stats.items() if ":" not in k})

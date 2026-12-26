@@ -341,6 +341,35 @@ class QatanSide:
             self.stats["moves"] += 1
         return acts
 
+    def values(self, idx) -> np.ndarray:
+        """QATAN's win estimate in [-1, 1] for the player to move in each listed game (nan where the mirror is out
+        of step): its critic's value, used as a value target alongside the result."""
+        import torch
+
+        bot, out, rows = self.bot, np.full(len(idx), np.nan, np.float32), []
+        for j, i in enumerate(idx):
+            g = self.mirrors[i].view(int(self.player[i]))
+            if g.current_player_index == int(self.player[i]) and g.winning_player_index is None:
+                rows.append((j, cpp.FastGame(g, 0)))
+        b = bot.buf
+        val_fn = getattr(bot.critic, "value_only", None)
+        keys = ("tiles", "nodes", "edges", "players", "glob")
+        for c in range(0, len(rows), self.chunk):
+            part = rows[c : c + self.chunk]
+            b.ensure(len(part))
+            for k, (_, f) in enumerate(part):
+                f.encode(f.current_player_index, b.tiles[k], b.nodes[k], b.edges[k], b.players[k], b.glob[k],
+                         b.mask[k], bot.version)  # fmt: skip
+            x = {key: torch.as_tensor(getattr(b, key)[: len(part)], device=bot.device) for key in keys}
+            with torch.no_grad():
+                if val_fn is not None:
+                    v = val_fn(**x).float()
+                else:
+                    m = torch.as_tensor(b.mask[: len(part)], device=bot.device).bool()
+                    v = torch.tanh(0.5 * bot.critic(**x, mask=m)[2].float())
+            out[[j for j, _ in part]] = v.cpu().numpy()
+        return out
+
     def _network_pick(self, fast, game, ok) -> int:
         """QATAN's network's best move among those jvstokes allows (it forbids giving a resource
         received from the bank this turn), or -1."""
