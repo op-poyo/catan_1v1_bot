@@ -1,3 +1,5 @@
+import time
+
 import numpy as np
 import pytest
 
@@ -45,7 +47,13 @@ def test_helper_reports_advice_errors_instead_of_going_blank(tmp_path, monkeypat
     monkeypatch.setattr(A.Advisor, "advise", boom)
     client = TestClient(server.create_app(path))
     r = client.post("/frames", json={"frames": [], "refresh": True}).json()
-    assert not r["ok"] and "ValueError: bad hand" in r["error"]
+    assert not r["ok"] and "ValueError: bad hand" in r["error"]  # the instant answer
+    for _ in range(100):  # then the searched one
+        if not r.get("pending"):
+            break
+        time.sleep(0.05)
+        r = client.post("/frames", json={"frames": []}).json()
+    assert not r["ok"] and not r["pending"] and "ValueError: bad hand" in r["error"]
     assert client.post("/frames", json={"frames": []}).json() == r
     r = client.post("/frames", json={"frames": ["not base64!"]}).json()
     assert not r["ok"] and "reading a game message" in r["error"]

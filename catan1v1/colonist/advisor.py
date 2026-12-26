@@ -84,6 +84,15 @@ def follow_ups(trees: list[dict], player: int, n: int) -> dict[int, np.ndarray]:
     return out
 
 
+class Cancelled(Exception):
+    """Raised inside a search when the position it's for is no longer current."""
+
+
+def _certain(a: int) -> bool:
+    """Moves with no dice or card luck in them (builds, setup pieces, bank trades, end turn)."""
+    return a < E.A_ROBBER or a == E.A_END or E.A_TRADE <= a < E.A_KNIGHT
+
+
 def _pct(v: float) -> int:
     return round(50 * (v + 1))
 
@@ -130,7 +139,13 @@ class Advisor:
         self.top = top
         self.sims = sims
         self._pool = self._opt_pool = self._ev = None
-        self._roads: dict[bytes, np.ndarray] = {}  # setup road visits from the settlement search, by position
+        # searches done ahead of time, by (position, sims): the road under a searched settlement, and positions we
+        # are likely to face next, searched while the opponent thinks (``ponder``)
+        self._ready: dict[tuple[bytes, int], dict] = {}
+        self._last: dict | None = None
+        self.quick = False  # the net's instant answer: no search, so it is ready at once
+        self.stop = lambda: False  # True: abandon the search in progress (raises ``Cancelled``)
+        self.status: dict = {}  # progress of the search in progress: {"done", "of"}
 
     def budget(self, pmax: float, key: bool = False) -> int:
         """Sims for a move the net is ``pmax`` sure of (``ADAPT``), or the fixed budget. Robber and setup moves
@@ -158,7 +173,8 @@ class Advisor:
             pool.configure(S.SearchConfig(sims=sims, threads=1, gumbel_scale=0.0, obs_version=OBS_VERSION))
         pool.set_vp_belief(0, vp_belief)
         pool.set_root(0, g, player)
-        pool.run(self._ev)
+        self.status = {"done": 0, "of": sims, "stage": "move"}
+        pool.run(self._ev, self._tick)
         r, st = pool.result(0), pool.stats(0)
         trees = [pool.tree(0, w) for w in range(max(1, int(st["worlds"])))]
         trees = [t for t in trees if t is not None and len(t["visits"])]
@@ -218,9 +234,13 @@ class Advisor:
             p, v = np.zeros_like(p), 1.0
             p[wl[0]] = 1.0
             out["line"] = self._line(game, codec, wl)
-        elif (road := self._roads.get(g.obs(dec, version=OBS_VERSION).tobytes())) is not None:
-            p = road / road.sum()  # the settlement search already searched this road: no need to wait for it again
-            out["sims"] = int(road.sum())
+        elif (hit := self._ready.get((g.obs(dec, version=OBS_VERSION).tobytes(), self.sims))) is not None:
+            p = hit["p"] / hit["p"].sum()  # searched ahead of time: no need to wait for it again
+            v = v if hit["v"] is None else hit["v"]
+            out["sims"], out["ready"] = hit["sims"], True
+            out["line"] = self._line(game, codec, hit["line"])
+        elif self.quick and self.sims > 0:
+            out["quick"] = True
         elif self.sims > 0 and only is None and st["phase"] != D.P_DISCARD and jm.sum() > 1 and not plain_settle2(st):
             key = st["phase"] in KEY_PHASES
             sr = self._search(g, dec, self._belief, self.budget(float(p.max()), key))
@@ -229,6 +249,8 @@ class Advisor:
             out["line"] = self._line(game, codec, sr["line"])
             if st["phase"] == D.P_SETUP_SETTLE:
                 self._keep_roads(g, dec, sr["trees"], len(p))
+        if not self.quick:
+            self._last = {"g": g, "me": game.seat(game.me), "p": p, "belief": self._belief, "phase": st["phase"]}
         if st["phase"] == D.P_ROBBER:
             p = drop_dominated_robber(p, g.state(), dec)
         me_decides = out["my_turn"]
@@ -250,7 +272,7 @@ class Advisor:
         if st["phase"] == D.P_PRE_ROLL:
             out["roll"] = self._roll_values(g, dec)
         if out["my_turn"] and st["phase"] in (D.P_PRE_ROLL, D.P_MAIN) and only is None:
-            out["options"] = self._options(game, codec, st, cfg, dec)
+            out["options"] = self._options(game, codec, st, cfg, dec, search=not self.quick)
             opp = 1 - dec
             out["threats"] = [r for r in self._options(game, codec, st, cfg, opp, search=False, first=200)
                               if r["kind"] != "Dev card"]  # fmt: skip
@@ -266,13 +288,63 @@ class Advisor:
     def _keep_roads(self, g: E.Game, dec: int, trees: list[dict], n: int, min_visits: int = ROAD_VISITS) -> None:
         """Remember the road searched under each well-searched settlement, so the road advice is instant once the
         settlement is placed."""
-        self._roads.clear()
         for a, road in follow_ups(trees, dec, n).items():
             if road.sum() >= min_visits:
                 h = g.clone()
                 h.apply(a)
                 if h.decision == dec and h.state()["phase"] == D.P_SETUP_ROAD:
-                    self._roads[h.obs(dec, version=OBS_VERSION).tobytes()] = road
+                    key = (h.obs(dec, version=OBS_VERSION).tobytes(), self.sims)
+                    self._store(key, {"p": road, "v": None, "line": [], "sims": int(road.sum())})
+
+    def _tick(self, rows: int) -> None:
+        if self.stop():
+            raise Cancelled
+        self.status["done"] = rows
+
+    def _store(self, key: tuple[bytes, int], entry: dict) -> None:
+        self._ready[key] = entry
+        while len(self._ready) > 64:
+            self._ready.pop(next(iter(self._ready)))
+
+    def ponder(self) -> int:
+        """Follow the likeliest moves (no luck involved) from the last position advised to our next decision, or
+        on our pre-roll the position after a 7, and search it now, so its advice is ready when it comes. The
+        number of positions searched."""
+        last, done = self._last, 0
+        if last is None or self.sims <= 0:
+            return 0
+        g, me, p = last["g"], last["me"], last["p"]
+        starts = [(int(a), None) for a in np.argsort(-p)[: 1 if g.decision == me else 2] if p[a] >= 0.2]
+        if g.decision == me and last["phase"] == D.P_PRE_ROLL:
+            starts = [(E.A_ROLL, 7)]  # rolling a 7
+        for a, outcome in starts:
+            h = g.clone()
+            for _ in range(10):
+                if outcome is not None:
+                    if not h.apply_outcome(a, outcome):
+                        break
+                    outcome = None
+                elif _certain(a):
+                    h.apply(a)
+                else:
+                    break
+                if h.over or h.decision == me:
+                    break
+                seen = self._ready.get((h.obs(h.decision, version=OBS_VERSION).tobytes(), self.sims))
+                a = int(np.argmax(seen["p"] if seen is not None else self._scores(h, h.decision)[0]))
+            if h.over or h.decision != me:
+                continue
+            key = (h.obs(me, version=OBS_VERSION).tobytes(), self.sims)
+            st = h.state()
+            q, _, jm = self._scores(h, me)
+            if key in self._ready or st["phase"] == D.P_DISCARD or jm.sum() <= 1 or plain_settle2(st) or win_line(h):
+                continue
+            sr = self._search(h, me, last["belief"], self.budget(float(q.max()), st["phase"] in KEY_PHASES))
+            self._store(key, {"p": sr["p"], "v": sr["v"], "line": sr["line"], "sims": sr["sims"]})
+            if st["phase"] == D.P_SETUP_SETTLE:
+                self._keep_roads(h, me, sr["trees"], len(q))
+            done += 1
+        return done
 
     def _search_values(self, games: list, sims: int = OPTION_SIMS) -> list[float]:
         """Short searches of several positions at once (one batched net call per step): each one's searched value
@@ -294,7 +366,8 @@ class Advisor:
                 pool.set_root(i, games[i], games[i].decision)
             else:
                 pool.deactivate(i)
-        pool.run(self._ev)
+        self.status = {"done": 0, "of": sims * len(games), "stage": "options"}
+        pool.run(self._ev, self._tick)
         return [float(pool.stats(i)["root_search_value"]) for i in range(len(games))]
 
     def _value(self, games: list, seat: int, search: bool = False) -> np.ndarray:

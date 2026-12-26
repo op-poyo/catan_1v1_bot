@@ -4,7 +4,7 @@
   const vinco = location.hostname === "catan.dcog.com";
   let busy = false;
   let panel, body, hidden = false;
-  let sel = 0, selKey = "";
+  let sel = 0, selKey = "", shownId = 0, pending = false, lastA = null, toggleHide, toggleBoard;
   const LEVELS = [["fast", 50], ["normal", 200], ["strong", 800]];
   let sims = +localStorage.getItem("catanAdvisorSims") || 200, simsSent = 0;
   let onBoard = localStorage.getItem("catanAdvisorBoard") !== "0", ov;
@@ -28,6 +28,8 @@
       .p{font:13px system-ui,sans-serif;background:rgba(20,24,33,.93);color:#eee;border-radius:10px;width:280px;
          box-shadow:0 4px 18px rgba(0,0,0,.4);user-select:none}
       .b.wait{opacity:.45;transition:opacity .2s}
+      .prog{height:4px;background:#2a3040;border-radius:2px;margin:4px 0;overflow:hidden}
+      .prog i{display:block;height:100%;width:0;background:#c6e26b;transition:width .2s}
       .h{display:flex;justify-content:space-between;align-items:center;padding:7px 10px;cursor:move;font-weight:600}
       .h button{background:none;border:0;color:#aaa;cursor:pointer;font-size:14px}
       .b{padding:0 10px 10px}
@@ -41,24 +43,22 @@
       svg{display:block;margin:6px auto 0}
       .lv{display:flex;gap:4px;padding:0 10px 6px}.lv button{flex:1;background:#2a3040;color:#ccc;border:0;border-radius:4px;
          padding:2px 0;cursor:pointer;font-size:11px}.lv button.on{background:#c6e26b;color:#111}</style>
-      <div class="p"><div class="h"><span>Catan advisor</span><button title="hide">–</button></div>
+      <div class="p"><div class="h" title="Alt+H hide · Alt+B board ghost · Alt+1–4 or Alt+N pick a move"><span>Catan advisor</span><button title="hide">–</button></div>
       <div class="lv" title="search strength: stronger is slower">${LEVELS.map(([n, v]) =>
         `<button data-s="${v}">${n}</button>`).join("")}<button data-b="1" title="show the selected move on the Colonist board">on board</button></div>
       <div class="b"></div></div>`;
     panel = root.querySelector(".p");
     body = root.querySelector(".b");
     const lv = root.querySelector(".lv");
-    root.querySelector("button").onclick = () => {
-      hidden = !hidden; body.style.display = lv.style.display = hidden ? "none" : ""; place();
-    };
+    toggleHide = () => { hidden = !hidden; body.style.display = lv.style.display = hidden ? "none" : ""; place(); };
+    root.querySelector("button").onclick = toggleHide;
     const mark = () => lv.querySelectorAll("button").forEach((b) =>
       b.classList.toggle("on", b.dataset.b ? onBoard : +b.dataset.s === sims));
     lv.querySelectorAll("button[data-s]").forEach((b) => {
       b.onclick = () => { sims = +b.dataset.s; localStorage.setItem("catanAdvisorSims", sims); mark(); };
     });
-    lv.querySelector("button[data-b]").onclick = () => {
-      onBoard = !onBoard; localStorage.setItem("catanAdvisorBoard", onBoard ? "1" : "0"); mark(); place();
-    };
+    toggleBoard = () => { onBoard = !onBoard; localStorage.setItem("catanAdvisorBoard", onBoard ? "1" : "0"); mark(); place(); };
+    lv.querySelector("button[data-b]").onclick = toggleBoard;
     mark();
     const head = root.querySelector(".h");
     head.onmousedown = (e) => {
@@ -175,8 +175,17 @@
     body.querySelectorAll(".mv,.opt").forEach((r) => r.classList.toggle("sel", +r.dataset.i === sel));
   }
 
+  // The search's progress on the net's instant answer (``pending``), updated in place between answers.
+  function progress(a) {
+    const bar = body && body.querySelector(".prog i"), t = body && body.querySelector(".prog-t");
+    const p = (a && a.progress) || {}, f = p.of ? Math.min(1, (p.done || 0) / p.of) : 0;
+    if (bar) bar.style.width = (100 * f).toFixed(0) + "%";
+    if (t && p.of) t.textContent = `Net's instant pick; searching (${Math.min(p.done || 0, p.of)} of ${p.of} sims)…`;
+  }
+
   function show(a) {
     if (!panel) build();
+    lastA = a; shownId = (a && a.id) || 0; pending = !!(a && a.pending);
     if (!a || !a.ok) {
       if (ov) ov.innerHTML = "";
       body.innerHTML = `<div class="err">${esc((a && a.error) || "no data")}</div>` +
@@ -190,6 +199,8 @@
     const who = over ? "" : a.my_turn ? "Your move" : "Opponent to move (their likely move)";
     body.innerHTML =
       `<div>${a.win == null ? "" : `<span class="win">${a.win}%</span> win chance`}</div><div class="n">${who}</div>` +
+      (a.pending ? `<div class="prog"><i></i></div><div class="n prog-t">Net's instant pick; searching…</div>` :
+        a.ready ? `<div class="n">Searched ahead while you waited</div>` : "") +
       reviewHtml(a.review, over) + luckHtml(a.luck, over) +
       a.moves.map((m, i) => `<div class="mv${i === 0 ? " top" : ""}" data-i="${i}" title="click to show it on the map">` +
         `${esc(m.text)}<span class="pct">${m.p}%</span></div>`).join("") +
@@ -214,11 +225,31 @@
     place();
     ov.innerHTML = vinco ? "" : [...body.querySelectorAll("svg g.ghost")].map((g) => g.outerHTML).join("");
     ghost(sel);
+    progress(a);
   }
+
+  function pick(i) {
+    const n = (lastA && lastA.ok && lastA.moves) ? lastA.moves.length : 0;
+    if (i < n) { sel = i; show(lastA); }
+  }
+
+  // Alt+H hide, Alt+B board ghost, Alt+1..4 pick a move, Alt+N next move (not while typing in the chat).
+  document.addEventListener("keydown", (e) => {
+    if (!e.altKey || e.ctrlKey || e.metaKey || !panel) return;
+    const t = e.target;
+    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    const k = e.code, n = (lastA && lastA.moves) ? lastA.moves.length : 0;
+    if (k === "KeyH") toggleHide();
+    else if (k === "KeyB") toggleBoard();
+    else if (/^Digit[1-4]$/.test(k)) pick(+k.slice(5) - 1);
+    else if (k === "KeyN" && n) pick(sel >= 100 ? 0 : (sel + 1) % n);
+    else return;
+    e.preventDefault(); e.stopPropagation();
+  }, true);
 
   setInterval(() => {
     if (panel) place();
-    if (busy || (!queue.length && !matches.length && panel && sims === simsSent)) return;
+    if (busy || (!queue.length && !matches.length && panel && sims === simsSent && !pending)) return;
     const refresh = !panel || sims !== simsSent;
     simsSent = sims;
     const msg = vinco ? { vinco: true, matches, refresh, sims } : { frames: queue, refresh, sims };
@@ -231,7 +262,7 @@
       clearTimeout(wait); busy = false;
       if (body) body.classList.remove("wait");
       if (ov) ov.style.visibility = "";
-      show(a);
+      if (a && a.id && a.id === shownId) { pending = !!a.pending; progress(a); } else show(a);
     });
   }, 200);
 })();

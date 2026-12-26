@@ -138,7 +138,9 @@ class SearchPool:
         lib.search_apply(self._h, lg.ctypes.data_as(_f32p), v.ctypes.data_as(_f32p))
         self.rows = 0
 
-    def run(self, evaluator) -> dict:
+    def run(self, evaluator, on_batch=None) -> dict:
+        """Search to the end. ``on_batch(rows so far)`` is called after each net batch; an exception raised there
+        abandons the search (the next ``set_root`` starts afresh)."""
         t_eval = t_tree = 0.0
         batches = total = 0
         while True:
@@ -154,6 +156,8 @@ class SearchPool:
             t_eval += t2 - t1
             t_tree += time.perf_counter() - t2
             batches, total = batches + 1, total + n
+            if on_batch is not None:
+                on_batch(total)
         return {"eval_s": t_eval, "tree_s": t_tree, "batches": batches, "rows": total}
 
     def running(self) -> int:

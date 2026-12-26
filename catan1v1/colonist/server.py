@@ -12,7 +12,10 @@ VINCO (catan.dcog.com) support is off unless CATAN_ADVISOR_VINCO=1.
 from __future__ import annotations
 
 import argparse
+import atexit
 import base64
+import copy
+import itertools
 import json
 import os
 import sys
@@ -24,7 +27,7 @@ import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
-from .advisor import DEFAULT_MODEL, Advisor
+from .advisor import DEFAULT_MODEL, Advisor, Cancelled
 from .luck import Luck
 from .review import Review
 from .state import ColonistGame
@@ -86,9 +89,11 @@ def create_app(model: str = DEFAULT_MODEL) -> FastAPI:
         except Exception:
             return "unknown state"
 
-    def advise() -> dict:
+    def advise(game: ColonistGame) -> dict:
         try:
             return adv.advise(game)
+        except Cancelled:
+            raise
         except Exception as e:
             out = _failed(e, where())
             if dump and game.ready:
@@ -104,6 +109,74 @@ def create_app(model: str = DEFAULT_MODEL) -> FastAPI:
 
     last: dict = {"ok": False, "error": "waiting for a Colonist game (open or reload the game tab)"}
 
+    # Each new position gets the net's instant answer (``adv.quick``) at once, then a worker thread searches it and
+    # replaces the answer (``pending`` until then), then searches ahead (``adv.ponder``) until the next position.
+    pub = threading.Lock()  # guards ``last`` between the request thread and the worker
+    ids = itertools.count(1)
+    work: dict = {"thread": None, "stop": threading.Event()}
+
+    def decorate(snap: ColonistGame, out: dict, quick: bool = False) -> dict:
+        """The game review, luck report, map and trace line for one piece of advice."""
+        if snap.ready and not quick:
+            try:
+                out["review"] = review.update(snap, out)
+            except Exception as e:
+                out["review_error"] = str(e)
+            try:
+                out["luck"] = luck.update(snap, out)
+            except Exception as e:  # the advice still stands without the luck report
+                out["luck_error"] = str(e)
+        if snap.ready:
+            try:
+                extra = [(b["i"], b, col) for key, col in (("options", snap.me), ("threats", snap.opp))
+                         for r in out.get(key) or [] for b in r.get("best", []) if "i" in b]  # fmt: skip
+                out["svg"] = render(snap, out.get("moves") or [], out.get("line"), extra)
+            except Exception as e:  # the panel still works without the map
+                out["svg_error"] = str(e)
+        if trace and not quick:
+            with open(trace, "a") as f:
+                keep = ("ok", "error", "win", "my_turn", "legal_mismatch", "svg_error")
+                row = {k: out.get(k) for k in keep}
+                gs = snap.gs or {}
+                cs, ps = gs.get("currentState", {}), gs.get("playerStates", {})
+                row["state"] = [cs.get("turnState"), {c: ps[c].get("actionState") for c in ps}]
+                row["moves"] = [(m["text"], m["p"]) for m in out.get("moves", [])[:3]]
+                f.write(json.dumps(row) + "\n")
+        return out
+
+    def worker(snap: ColonistGame, stop: threading.Event) -> None:
+        adv.stop = stop.is_set
+        try:
+            full = decorate(snap, advise(snap))
+            with pub:
+                if not stop.is_set():
+                    last.clear()
+                    last.update(full, pending=False, id=next(ids))
+            adv.ponder()
+        except Cancelled:
+            pass
+        except Exception as e:  # the instant answer stays up
+            with pub:
+                last["pending"] = False
+            print(f"search failed: {e}", file=sys.stderr)
+        finally:
+            adv.stop = lambda: False
+
+    def stop_work() -> None:
+        t = work["thread"]
+        if t is not None:
+            work["stop"].set()
+            t.join()
+            work["thread"] = None
+
+    atexit.register(stop_work)  # a search still running in C++ at exit would abort the process
+
+    def start_work(snap: ColonistGame) -> None:
+        work["stop"] = threading.Event()
+        adv.status = {}
+        work["thread"] = threading.Thread(target=worker, args=(snap, work["stop"]), daemon=True)
+        work["thread"].start()
+
     @app.post("/frames")
     async def frames(req: Request):
         body = await req.json()
@@ -118,38 +191,29 @@ def create_app(model: str = DEFAULT_MODEL) -> FastAPI:
                         if game.ready:
                             save(m)
                 except Exception as e:
-                    last.clear()
-                    last.update(_failed(e, "reading a game message"))
-                    return last
+                    stop_work()
+                    with pub:
+                        last.clear()
+                        last.update(_failed(e, "reading a game message"), id=next(ids))
+                        return dict(last)
             if changed or body.get("refresh"):
-                last.clear()
-                last.update(advise())
-                if game.ready:
-                    try:
-                        last["review"] = review.update(game, last)
-                    except Exception as e:
-                        last["review_error"] = str(e)
-                    try:
-                        last["luck"] = luck.update(game, last)
-                    except Exception as e:  # the advice still stands without the luck report
-                        last["luck_error"] = str(e)
-                if game.ready:
-                    try:
-                        extra = [(b["i"], b, col) for key, col in (("options", game.me), ("threats", game.opp))
-                                 for r in last.get(key) or [] for b in r.get("best", []) if "i" in b]  # fmt: skip
-                        last["svg"] = render(game, last.get("moves") or [], last.get("line"), extra)
-                    except Exception as e:  # the panel still works without the map
-                        last["svg_error"] = str(e)
-                if trace:
-                    with open(trace, "a") as f:
-                        keep = ("ok", "error", "win", "my_turn", "legal_mismatch", "svg_error")
-                        row = {k: last.get(k) for k in keep}
-                        gs = game.gs or {}
-                        cs, ps = gs.get("currentState", {}), gs.get("playerStates", {})
-                        row["state"] = [cs.get("turnState"), {c: ps[c].get("actionState") for c in ps}]
-                        row["moves"] = [(m["text"], m["p"]) for m in last.get("moves", [])[:3]]
-                        f.write(json.dumps(row) + "\n")
-            return last
+                stop_work()
+                snap = copy.deepcopy(game)
+                adv.quick = True
+                try:
+                    first = decorate(snap, advise(snap), quick=True)
+                finally:
+                    adv.quick = False
+                with pub:
+                    keep = {k: last[k] for k in ("review", "luck") if k in last}
+                    last.clear()
+                    last.update(keep, **first, pending=True, id=next(ids))
+                start_work(snap)
+            with pub:
+                out = dict(last)
+            if out.get("pending"):
+                out["progress"] = dict(adv.status)
+            return out
 
     vinco = VincoGame()
     vinco_on = os.environ.get("CATAN_ADVISOR_VINCO") == "1"
@@ -161,6 +225,7 @@ def create_app(model: str = DEFAULT_MODEL) -> FastAPI:
             return {"ok": False, "error": "VINCO support is off (start the helper with CATAN_ADVISOR_VINCO=1)"}
         body = await req.json()
         with lock:
+            stop_work()
             set_sims(body)
             changed = False
             for m in body.get("matches", []):
