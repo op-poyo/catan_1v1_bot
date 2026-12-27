@@ -228,6 +228,12 @@ class Mirror:
             while g.is_discarding:
                 g.execute(next(iter(g.playable_actions)))
             self.pending.clear()
+        if g.is_discarding and int(d["phase"]) != 4:
+            # cppanatron still wants a discard jvstokes doesn't: finish it there (the hands are overwritten below)
+            cards = [int(np.sum(d[f"p{q}_res"])) for q in range(2)]
+            self.stats[f"extra_discard:jv{cards}:cpp{[int(sum(g.player(q).resources)) for q in range(2)]}"] += 1
+            while g.is_discarding:
+                g.execute(next(iter(g.playable_actions)))
         for q in range(2):
             hand = [int(d[f"p{q}_res"][RES_J[r]]) for r in CPP_RES]
             if list(g.player(q).resources) != hand:
@@ -310,7 +316,9 @@ class QatanSide:
         groups: dict[str, list] = {"open": [], "net": [], "search": []}
         for i in idx:
             mi, p = self.mirrors[i], int(self.player[i])
-            if mask[i, E.A_DISCARD : E.A_DISCARD + 5].any() and (mi.pending or mi.g.current_player_index != p):
+            if mask[i, E.A_DISCARD : E.A_DISCARD + 5].any() and (
+                mi.pending or mi.g.current_player_index != p or not mi.g.is_discarding
+            ):
                 # both seats discard and the two engines order them differently: QATAN's copy can't be trusted
                 # here (it picked builds), so discard the card held most, keeping the hand even
                 held = np.full(5, -1)
