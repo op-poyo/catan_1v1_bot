@@ -2,6 +2,8 @@
 
 ``gen``: net self-play. Each pre-roll position gets Vbar, the net's value averaged over K dice rolls.
 A position where the net ends its turn with p > 0.9 gets target -Vbar of the opponent's next (pre-roll) position.
+``rollout``: positions from net self-play, each labelled with the mean result of ``--rolls`` playouts by the net
+(target ``z``) and the real game result (``zg``, used for the held-out report).
 ``train``: fine-tune toward game results plus ``--wc`` x those targets, KL-anchored to the starting policy;
 reports on held-out games: result MSE, the value jump across those turn ends, pre-roll vs dice-average gap.
 """
@@ -107,10 +109,71 @@ def gen(a) -> None:
     print("saved", keep.sum(), "rows", ng - N, "finished games", flush=True)
 
 
+def rollout(a) -> None:
+    net = H.load(a.model).to(H.DEV).eval()
+    rng = np.random.default_rng(a.seed)
+    cfg = E.Config(auto_forced=0)
+    N, K = a.envs, a.rolls
+    env = E.VecEnv(N, seed=a.seed, threads=a.threads, config=cfg)
+    env.reset()
+    obs, mask, player = env.obs, env.mask, env.player
+    ST, OBS, M, P, G, ZG = [], [], [], [], [], []
+    rows = [[] for _ in range(N)]
+    gid, ng, t0 = np.arange(N), N, time.time()
+    for _ in range(a.steps):
+        act = H.act(net, obs, mask, greedy=False)[0]
+        pick = np.flatnonzero((rng.random(N) < a.sample) & (mask.sum(1) > 1))
+        if len(pick):
+            for i, st in zip(pick, env.get_flat_states(pick)):
+                rows[i].append(len(ZG))
+                ST.append(st), OBS.append(obs[i].astype(np.float16)), M.append(mask[i].astype(bool))
+                P.append(player[i]), G.append(gid[i]), ZG.append(np.nan)
+        obs, mask, player, done, info = env.step(act)
+        for i in np.flatnonzero(done):
+            w = info[i, 0]
+            for r in rows[i]:
+                ZG[r] = 0.0 if w < 0 else (1.0 if P[r] == w else -1.0)
+            rows[i], gid[i], ng = [], ng, ng + 1
+    ZG, P, ST = np.array(ZG, np.float32), np.array(P), np.array(ST)
+    n = len(ZG)
+    print(n, "positions from", ng - N, "finished games", f"{time.time() - t0:.0f}s", flush=True)
+    Z = np.full(n, np.nan, np.float32)
+    B = max(1, a.batch // K)
+    ro = E.VecEnv(B * K, seed=a.seed + 1, threads=a.threads, config=cfg)
+    for s in range(0, n, B):
+        idx = np.arange(s, min(n, s + B))
+        sl = np.concatenate([idx, np.repeat(idx[:1], B - len(idx))])
+        ro.set_states(np.arange(B * K), np.repeat(ST[sl], K, 0), rng.integers(1, 2**63, B * K, dtype=np.uint64))
+        res, fin = np.zeros(B * K, np.float32), np.zeros(B * K, bool)
+        o, m = ro.obs, ro.mask
+        for _ in range(a.max_steps):
+            o, m, _, done, info = ro.step(H.act(net, o, m, greedy=False)[0])
+            new = (done > 0) & ~fin
+            if new.any():
+                w, me = info[new, 0], np.repeat(P[sl], K)[new]
+                res[new] = np.where(w < 0, 0.0, np.where(w == me, 1.0, -1.0))
+                fin |= new
+            if fin.mean() >= a.finish:
+                break
+        res, fin = res.reshape(B, K), fin.reshape(B, K)
+        Z[idx] = ((res * fin).sum(1) / np.maximum(fin.sum(1), 1))[: len(idx)]
+        if (s // B) % 10 == 0:
+            print(f"{s + len(idx)}/{n} labelled {time.time() - t0:.0f}s", flush=True)
+    keep = ~np.isnan(ZG)
+    np.savez(a.out, obs=np.array(OBS)[keep], mask=np.array(M)[keep], z=Z[keep], zg=ZG[keep],
+             game=(np.array(G) + a.seed * 10_000_000)[keep], tgt=np.full(keep.sum(), np.nan, np.float32),
+             kind=np.zeros(keep.sum(), np.int8), nxt=-np.ones(keep.sum(), int))  # fmt: skip
+    ok = keep & (ZG != 0)
+    print("saved", keep.sum(), "positions; rollout mean vs game result: MSE", f"{((Z[ok] - ZG[ok]) ** 2).mean():.4f}",
+          "corr", f"{np.corrcoef(Z[ok], ZG[ok])[0, 1]:.4f}", flush=True)  # fmt: skip
+
+
 def _load(files):
     parts, off = {}, 0
     for f in files:
         x = dict(np.load(f))
+        x["is_roll"] = np.full(len(x["z"]), "zg" in x)
+        x.setdefault("zg", x["z"])
         x["nxt"] = np.where(x["nxt"] >= 0, x["nxt"] + off, -1)
         off += len(x["z"])
         for k, v in x.items():
@@ -121,15 +184,18 @@ def _load(files):
 def report(net, d, idx, tag) -> None:
     v = np.full(len(d["z"]), np.nan, np.float32)
     v[idx] = _values(net, d["obs"][idx], d["mask"][idx])
-    z, k, tg = d["z"][idx], d["kind"][idx], d["tgt"][idx]
+    z, k, tg = d["zg"][idx], d["kind"][idx], d["tgt"][idx]
     ok = z != 0
     e = idx[(k == 2) & (d["nxt"][idx] >= 0)]
     g = v[e] + v[d["nxt"][e]]
     g = g[~np.isnan(g)]
     pr = (k == 1) & ~np.isnan(tg)
-    print(f"{tag}: result MSE {((v[idx][ok] - z[ok]) ** 2).mean():.4f} corr {np.corrcoef(v[idx][ok], z[ok])[0, 1]:.4f}"
-          f" | turn-end jump n={len(g)} mean {g.mean():+.4f} std {g.std():.4f} |mean| {np.abs(g).mean():.4f}"
-          f" | pre-roll vs dice avg {np.abs(v[idx][pr] - tg[pr]).mean():.4f}", flush=True)  # fmt: skip
+    out = f"{tag}: result MSE {((v[idx][ok] - z[ok]) ** 2).mean():.4f} corr {np.corrcoef(v[idx][ok], z[ok])[0, 1]:.4f}"
+    if len(g):
+        out += f" | turn-end jump n={len(g)} mean {g.mean():+.4f} std {g.std():.4f} |mean| {np.abs(g).mean():.4f}"
+    if pr.any():
+        out += f" | pre-roll vs dice avg {np.abs(v[idx][pr] - tg[pr]).mean():.4f}"
+    print(out, flush=True)
 
 
 def train(a) -> None:
@@ -151,12 +217,13 @@ def train(a) -> None:
             o = torch.from_numpy(d["obs"][b].astype(np.float32)).to(H.DEV)
             m = torch.from_numpy(d["mask"][b]).to(H.DEV)
             z, tg = torch.from_numpy(d["z"][b]).to(H.DEV), torch.from_numpy(d["tgt"][b]).to(H.DEV)
+            roll_t = torch.from_numpy(d["is_roll"][b]).to(H.DEV)
             with torch.no_grad():
                 lo = H.forward(old, o, m)[0]
             with torch.autocast(H.DEV.type, dtype=torch.float16, enabled=H.DEV.type == "cuda"):
                 lg, v = net(o)[:2]
             lg, v = lg.float().masked_fill(~m, -1e9), v.float()
-            zm, cm = z != 0, ~torch.isnan(tg)
+            zm, cm = (z != 0) | roll_t, ~torch.isnan(tg)
             loss = ((v - z)[zm] ** 2).mean()
             if a.wc and cm.any():
                 loss = loss + a.wc * ((v - torch.nan_to_num(tg))[cm] ** 2).mean() * cm.float().mean() / frac
@@ -184,6 +251,18 @@ def main(argv=None) -> None:
     g.add_argument("--keep", type=float, default=0.3, help="fraction of other positions kept for the result loss")
     g.add_argument("--threads", type=int, default=8)
     g.add_argument("--seed", type=int, default=1)
+    r = sub.add_parser("rollout")
+    r.add_argument("--model", required=True)
+    r.add_argument("--out", required=True)
+    r.add_argument("--envs", type=int, default=256)
+    r.add_argument("--steps", type=int, default=4000)
+    r.add_argument("--sample", type=float, default=0.02, help="chance a position is labelled, per env step")
+    r.add_argument("--rolls", type=int, default=16)
+    r.add_argument("--batch", type=int, default=4096, help="playouts stepped together")
+    r.add_argument("--max-steps", type=int, default=1500)
+    r.add_argument("--finish", type=float, default=0.97, help="stop a batch once this fraction of playouts ended")
+    r.add_argument("--threads", type=int, default=8)
+    r.add_argument("--seed", type=int, default=1)
     t = sub.add_parser("train")
     t.add_argument("--model", required=True)
     t.add_argument("--data", nargs="+", required=True)
@@ -194,7 +273,7 @@ def main(argv=None) -> None:
     t.add_argument("--lr", type=float, default=3e-5)
     t.add_argument("--bs", type=int, default=512)
     a = ap.parse_args(argv)
-    gen(a) if a.cmd == "gen" else train(a)
+    {"gen": gen, "rollout": rollout, "train": train}[a.cmd](a)
 
 
 if __name__ == "__main__":
