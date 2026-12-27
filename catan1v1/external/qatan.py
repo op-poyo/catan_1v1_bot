@@ -462,17 +462,15 @@ class QatanSide:
             out = bot.actor(**x, mask=torch.as_tensor(b.mask[:1], device=bot.device).bool())
         logits = out[0][0].float().cpu().numpy()
         legal = {int(f) for f in fast.legal_flat()}
-        top = int(np.argmax(logits))
-        if (top not in legal or 0 in legal) and self.stats["net_dumps"] < 3:
+        if not legal and self.stats["net_dumps"] < 4:
             self.stats["net_dumps"] += 1
-            ll, m = logits[sorted(legal)], b.mask[0]
-            bad = [k for k in keys if not np.isfinite(getattr(b, k)[0]).all()]
+            pts = [[int(fast.actual_points(q)), int(fast.public_points(q))] for q in range(2)]
+            vps = [int(game.player(q).actual_victory_points) for q in range(2)]
             self.stats[
-                f"netdump:top{top}={logits[top]:.3g} nan{int(np.isnan(logits).sum())} inf{int(np.isinf(logits).sum())} "
-                f"legal{sorted(legal)[:6]}n{len(legal)} legal_logits{float(np.nanmin(ll)):.3g}.."
-                f"{float(np.nanmax(ll)):.3g} "
-                f"mask_n{int(m.sum())} mask_on{np.flatnonzero(m)[:6].tolist()} badin{bad} "
-                f"phase{fast.phase} cur{fast.current_player_index} prompt{str(game.current_prompt)[13:]}"
+                f"netdump:over{fast.over} winner{fast.winner} chance{fast.chance_pending} phase{fast.phase} "
+                f"cur{fast.current_player_index} turn{fast.turn_player_index} pts{pts} target{fast.target} "
+                f"game_vps{vps} game_win{game.winning_player_index} game_acts{len(list(game.playable_actions))} "
+                f"prompt{str(game.current_prompt)[13:]}"
             ] += 1
         for f in np.argsort(-logits):
             if int(f) in legal:
