@@ -125,6 +125,20 @@ Panel features:
 - **Trade offers**: your win chance if an open player trade is accepted, against now.
 All of these, plus the end of the game, have been checked in a full live game against a Colonist bot.
 
+### Game analysis
+
+The helper saves every Colonist game to the `games` folder (next to the exe, or the current folder from source).
+To review them, double-click `analyse games.bat` in the Windows download, or open
+`http://127.0.0.1:8765/analysis` while the helper runs (from source without the helper:
+`python -m catan1v1.colonist.analyse [games folder]`, on port 8766). New games are analysed in the background, about
+half a minute each, and cached in `games/.analysis`.
+- **Games**: result, lowest win chance, a win-chance graph, dice luck and flags (comebacks from under 10%,
+  missed sure wins, costly moves), with filters.
+- **Are the win chances right?**: how often you won from each win-chance band, over all finished games.
+- **Each game**: a board replay with a slider (← → keys) and a clickable win-chance graph, the advisor's top moves
+  and plan at each position, the biggest swings (dice, your move or theirs), costly moves and luck.
+- **Missed wins**: positions where a win this turn needed no luck but the game went on.
+
 **TwoSheep.io** 1v1 games work too, with the same extension and helper: open a 1v1 game on
 [twosheep.io](https://twosheep.io) and the panel appears. It reads the game the TwoSheep page has already decoded,
 and gives the top moves, the win estimate and the planned line. The board ghost and the Colonist-specific trackers

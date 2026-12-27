@@ -53,3 +53,21 @@ def test_year_of_plenty_into_a_winning_build():
                     assert h.over and h.winner == me
             g.apply(int(rng.choice(g.legal_actions())))
     assert found > 0
+
+
+def test_roll_then_win_only_when_a_seven_cannot_cost_cards():
+    found = 0
+    for seed in range(12):
+        g, rng = E.Game(seed=seed), np.random.default_rng(seed)
+        while not g.over and found < 4:
+            if g.phase == F.PRE_ROLL and (line := F.after_roll_line(g)):
+                found += 1
+                me = g.decision
+                assert line[0] == E.A_ROLL and g.state()[f"p{me}_res"].sum() <= g.config.discard_limit
+                h = g.clone()
+                h.apply(E.A_ROLL)
+                while h.decision == me and h.phase not in (F.MAIN,):
+                    h.apply(int(h.legal_actions()[0]))  # a 7: any robber spot, any steal
+                assert F.win_line(h) is not None
+            g.apply(int(rng.choice(g.legal_actions())))
+    assert found > 0

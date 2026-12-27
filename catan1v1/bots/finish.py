@@ -103,6 +103,24 @@ def win_line(g: E.Game, max_nodes: int = 20000, first: range | None = None) -> l
     return dfs(g, [])
 
 
+def after_roll_line(g: E.Game, max_nodes: int = 20000) -> list[int] | None:
+    """Before the roll: roll, then a line that wins this turn whatever comes up, or None.
+
+    A roll only adds cards, and a 7 costs none while the hand is within the discard limit, so a line that works
+    with the current hand still works after rolling (barring the roll emptying the bank of a card the line takes)."""
+    if g.over or g.phase != PRE_ROLL:
+        return None
+    st = g.state()
+    me = int(st["decision"])
+    if int(st["cur"]) != me or int(np.sum(st[f"p{me}_res"])) > g.config.discard_limit:
+        return None
+    st["phase"] = MAIN
+    h = type(g)(config=g.config)
+    h.set_state(st)
+    line = win_line(h, max_nodes)
+    return [E.A_ROLL] + line if line else None
+
+
 def first_moves(env, idx: np.ndarray, max_nodes: int = 20000) -> np.ndarray:
     """For each env in ``idx`` of a vectorised env: the first move of a sure win this turn, or -1."""
     out = np.full(len(idx), -1, np.int64)

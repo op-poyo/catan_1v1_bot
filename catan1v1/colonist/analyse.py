@@ -1,0 +1,306 @@
+"""Game analysis: replay the advisor's saved Colonist games and show them in a local web page (``/analysis``).
+
+Each game is replayed through the advisor as if live: your win chance at every position, the top moves, the moves
+that cost you win chance, luck, and each turn where a sure win was on the board but the turn ended without it.
+Across finished games: how often you won from each win-chance band, which shows whether the estimates run high or
+low. Results are cached in ``.analysis`` inside the games folder, so each game is analysed once.
+
+    python -m catan1v1.colonist.analyse [games folder]      (the Windows build: catan-colonist-advisor.exe --analyse)
+"""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import glob
+import json
+import os
+import threading
+import time
+import webbrowser
+
+from .luck import Luck
+from .review import Review, _dice, _signature
+from .state import TS_OVER, ColonistGame, _seq
+from .svg import render
+
+VERSION = 1
+SIMS = 100
+LOW = 10  # win chance (%) below which a won game counts as a comeback
+LOG_WINNER = 45
+VP_WEIGHT = {"0": 1, "1": 2, "2": 1, "3": 2, "4": 2}  # settlements, cities, VP cards, longest road, largest army
+PAGE = os.path.join(os.path.dirname(__file__), "analysis.html")
+
+
+def read_game(path: str) -> list[dict]:
+    with open(path) as f:
+        return [json.loads(x) for x in f if x.strip()]
+
+
+def winner(game: ColonistGame) -> int | None:
+    """The winning colour of a finished game (the log's winner line, else the most points), or None."""
+    gs = game.gs or {}
+    if (gs.get("currentState") or {}).get("turnState") != TS_OVER:
+        return None
+    for e in reversed(_seq(gs.get("gameLogState") or {})):
+        t = e.get("text") or {}
+        if t.get("type") == LOG_WINNER and t.get("playerColor") is not None:
+            return int(t["playerColor"])
+
+    def vp(c: int) -> int:
+        s = gs["playerStates"][str(c)].get("victoryPointsState") or {}
+        return sum(VP_WEIGHT.get(k, 0) * int(v) for k, v in s.items())
+
+    return max(game.order, key=vp)
+
+
+def _turn(game: ColonistGame) -> int:
+    return int(((game.gs or {}).get("currentState") or {}).get("completedTurns") or 0)
+
+
+def analyse_game(path: str, adv, stop=lambda: False) -> dict:
+    """Replay one saved game through ``adv`` (an ``Advisor``); the per-position record the page shows."""
+    game, review, luck = ColonistGame(), Review(), Luck()
+    positions: list[dict] = []
+    shown: dict[int, int] = {}  # turn -> the panel's last win chance on your turn, when the file has it
+    sig, last_luck = None, None
+    for m in read_game(path):
+        if stop():
+            raise InterruptedError
+        if "advice" in m:
+            a = m["advice"]
+            if a.get("my_turn") and a.get("win") is not None:
+                shown[int(a.get("turn") or 0)] = int(a["win"])
+            continue
+        if not game.feed(m) or not game.ready or game.me is None:
+            continue
+        s = _signature(game.gs)
+        if s == sig:
+            continue
+        sig = s
+        snap = copy.deepcopy(game)
+        out = adv.advise(snap)
+        review.update(snap, out)
+        last_luck = luck.update(snap, out)
+        if not out.get("ok") or out.get("win") is None:
+            continue
+        moves = out.get("moves") or []
+        try:
+            svg = render(snap, moves, out.get("line"))
+        except Exception:  # noqa: BLE001  (the position still counts without its map)
+            svg = ""
+        d = _dice(snap.gs)
+        positions.append({
+            "turn": _turn(snap), "mine": bool(out.get("my_turn")), "win": int(out["win"]),
+            "winning": bool(out.get("winning")), "dice": [d[1], d[2]] if d[0] else None,
+            "moves": [{"text": x["text"], "p": x["p"]} for x in moves],
+            "line": [x.get("text", "") for x in out.get("line") or []], "svg": svg,
+        })  # fmt: skip
+    w = winner(game)
+    result = None if w is None else int(w == game.me)
+    mine = [p for p in positions if p["mine"]]
+    missed, seen = [], set()
+    for i, p in enumerate(positions):
+        if p["winning"] and p["mine"] and p["turn"] not in seen:
+            seen.add(p["turn"])
+            ended = result == 1 and not any(q["turn"] > p["turn"] for q in positions[i:])
+            if not ended:
+                missed.append({"pos": i, "turn": p["turn"], "line": p["moves"][0]["text"] if p["moves"] else ""})
+    low = min(range(len(positions)), key=lambda i: positions[i]["win"]) if mine else None
+    swings = []
+    for i in range(1, len(positions)):
+        a, b = positions[i - 1], positions[i]
+        cause = "dice" if b["dice"] and a["dice"] != b["dice"] else ("your move" if a["mine"] else "their move")
+        swings.append({"pos": i, "turn": b["turn"], "delta": b["win"] - a["win"], "cause": cause})
+    swings = sorted(swings, key=lambda s: -abs(s["delta"]))[:10]
+    costly = [mv for mv in review.moves if (mv.get("loss") or 0) >= 5]
+    return {
+        "version": VERSION, "file": os.path.basename(path), "result": result, "turns": _turn(game),
+        "me": game.me, "positions": positions, "missed": missed, "swings": swings,
+        "costly": sorted(costly, key=lambda m: -m["loss"])[:15], "moves_judged": len(review.moves),
+        "luck": last_luck, "shown": shown,
+        "low": None if low is None else {"pos": low, "turn": positions[low]["turn"], "win": positions[low]["win"]},
+    }  # fmt: skip
+
+
+def summary(a: dict) -> dict:
+    """What the game list needs (not the positions)."""
+    pts = [p["win"] for p in a["positions"] if p["mine"]]
+    step = max(1, len(a["positions"]) // 60)
+    return {k: a[k] for k in ("file", "result", "turns", "low", "missed")} | {
+        "spark": [p["win"] for p in a["positions"][::step]], "points": pts,
+        "luck": (a.get("luck") or {}).get("dice_win"), "costly": len(a.get("costly") or []),
+    }  # fmt: skip
+
+
+def calibration(games: list[dict]) -> list[dict]:
+    """For each 10-point band of win chance on your turn: positions, games, and how often you won them."""
+    rows = []
+    for b in range(0, 100, 10):
+        n = won = 0
+        ids = set()
+        for i, g in enumerate(games):
+            if g.get("result") is None:
+                continue
+            for w in g["points"]:
+                if b <= w < b + 10 or (b == 90 and w == 100):
+                    n, won = n + 1, won + g["result"]
+                    ids.add(i)
+        rows.append({"band": b, "positions": n, "games": len(ids), "won": round(100 * won / n, 1) if n else None})
+    return rows
+
+
+class Library:
+    """The games folder and its analyses: a background thread analyses new games, one at a time."""
+
+    def __init__(self, folder: str, model: str, sims: int = SIMS, advisor=None, busy=lambda: False):
+        self.folder, self.model, self.sims, self.busy = folder, model, sims, busy
+        self.cache = os.path.join(folder, ".analysis")
+        self._adv = advisor
+        self._lock = threading.Lock()
+        self._thread: threading.Thread | None = None
+        self._stop = threading.Event()
+        self.status = {"running": False, "done": 0, "total": 0, "current": None, "errors": {}}
+
+    def files(self) -> list[str]:
+        return sorted((os.path.basename(f) for f in glob.glob(os.path.join(self.folder, "*.jsonl"))), reverse=True)
+
+    def _cached(self, name: str) -> str:
+        return os.path.join(self.cache, name[: -len(".jsonl")] + ".json")
+
+    def load(self, name: str) -> dict | None:
+        """The analysis of one game, if it is cached and up to date."""
+        src, out = os.path.join(self.folder, name), self._cached(name)
+        if os.path.basename(name) != name or not os.path.exists(out) or not os.path.exists(src):
+            return None
+        try:
+            with open(out, encoding="utf-8") as f:
+                a = json.load(f)
+        except (OSError, ValueError):
+            return None
+        ok = a.get("version") == VERSION and a.get("size") == os.path.getsize(src) and a.get("sims") == self.sims
+        return a if ok else None
+
+    def games(self) -> dict:
+        rows, waiting = [], []
+        for name in self.files():
+            a = self.load(name)
+            if a is None:
+                waiting.append(name)
+                rows.append({"file": name, "pending": True, "error": self.status["errors"].get(name)})
+            else:
+                rows.append(summary(a))
+        done = [r for r in rows if not r.get("pending")]
+        return {"folder": os.path.abspath(self.folder), "games": rows, "calibration": calibration(done),
+                "status": dict(self.status), "waiting": len(waiting), "low": LOW, "sims": self.sims}  # fmt: skip
+
+    def start(self) -> None:
+        with self._lock:
+            if self._thread is not None and self._thread.is_alive():
+                return
+            todo = [n for n in self.files() if self.load(n) is None and n not in self.status["errors"]]
+            if not todo:
+                return
+            self._stop.clear()
+            self.status.update(running=True, done=0, total=len(todo), current=None)
+            self._thread = threading.Thread(target=self._run, args=(todo,), daemon=True)
+            self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread is not None:
+            self._thread.join()
+
+    def _halt(self) -> bool:
+        """Stop requested? While a live game is busy, wait here so the analysis doesn't slow its advice."""
+        while self.busy() and not self._stop.is_set():
+            self.status["paused"] = True
+            time.sleep(1)
+        self.status["paused"] = False
+        return self._stop.is_set()
+
+    def _advisor(self):
+        if self._adv is None:
+            from .advisor import Advisor
+
+            self._adv = Advisor(self.model, sims=self.sims)
+            self._adv.stop = self._stop.is_set
+        return self._adv
+
+    def _run(self, todo: list[str]) -> None:
+        try:
+            for name in todo:
+                if self._stop.is_set():
+                    break
+                self.status["current"] = name
+                src = os.path.join(self.folder, name)
+                try:
+                    size = os.path.getsize(src)
+                    a = analyse_game(src, self._advisor(), self._halt)
+                    a.update(size=size, sims=self.sims, made=time.strftime("%Y-%m-%d %H:%M"))
+                    os.makedirs(self.cache, exist_ok=True)
+                    with open(self._cached(name), "w", encoding="utf-8") as f:
+                        json.dump(a, f)
+                except InterruptedError:
+                    break
+                except Exception as e:  # noqa: BLE001  (one bad file shouldn't stop the rest)
+                    if self._stop.is_set():
+                        break
+                    self.status["errors"][name] = f"{type(e).__name__}: {e}"
+                self.status["done"] += 1
+        finally:
+            self.status.update(running=False, current=None)
+
+
+def attach(app, lib: Library) -> None:
+    """The analysis page and its data, on the helper's server."""
+    from fastapi import HTTPException
+    from fastapi.responses import HTMLResponse
+
+    @app.get("/analysis", response_class=HTMLResponse)
+    def page():
+        with open(PAGE, encoding="utf-8") as f:
+            return f.read()
+
+    @app.get("/analysis/games")
+    def games():
+        lib.start()
+        return lib.games()
+
+    @app.get("/analysis/game/{name}")
+    def game(name: str):
+        a = lib.load(name)
+        if a is None:
+            raise HTTPException(404, "not analysed yet")
+        return a
+
+
+def main(argv=None) -> None:
+    import uvicorn
+    from fastapi import FastAPI
+
+    from .advisor import DEFAULT_MODEL
+    from .server import games_folder
+
+    ap = argparse.ArgumentParser(prog="python -m catan1v1.colonist.analyse")
+    ap.add_argument("folder", nargs="?", default=games_folder())
+    ap.add_argument("--model", default=DEFAULT_MODEL)
+    ap.add_argument("--sims", type=int, default=SIMS, help="search per position (more is slower and stronger)")
+    ap.add_argument("--port", type=int, default=8766)
+    ap.add_argument("--no-browser", action="store_true")
+    a = ap.parse_args(argv)
+    app = FastAPI()
+    lib = Library(a.folder, a.model, a.sims)
+    attach(app, lib)
+    url = f"http://127.0.0.1:{a.port}/analysis"
+    print(f"game analysis for {os.path.abspath(a.folder)}: {url}")
+    if not a.no_browser:
+        threading.Timer(1.0, webbrowser.open, (url,)).start()
+    try:
+        uvicorn.run(app, host="127.0.0.1", port=a.port, log_level="warning", access_log=False)
+    finally:
+        lib.stop()
+
+
+if __name__ == "__main__":
+    main()

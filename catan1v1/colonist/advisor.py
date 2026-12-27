@@ -8,7 +8,7 @@ import warnings
 import numpy as np
 import torch
 
-from ..bots.finish import win_line
+from ..bots.finish import after_roll_line, win_line
 from ..core import engine as E
 from ..rl.hexplus import HexPlus
 from ..rl.robber import drop_dominated_robber
@@ -291,7 +291,9 @@ class Advisor:
         p, v, jm = self._scores(g, dec, only)
         codec = D.ActionCodec(game.bmap)
         self._belief = self._vp_belief(game, g)
-        wl = win_line(g, first=only) if out["my_turn"] and game.special != "mono" else None
+        wl = None
+        if out["my_turn"] and game.special != "mono":
+            wl = win_line(g, first=only) or (after_roll_line(g) if only is None else None)
         if wl:
             p, v = np.zeros_like(p), 1.0
             p[wl[0]] = 1.0
@@ -676,7 +678,7 @@ class Advisor:
         dec = int(st["decision"])
         out["my_turn"] = dec == game.human
         p, v, jm = self._scores(g, dec)
-        if out["my_turn"] and (wl := win_line(g)):
+        if out["my_turn"] and (wl := win_line(g) or after_roll_line(g)):
             p, v = np.zeros_like(p), 1.0
             p[wl[0]] = 1.0
             out["line"] = [d for d in (describe(st, a) for a in wl) if d["kind"] in LINE_KINDS]
@@ -728,7 +730,7 @@ class Advisor:
                 jm &= chk.mask
             if not chk.ok:
                 out["legal_mismatch"] = ["engine and VINCO disagree on the legal moves"]
-        if out["my_turn"] and (wl := win_line(g)) and all(jm[a] for a in wl[:1]):
+        if out["my_turn"] and (wl := win_line(g) or after_roll_line(g)) and all(jm[a] for a in wl[:1]):
             p, v = np.zeros_like(p), 1.0
             p[wl[0]] = 1.0
             out["line"] = [d for d in (describe(st, a) for a in wl) if d["kind"] in LINE_KINDS]

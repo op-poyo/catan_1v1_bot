@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Game analysis</title>
+<style>
+  :root { --bg:#f6f4ef; --card:#fff; --ink:#222; --mute:#777; --line:#e3dfd6; --good:#2e7d32; --bad:#c62828; --acc:#1e63d6; }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.45 system-ui, sans-serif; background:var(--bg); color:var(--ink); }
+  header { display:flex; gap:20px; align-items:center; padding:12px 24px; background:#2b2a27; color:#fff; }
+  header h1 { font-size:17px; margin:0; } header a { color:#ddd; text-decoration:none; } header a.on { color:#fff; font-weight:600; }
+  header .status { margin-left:auto; font-size:12px; color:#bbb; }
+  main { max-width:1200px; margin:0 auto; padding:20px 24px; }
+  .cards { display:flex; gap:12px; flex-wrap:wrap; margin-bottom:16px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px 16px; }
+  .stat b { display:block; font-size:22px; } .stat span { color:var(--mute); font-size:12px; }
+  h2 { font-size:15px; margin:20px 0 8px; }
+  table { border-collapse:collapse; width:100%; background:var(--card); border:1px solid var(--line); }
+  th, td { padding:6px 10px; border-bottom:1px solid var(--line); text-align:left; vertical-align:middle; }
+  th { font-size:12px; color:var(--mute); font-weight:600; cursor:default; } th.sort { cursor:pointer; }
+  tr.row:hover { background:#faf8f2; cursor:pointer; }
+  .won { color:var(--good); font-weight:600; } .lost { color:var(--bad); font-weight:600; } .mute { color:var(--mute); }
+  .flag { display:inline-block; padding:1px 6px; border-radius:9px; font-size:11px; margin-right:4px; background:#eee; }
+  .flag.miss { background:#fde2e1; color:#a01; } .flag.comeback { background:#e2f3e4; color:#185; }
+  .filters button { border:1px solid var(--line); background:#fff; padding:4px 10px; border-radius:14px; cursor:pointer; margin-right:6px; }
+  .filters button.on { background:var(--ink); color:#fff; border-color:var(--ink); }
+  .grid { display:grid; grid-template-columns: 280px 1fr; gap:16px; }
+  .moves li { margin:2px 0; } .moves .p { color:var(--mute); margin-left:6px; }
+  .note { color:var(--mute); font-size:12px; }
+  .ctl { display:flex; gap:8px; align-items:center; margin:8px 0; } .ctl input[type=range] { flex:1; }
+  .ctl button { padding:3px 10px; }
+  .clickable { cursor:pointer; color:var(--acc); }
+  svg.chart { background:var(--card); border:1px solid var(--line); border-radius:8px; display:block; width:100%; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Game analysis</h1>
+  <a href="#/" id="nav-home">Games</a><a href="#/missed" id="nav-missed">Missed wins</a>
+  <span class="status" id="status"></span>
+</header>
+<main id="app">Loading…</main>
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
+const sg = (x) => (x == null ? "" : (x > 0 ? "+" : "") + x);
+const fileDate = (f) => { const m = f.match(/^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)/); return m ? `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]}` : f; };
+const resText = (r) => (r === 1 ? '<span class="won">Won</span>' : r === 0 ? '<span class="lost">Lost</span>' : '<span class="mute">Unfinished</span>');
+let lib = null, filter = "all", sortKey = "file", sortDir = -1, current = null, pos = 0;
+
+function spark(pts, w = 160, h = 34) {
+  if (!pts || pts.length < 2) return "";
+  const xs = pts.map((_, i) => (i * w) / (pts.length - 1));
+  const d = pts.map((p, i) => `${xs[i].toFixed(1)},${(h - (h * p) / 100).toFixed(1)}`).join(" ");
+  return `<svg width="${w}" height="${h}"><line x1="0" x2="${w}" y1="${h / 2}" y2="${h / 2}" stroke="#ddd"/><polyline fill="none" stroke="#2a7" stroke-width="1.5" points="${d}"/></svg>`;
+}
+
+function calChart(rows) {
+  const w = 360, h = 220, pad = 30, sx = (x) => pad + ((w - 2 * pad) * x) / 100, sy = (y) => h - pad - ((h - 2 * pad) * y) / 100;
+  let s = `<svg class="chart" viewBox="0 0 ${w} ${h}" style="max-width:${w}px">`;
+  s += `<line x1="${sx(0)}" y1="${sy(0)}" x2="${sx(100)}" y2="${sy(100)}" stroke="#bbb" stroke-dasharray="4 3"/>`;
+  for (const t of [0, 50, 100]) s += `<text x="${sx(t)}" y="${h - 10}" font-size="10" text-anchor="middle" fill="#777">${t}%</text><text x="${pad - 6}" y="${sy(t) + 3}" font-size="10" text-anchor="end" fill="#777">${t}%</text>`;
+  s += `<text x="${w / 2}" y="${h}" font-size="10" text-anchor="middle" fill="#777">advisor's win chance</text>`;
+  for (const r of rows) if (r.won != null) {
+    const rad = Math.max(3, Math.min(12, Math.sqrt(r.positions)));
+    s += `<circle cx="${sx(r.band + 5)}" cy="${sy(r.won)}" r="${rad}" fill="#1e63d6" opacity="0.7"><title>${r.band}-${r.band + 10}%: won ${r.won}% of ${r.positions} positions (${r.games} games)</title></circle>`;
+  }
+  return s + "</svg>";
+}
+
+async function loadLib() {
+  lib = await (await fetch("/analysis/games")).json();
+  const st = lib.status;
+  $("#status").textContent = st.running ? (st.paused ? `Analysis paused while you play (${st.done}/${st.total} done)` : `Analysing ${st.done + 1}/${st.total}: ${st.current}`) : lib.waiting ? `${lib.waiting} not analysed` : `All ${lib.games.length} games analysed · ${lib.sims} sims per position`;
+  return lib;
+}
+
+function overview() {
+  const done = lib.games.filter((g) => !g.pending), fin = done.filter((g) => g.result != null);
+  const won = fin.filter((g) => g.result === 1).length;
+  const low = fin.filter((g) => g.low && g.low.win < lib.low), lowWon = low.filter((g) => g.result === 1).length;
+  const missed = done.reduce((n, g) => n + g.missed.length, 0);
+  let h = `<div class="cards">
+    <div class="card stat"><b>${lib.games.length}</b><span>games saved</span></div>
+    <div class="card stat"><b>${won}/${fin.length}</b><span>finished games won</span></div>
+    <div class="card stat"><b>${lowWon}/${low.length}</b><span>won after dropping below ${lib.low}%</span></div>
+    <div class="card stat"><b>${missed}</b><span>sure wins not taken</span></div></div>`;
+  h += `<h2>Are the win chances right?</h2><div class="grid" style="grid-template-columns:380px 1fr"><div>${calChart(lib.calibration)}</div><div><table><tr><th>Advisor said</th><th>Positions</th><th>Games</th><th>You won</th></tr>`;
+  for (const r of lib.calibration) h += `<tr><td>${r.band}–${r.band + 10}%</td><td>${r.positions}</td><td>${r.games}</td><td>${r.won == null ? "" : r.won + "%"}</td></tr>`;
+  h += `</table><p class="note">Every position on your turn in finished games, by the advisor's win chance. If the estimates are right, the dots sit on the dashed line. Positions in one game aren't independent, so with few games this is rough.</p></div></div>`;
+  const shown = done.concat(lib.games.filter((g) => g.pending)).filter((g) => g.pending ? filter === "all" :
+    filter === "all" || (filter === "won" && g.result === 1) || (filter === "lost" && g.result === 0) ||
+    (filter === "comeback" && g.result === 1 && g.low && g.low.win < lib.low) || (filter === "missed" && g.missed.length));
+  const key = { file: (g) => g.file, turns: (g) => g.turns ?? 0, low: (g) => g.low?.win ?? 101, luck: (g) => g.luck ?? 0 }[sortKey];
+  shown.sort((a, b) => (key(a) > key(b) ? 1 : key(a) < key(b) ? -1 : 0) * sortDir);
+  h += `<h2>Games</h2><div class="filters">` + ["all", "won", "lost", "comeback", "missed"].map((f) => `<button data-f="${f}" class="${f === filter ? "on" : ""}">${{ all: "All", won: "Won", lost: "Lost", comeback: `Comebacks (won from under ${lib.low}%)`, missed: "Missed wins" }[f]}</button>`).join("") + `</div><br>`;
+  h += `<table><tr><th class="sort" data-k="file">Date</th><th>Result</th><th class="sort" data-k="turns">Turns</th><th class="sort" data-k="low">Lowest win chance</th><th>Win chance over the game</th><th class="sort" data-k="luck">Dice luck</th><th>Flags</th></tr>`;
+  for (const g of shown) {
+    if (g.pending) { h += `<tr><td>${fileDate(g.file)}</td><td colspan="6" class="mute">${g.error ? "Couldn't analyse: " + esc(g.error) : "Waiting to be analysed…"}</td></tr>`; continue; }
+    const flags = (g.result === 1 && g.low && g.low.win < lib.low ? `<span class="flag comeback">comeback</span>` : "") + (g.missed.length ? `<span class="flag miss">${g.missed.length} missed win${g.missed.length > 1 ? "s" : ""}</span>` : "") + (g.costly ? `<span class="flag">${g.costly} costly move${g.costly > 1 ? "s" : ""}</span>` : "");
+    h += `<tr class="row" data-file="${esc(g.file)}"><td>${fileDate(g.file)}</td><td>${resText(g.result)}</td><td>${g.turns}</td><td>${g.low ? `${g.low.win}% (turn ${g.low.turn})` : ""}</td><td>${spark(g.spark)}</td><td>${g.luck == null ? "" : sg(g.luck) + " pts"}</td><td>${flags}</td></tr>`;
+  }
+  h += `</table><p class="note">Folder: ${esc(lib.folder)}</p>`;
+  $("#app").innerHTML = h;
+  document.querySelectorAll(".filters button").forEach((b) => (b.onclick = () => { filter = b.dataset.f; overview(); }));
+  document.querySelectorAll("th.sort").forEach((t) => (t.onclick = () => { sortDir = sortKey === t.dataset.k ? -sortDir : 1; sortKey = t.dataset.k; overview(); }));
+  document.querySelectorAll("tr.row").forEach((r) => (r.onclick = () => (location.hash = "#/game/" + encodeURIComponent(r.dataset.file))));
+}
+
+function missedPage() {
+  const rows = lib.games.filter((g) => !g.pending).flatMap((g) => g.missed.map((m) => ({ ...m, file: g.file })));
+  let h = `<h2>Sure wins not taken</h2><p class="note">Positions on your turn where a win this turn needed no luck, and the game didn't end that turn.</p>`;
+  if (!rows.length) h += `<p>None found.</p>`;
+  else {
+    h += `<table><tr><th>Game</th><th>Turn</th><th>Winning line</th></tr>`;
+    for (const r of rows) h += `<tr class="row" data-file="${esc(r.file)}" data-pos="${r.pos}"><td>${fileDate(r.file)}</td><td>${r.turn}</td><td>${esc(r.line)}</td></tr>`;
+    h += `</table>`;
+  }
+  $("#app").innerHTML = h;
+  document.querySelectorAll("tr.row").forEach((r) => (r.onclick = () => (location.hash = `#/game/${encodeURIComponent(r.dataset.file)}/${r.dataset.pos}`)));
+}
+
+function winChart(a, w = 900, h = 180) {
+  const P = a.positions, n = P.length, pad = 26, sx = (i) => pad + ((w - 2 * pad) * i) / Math.max(1, n - 1), sy = (v) => h - pad - ((h - 2 * pad) * v) / 100;
+  let s = `<svg class="chart" id="wc" viewBox="0 0 ${w} ${h}">`;
+  for (const t of [0, 50, 100]) s += `<line x1="${pad}" x2="${w - pad}" y1="${sy(t)}" y2="${sy(t)}" stroke="${t === 50 ? "#ccc" : "#eee"}"/><text x="${pad - 4}" y="${sy(t) + 3}" font-size="10" text-anchor="end" fill="#888">${t}</text>`;
+  let lastTurn = -1;
+  P.forEach((p, i) => { if (p.turn !== lastTurn && p.turn % 10 === 0) s += `<text x="${sx(i)}" y="${h - 8}" font-size="10" text-anchor="middle" fill="#888">${p.turn}</text>`; lastTurn = p.turn; });
+  s += `<polyline fill="none" stroke="#2a7" stroke-width="1.8" points="${P.map((p, i) => `${sx(i).toFixed(1)},${sy(p.win).toFixed(1)}`).join(" ")}"/>`;
+  for (const m of a.missed) s += `<circle cx="${sx(m.pos)}" cy="${sy(P[m.pos].win)}" r="5" fill="#c62828"><title>Missed win, turn ${m.turn}</title></circle>`;
+  s += `<line id="cursor" x1="${sx(pos)}" x2="${sx(pos)}" y1="${pad - 6}" y2="${h - pad}" stroke="#1e63d6"/>`;
+  s += `<rect x="0" y="0" width="${w}" height="${h}" fill="transparent" id="wcHit"/></svg>`;
+  return { s, sx, pad, w, n };
+}
+
+function luckTable(l) {
+  if (!l) return "";
+  const rows = [["Rolls (7s)", (s) => `${s.rolls} (${s.sevens})`], ["Dice luck, win pts", (s) => sg(s.win)], ["Cards: got / average", (s) => `${s.got} / ${s.expected}`],
+    ["Blocked by robber", (s) => s.blocked], ["Discarded", (s) => s.discard_own7 + s.discard_their7], ["Cards stolen from", (s) => s.stolen]];
+  return `<table><tr><th></th><th>You</th><th>Them</th></tr>` + rows.map(([k, f]) => `<tr><td>${k}</td><td>${f(l.you)}</td><td>${f(l.them)}</td></tr>`).join("") + `</table>`;
+}
+
+function showPos() {
+  const a = current, p = a.positions[pos];
+  $("#board").innerHTML = p.svg || '<p class="note">No map for this position.</p>';
+  const c = $("#cursor"), x = current._chart.sx(pos); c.setAttribute("x1", x); c.setAttribute("x2", x);
+  $("#slider").value = pos;
+  $("#posinfo").innerHTML = `<b>Turn ${p.turn}</b> · ${p.mine ? "your decision" : "their decision"}${p.dice ? ` · last roll ${p.dice[0] + p.dice[1]}` : ""}<br>
+    Your win chance: <b>${p.win}%</b>${p.winning ? ' · <span class="won">sure win this turn</span>' : ""}
+    <ol class="moves">${p.moves.map((m) => `<li>${esc(m.text)}<span class="p">${m.p}%</span></li>`).join("")}</ol>
+    ${p.line.length ? `<div class="note">Plan: ${p.line.map(esc).join(", then ")}</div>` : ""}`;
+}
+
+async function gamePage(name, start) {
+  const r = await fetch("/analysis/game/" + encodeURIComponent(name));
+  if (!r.ok) { $("#app").innerHTML = `<p>${esc(name)} isn't analysed yet. <a href="#/">Back</a></p>`; return; }
+  current = await r.json();
+  const a = current;
+  pos = Math.min(Math.max(0, start ?? a.low?.pos ?? 0), a.positions.length - 1);
+  const ch = winChart(a); a._chart = ch;
+  const jump = (i, text) => `<span class="clickable" data-pos="${i}">${text}</span>`;
+  const findTurn = (t) => Math.max(0, a.positions.findIndex((p) => p.turn >= t));
+  let h = `<p><a href="#/">← All games</a></p><h2>${fileDate(a.file)} · ${resText(a.result)} in ${a.turns} turns${a.low ? ` · lowest ${a.low.win}% (turn ${a.low.turn})` : ""}</h2>`;
+  h += ch.s + `<div class="ctl"><button id="prev">◀</button><input type="range" id="slider" min="0" max="${a.positions.length - 1}" value="${pos}"><button id="next">▶</button><span class="note">← → keys step; click the chart to jump</span></div>`;
+  h += `<div class="grid"><div><div class="card" id="board"></div></div><div><div class="card" id="posinfo"></div>`;
+  h += `<h2>Biggest swings</h2><table><tr><th>Turn</th><th>Change</th><th>After</th></tr>${a.swings.map((s) => `<tr><td>${jump(s.pos, s.turn)}</td><td class="${s.delta > 0 ? "won" : "lost"}">${sg(s.delta)}</td><td>${s.cause}</td></tr>`).join("")}</table>`;
+  h += `<h2>Moves that cost win chance</h2>` + (a.costly.length ? `<table><tr><th>Turn</th><th>Cost</th><th>Advisor preferred (not played)</th></tr>${a.costly.map((m) => `<tr><td>${jump(findTurn(m.turn), m.turn)}</td><td class="lost">${m.loss == null ? "" : "−" + m.loss}</td><td>${esc(m.best)}</td></tr>`).join("")}</table>` : `<p class="note">None of 5+ points.</p>`);
+  if (a.missed.length) h += `<h2>Sure wins not taken</h2><table>${a.missed.map((m) => `<tr><td>${jump(m.pos, "Turn " + m.turn)}</td><td>${esc(m.line)}</td></tr>`).join("")}</table>`;
+  h += `<h2>Luck</h2>${luckTable(a.luck)}</div></div>`;
+  $("#app").innerHTML = h;
+  document.querySelectorAll("[data-pos]").forEach((e) => (e.onclick = () => { pos = +e.dataset.pos; showPos(); }));
+  $("#slider").oninput = (e) => { pos = +e.target.value; showPos(); };
+  $("#prev").onclick = () => { pos = Math.max(0, pos - 1); showPos(); };
+  $("#next").onclick = () => { pos = Math.min(a.positions.length - 1, pos + 1); showPos(); };
+  $("#wcHit").onclick = (e) => {
+    const box = e.target.getBoundingClientRect(), x = ((e.clientX - box.left) / box.width) * ch.w;
+    pos = Math.round(((x - ch.pad) / (ch.w - 2 * ch.pad)) * (ch.n - 1)); pos = Math.min(Math.max(0, pos), ch.n - 1); showPos();
+  };
+  showPos();
+}
+
+document.addEventListener("keydown", (e) => {
+  if (!current || !location.hash.startsWith("#/game/")) return;
+  if (e.key === "ArrowLeft") pos = Math.max(0, pos - 1); else if (e.key === "ArrowRight") pos = Math.min(current.positions.length - 1, pos + 1); else return;
+  e.preventDefault(); showPos();
+});
+
+async function route() {
+  const h = location.hash || "#/";
+  $("#nav-home").className = h === "#/" ? "on" : ""; $("#nav-missed").className = h === "#/missed" ? "on" : "";
+  await loadLib();
+  const m = h.match(/^#\/game\/([^/]+)(?:\/(\d+))?/);
+  if (m) { await gamePage(decodeURIComponent(m[1]), m[2] == null ? undefined : +m[2]); return; }
+  current = null;
+  if (h === "#/missed") missedPage(); else overview();
+}
+window.addEventListener("hashchange", route);
+setInterval(async () => { if (current) return; const was = lib && lib.status.done; await loadLib(); if (lib.status.done !== was && !current) (location.hash === "#/missed" ? missedPage : overview)(); }, 3000);
+route();
+</script>
+</body>
+</html>
