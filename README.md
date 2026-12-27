@@ -62,10 +62,10 @@ A Chrome extension shows our strongest network's suggested move while you play a
 [Colonist.io](https://colonist.io): the top moves, a win estimate and a mini map with the move highlighted.
 It only reads the game data Colonist sends to your browser; it never makes moves for you.
 
-The model is `models/net_a2.pt` (a 2.6M-parameter board-graph network: our self-play net `sunXL2`, then trained in two
-rounds to copy QATAN's moves). Its raw network scores 46% against QATAN's
-(200 pairs). With 256-sim search it scores only 32% against QATAN's full Fast bot (100 pairs), whose turn planning and
-playouts are stronger than our search.
+The model is `models/net_a4.pt` (a 2.6M-parameter board-graph network: our self-play net `sunXL2`, then trained in four
+rounds on QATAN's moves and win estimates). With 256-sim search it scores 51% against QATAN's raw network and 63%
+against the previous model `net_a2` with the same search (200 pairs each). QATAN's full Fast bot is still well ahead:
+its turn planning and playouts are stronger than our search.
 The search spends more sims on moves the network is unsure of (`CATAN_ADVISOR_ADAPT=0` turns that off). It was trained
 without player trades, so its accept/decline estimate for open trade offers is only a rough hint.
 

@@ -309,10 +309,19 @@ class QatanSide:
     ``mirrors`` must hold one ``Mirror`` per environment; the match updates them after every step.
     ``chunk``: most games searched in one batch. QATAN's buffers keep the size of the largest batch, which
     with 64 games at once reached 13 GB.
+    ``opening`` / ``search``: False switches off the preset's opening search / its search after setup.
     ``last_ok``: for the last call's moves, whether QATAN chose it (False for desynced games' stand-in moves).
     """
 
-    def __init__(self, preset: str = "v53_fast", device: str = "auto", seed: int = 0, chunk: int = 16):
+    def __init__(
+        self,
+        preset: str = "v53_fast",
+        device: str = "auto",
+        seed: int = 0,
+        chunk: int = 16,
+        opening: bool = True,
+        search: bool = True,
+    ):
         from qatan import load_qatan_bot
         from qatan.player import ROAD, SETTLEMENT
 
@@ -321,6 +330,10 @@ class QatanSide:
 
             device = "cuda" if torch.cuda.is_available() else "cpu"
         self.bot = load_qatan_bot(preset=preset, device=device)
+        if not opening:
+            self.bot.opener = None  # setup moves come from QATAN's placement net alone
+        if not search:
+            self.bot.searcher = None  # moves after setup come from QATAN's net alone
         self.unpinned = _unpin(self.bot)
         self.bot.seed = seed
         self.phases = SETTLEMENT, ROAD
