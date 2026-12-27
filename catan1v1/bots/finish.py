@@ -57,8 +57,10 @@ def _hopeless(s: np.ndarray, me: int, need: int) -> bool:
     return need > (cards + yop) // 4 + bonus
 
 
-def win_line(g: E.Game, max_nodes: int = 20000) -> list[int] | None:
-    """Moves for ``g.decision`` that win the game this turn without any luck, or None (also when the search ran out)."""
+def win_line(g: E.Game, max_nodes: int = 20000, first: range | None = None) -> list[int] | None:
+    """Moves for ``g.decision`` that win the game this turn without any luck, or None (also when the search ran out).
+
+    ``first`` limits the opening move, e.g. to the Year of Plenty picks while that card is being played."""
     me = g.decision
     cur = _OFF["cur"].start
     if g.over or g.phase not in (PRE_ROLL, MAIN, ROBBER, FREE_ROAD) or _flat(g)[cur] != me:
@@ -75,6 +77,8 @@ def win_line(g: E.Game, max_nodes: int = 20000) -> list[int] | None:
             return None
         budget[0] -= 1
         m = h.legal().astype(bool) & ~_SKIP
+        if first is not None and not line:
+            m &= np.isin(np.arange(len(m)), first)
         for a in _ORDER[m[_ORDER]]:
             c = h.clone()
             c.apply(int(a))
