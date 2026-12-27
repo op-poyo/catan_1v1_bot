@@ -5,7 +5,7 @@ Each game is mirrored in QATAN's simulator (see ``catan1v1.external.qatan``); th
 or hand that fails to carry over, and those counts are printed with the result.
 
 Sides: anything ``setupmatch`` takes (``plain``, ``search:sims=256,settle2=plain``, ``jv``, ``jvsearch:...``)
-or ``qatan[:preset=v53|v53_fast|bare,device=cuda,chunk=16,opening=0,search=0]``.
+or ``qatan[:preset=v53|v53_fast|bare,device=cuda,chunk=16,opening=0,search=0,cut=playouts+plan2]``.
 Needs the QATAN checkout at ``../qatan`` (or $QATAN_DIR).
 
   python -m catan1v1.rl.qatanmatch --model runs/sunXL/best.pt --a search:sims=256,settle2=plain \
@@ -39,6 +39,7 @@ def side(kind: str, net, n: int, threads: int, seed: int = 0):
         int(kv.get("chunk", 16)),
         opening=kv.get("opening", "1") != "0",
         search=kv.get("search", "1") != "0",
+        cut=kv.get("cut", ""),
     )
 
 

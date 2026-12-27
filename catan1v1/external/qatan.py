@@ -303,6 +303,14 @@ def _unpin(obj, depth: int = 3) -> int:
     return n
 
 
+# parts of QATAN's search after setup that ``cut=`` switches off (join several with "+")
+CUTS = {
+    "playouts": "samples=0",  # no play-outs: the planned-turn values decide
+    "plan2": "ply2_plans=0",  # no look at our own next turn after the reply
+    "reply": "reply_plans=0,ply2_plans=0,reply_leaf_k=1",  # no opponent reply either: this turn's plan only
+}
+
+
 class QatanSide:
     """A match-harness player (``f(env, obs, mask, idx) -> actions``) that asks QATAN for each move.
 
@@ -310,6 +318,7 @@ class QatanSide:
     ``chunk``: most games searched in one batch. QATAN's buffers keep the size of the largest batch, which
     with 64 games at once reached 13 GB.
     ``opening`` / ``search``: False switches off the preset's opening search / its search after setup.
+    ``cut``: parts of the search after setup to switch off, see ``CUTS``.
     ``last_ok``: for the last call's moves, whether QATAN chose it (False for desynced games' stand-in moves).
     """
 
@@ -321,6 +330,7 @@ class QatanSide:
         chunk: int = 16,
         opening: bool = True,
         search: bool = True,
+        cut: str = "",
     ):
         from qatan import load_qatan_bot
         from qatan.player import ROAD, SETTLEMENT
@@ -334,6 +344,15 @@ class QatanSide:
             self.bot.opener = None  # setup moves come from QATAN's placement net alone
         if not search:
             self.bot.searcher = None  # moves after setup come from QATAN's net alone
+        elif cut:
+            from qatan import PRESETS
+            from qatan.deep_search import DeepConfig, DeepSearcher
+
+            text = next(p["search"] for p in PRESETS if p["id"] == preset)
+            cfg = DeepConfig.parse(",".join([text] + [CUTS[c] for c in cut.split("+")]))
+            cfg.guess = False
+            b = self.bot
+            b.searcher = DeepSearcher(b.actor, b.critic, b.spaces, cfg, device=device, seed=seed)
         self.unpinned = _unpin(self.bot)
         self.bot.seed = seed
         self.phases = SETTLEMENT, ROAD
