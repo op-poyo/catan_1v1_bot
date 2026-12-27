@@ -28,6 +28,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from .advisor import DEFAULT_MODEL, Advisor, Cancelled
+from .analyse import Library, attach
 from .luck import Luck
 from .review import Review
 from .state import ColonistGame
@@ -49,9 +50,10 @@ def games_folder() -> str:
 
 
 def load_game(path: str) -> list[dict]:
-    """The messages of one saved game, in order (feed them to a fresh ``ColonistGame``)."""
+    """The messages of one saved game, in order (feed them to a fresh ``ColonistGame``), without the advice lines."""
     with open(path) as f:
-        return [json.loads(line) for line in f if line.strip()]
+        msgs = [json.loads(line) for line in f if line.strip()]
+    return [m for m in msgs if "advice" not in m]
 
 
 def create_app(model: str = DEFAULT_MODEL) -> FastAPI:
@@ -68,6 +70,11 @@ def create_app(model: str = DEFAULT_MODEL) -> FastAPI:
     dump = os.environ.get("CATAN_ADVISOR_DUMP")  # optional: save the game state when advice fails
     games_dir = os.environ.get("CATAN_ADVISOR_GAMES", games_folder())
     saved = {"id": None, "file": None}
+    live = {"t": 0.0}
+    if games_dir != "0":  # analysis waits while a game is being played (a message in the last 2 minutes)
+        lib = Library(games_dir, model, busy=lambda: time.monotonic() - live["t"] < 120)
+        attach(app, lib)
+        atexit.register(lib.stop)
 
     def save(m: dict) -> None:
         """Append one game message to the current game's file (a new file for each new game or reload)."""
@@ -150,6 +157,10 @@ def create_app(model: str = DEFAULT_MODEL) -> FastAPI:
         adv.stop = stop.is_set
         try:
             full = decorate(snap, advise(snap))
+            if full.get("ok") and full.get("win") is not None and snap.game_id == game.game_id:
+                cs = (snap.gs or {}).get("currentState") or {}
+                save({"advice": {"win": full["win"], "my_turn": bool(full.get("my_turn")), "sims": full.get("sims"),
+                                 "turn": cs.get("completedTurns")}})  # fmt: skip
             with pub:
                 if not stop.is_set():
                     last.clear()
@@ -189,6 +200,7 @@ def create_app(model: str = DEFAULT_MODEL) -> FastAPI:
                 try:
                     m = game_message(base64.b64decode(b64))
                     if m is not None:
+                        live["t"] = time.monotonic()
                         changed |= game.feed(m)
                         if game.ready:
                             save(m)

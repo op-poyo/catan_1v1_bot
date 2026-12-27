@@ -10,6 +10,7 @@ lib = "_core.dll" if sys.platform == "win32" else "_core.so"
 datas = [
     (os.path.join(SPECPATH, "..", "models", "net_a4.pt"), "models"),
     (os.path.join(SPECPATH, "..", "catan1v1", "core", lib), "catan1v1/core"),
+    (os.path.join(SPECPATH, "..", "catan1v1", "colonist", "analysis.html"), "catan1v1/colonist"),
 ]
 
 a = Analysis(

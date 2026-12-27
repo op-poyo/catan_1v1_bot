@@ -49,6 +49,7 @@ jobs:
         shell: bash
         run: |
           mkdir out && cp dist/catan-colonist-advisor.exe out/ && cp -r extension/colonist out/extension
+          printf '@"%%~dp0catan-colonist-advisor.exe" --analyse\r\n' > "out/analyse games.bat"
           cd out && 7z a ../catan-colonist-advisor-windows.zip .
       - uses: actions/upload-artifact@v4
         with:
