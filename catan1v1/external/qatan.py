@@ -372,6 +372,15 @@ class QatanSide:
                 if a >= 0:
                     kind = _KINDS[int(np.searchsorted(_KIND_AT, a, side="right")) - 1]
                     self.stats[f"illegal:{kind}:{games[i].current_prompt}"] += 1
+                    if kind == "city" and self.stats["city_dumps"] < 4:
+                        self.stats["city_dumps"] += 1
+                        st, p, n = env.get_state(int(i)), int(self.player[i]), a - E.A_CITY
+                        g = games[i]
+                        jv = f"jv_phase{int(st['phase'])} own{int(st['node_owner'][n])} lvl{int(st['node_level'][n])} "
+                        jv += f"res{list(map(int, st[f'p{p}_res']))} cities_left{int(st[f'p{p}_cities_left'])}"
+                        cp = f"cpp_cur{g.current_player_index} res{list(g.player(p).resources)}"
+                        cp += f" pend{self.mirrors[i].pending}"
+                        self.stats[f"citydump:seat{p}:node{n}:{jv}:{cp}"] += 1
                 ok = mask[i].copy()
                 ok[E.A_TRADE : E.A_KNIGHT] = 0  # no more bank trades, or QATAN can loop on trades until the action cap
                 if not ok.any():
