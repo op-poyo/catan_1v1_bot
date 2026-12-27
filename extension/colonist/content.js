@@ -206,6 +206,15 @@
     ov.setAttribute("viewBox", [-cx * k, -cy * k, r.width * k, r.height * k].map((v) => v.toFixed(1)).join(" "));
   }
 
+  // Lighter ghosts for the real board than the mini-map's: thin pale rings, a slim road, a solid but small piece.
+  const BOARD_GHOST = `<style>
+    g.ghost [stroke="#ffeb3b"]{stroke:#fff6c2;stroke-width:1.4px;opacity:.8}
+    g.ghost line[stroke="#ffeb3b"]{stroke-width:4px;opacity:.35}
+    g.ghost line:not([stroke="#ffeb3b"]):not([stroke-dasharray]){stroke-width:2.2px;opacity:.95}
+    g.ghost rect{opacity:.9;stroke:rgba(0,0,0,.55);stroke-width:.5px;stroke-dasharray:none}
+    g.ghost [stroke="#80deea"]{stroke:#b2ebf2;stroke-width:1.3px;opacity:.75}
+    g.ghost text{font-size:7px;stroke-width:.25px;opacity:.9}</style>`;
+
   function ghost(i) {
     body.querySelectorAll("svg g.ghost").forEach((g) => { g.style.display = +g.dataset.i === i ? "" : "none"; });
     if (ov) ov.querySelectorAll("g.ghost").forEach((g) => { g.style.display = +g.dataset.i === i ? "" : "none"; });
@@ -270,8 +279,7 @@
       r.onmouseleave = () => ghost(sel);
     });
     place();
-    // On the real board the ghosts sit over busy art, so they are drawn nearly solid (the mini-map keeps them see-through).
-    ov.innerHTML = vinco ? "" : "<style>g.ghost [opacity]{opacity:.95}</style>" +
+    ov.innerHTML = vinco ? "" : BOARD_GHOST +
       [...body.querySelectorAll("svg g.ghost")].map((g) => g.outerHTML).join("");
     ghost(sel);
     progress(a);
