@@ -11,7 +11,7 @@ from __future__ import annotations
 import math
 import os
 import sys
-from collections import Counter
+from collections import Counter, deque
 
 import numpy as np
 
@@ -143,6 +143,8 @@ class Mirror:
         self.g = cpp.Game.from_layout(2, land, ports, seed=seed, **RULES)
         self.pending: list = []  # discards jvstokes took before cppanatron asks for them
         self.stats: Counter = Counter()
+        self.recent: deque = deque(maxlen=4)
+        self.split = False
 
     def _find(self, typ, pred=lambda v: True, color=None):
         for x in self.g.playable_actions:
@@ -154,6 +156,7 @@ class Mirror:
         """Replay jvstokes action ``a`` by seat ``p``; ``pre``/``post`` are the jvstokes states around it
         (``pre`` is needed only for robber moves and card purchases)."""
         g, kw, act = self.g, {}, None
+        self.recent.append(f"s{p}:{E.action_name(a)}@{g.current_player_index}:{str(g.current_prompt)[13:]}")
         if a < E.A_CITY:
             act = self._find(AT.BUILD_SETTLEMENT, lambda v: v == N2C[a])
         elif a < E.A_ROAD:
@@ -234,6 +237,8 @@ class Mirror:
             self.stats[f"extra_discard:jv{cards}:cpp{[int(sum(g.player(q).resources)) for q in range(2)]}"] += 1
             while g.is_discarding:
                 g.execute(next(iter(g.playable_actions)))
+        if not self.split:
+            self._compare_buildings(d)
         for q in range(2):
             hand = [int(d[f"p{q}_res"][RES_J[r]]) for r in CPP_RES]
             if list(g.player(q).resources) != hand:
@@ -246,6 +251,20 @@ class Mirror:
         if g.winning_player_index is None and g.current_player_index != int(d["decision"]):
             self.stats["turn_desync"] += 1
             self.stats[f"turn_desync:{int(d['phase'])}:{g.current_prompt}"] += 1
+
+    def _compare_buildings(self, d: dict) -> None:
+        g, mine = self.g, {}
+        for cn, (col, b) in g.board.buildings.items():
+            mine[C2N[cn]] = (g.colors.index(col), 1 if b == cpp.Building.SETTLEMENT else 2)
+        diff = []
+        for n in range(len(N2C)):
+            theirs = (int(d["node_owner"][n]), int(d["node_level"][n]))
+            if mine.get(n, (-1, 0)) != theirs:
+                diff.append(f"n{n}=jv{theirs}/cpp{mine.get(n, (-1, 0))}")
+        if diff:
+            self.split = True
+            self.stats["board_split"] += 1
+            self.stats[f"split:{' '.join(diff)} after {' | '.join(self.recent)}"] += 1
 
     def view(self, p: int):
         """The game as seat ``p`` should see it when jvstokes asks ``p`` to move: when both discard,
