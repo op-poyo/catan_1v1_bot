@@ -196,6 +196,10 @@ def search_player(net, n: int, spec: str = "", threads: int = 8):
 def make_player(kind: str, net, n: int, threads: int = 8):
     """'plain', 'search[:k=v,...]', 'jv', 'jvsearch[:k=v,...]' (jv = jvstokes's released net)."""
     name, _, spec = kind.partition(":")
+    if name == "plan":
+        from .turnplan import plan_player
+
+        return plan_player(net, n, spec, threads)
     if name.startswith("jv"):
         net = H._JVNet().eval()
         name = name[2:] or "plain"
