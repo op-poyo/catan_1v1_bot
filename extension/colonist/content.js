@@ -191,6 +191,7 @@
     const c = document.getElementById("game-canvas");
     if (!ov) {
       ov = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+      ov.setAttribute("class", "cab-ov");
       ov.style.cssText = "position:fixed;pointer-events:none;z-index:2147483646;overflow:hidden";
       document.documentElement.appendChild(ov);
     }
@@ -208,12 +209,15 @@
 
   // Lighter ghosts for the real board than the mini-map's: thin pale rings, a slim road, a solid but small piece.
   const BOARD_GHOST = `<style>
-    g.ghost [stroke="#ffeb3b"]{stroke:#fff6c2;stroke-width:1.4px;opacity:.8}
-    g.ghost line[stroke="#ffeb3b"]{stroke-width:4px;opacity:.35}
-    g.ghost line:not([stroke="#ffeb3b"]):not([stroke-dasharray]){stroke-width:2.2px;opacity:.95}
-    g.ghost rect{opacity:.9;stroke:rgba(0,0,0,.55);stroke-width:.5px;stroke-dasharray:none}
-    g.ghost [stroke="#80deea"]{stroke:#b2ebf2;stroke-width:1.3px;opacity:.75}
-    g.ghost text{font-size:7px;stroke-width:.25px;opacity:.9}</style>`;
+    svg.cab-ov g.ghost [stroke-dasharray]{stroke-dasharray:none}
+    svg.cab-ov g.ghost [stroke="#ffeb3b"]{stroke:#fff;stroke-width:1.1px;opacity:.85}
+    svg.cab-ov g.ghost circle[stroke="#ffeb3b"]{r:6.5px}
+    svg.cab-ov g.ghost line[stroke="#ffeb3b"]{stroke-width:3.6px;opacity:.5}
+    svg.cab-ov g.ghost line:not([stroke="#ffeb3b"]):not([stroke="#80deea"]){stroke-width:2px;opacity:1}
+    svg.cab-ov g.ghost rect{opacity:1;stroke:#fff;stroke-width:.7px;rx:1px}
+    svg.cab-ov g.ghost line[stroke="#80deea"]{stroke:#e0f7fa;stroke-width:1.3px;opacity:.75}
+    svg.cab-ov g.ghost circle[stroke="#80deea"]{r:2.6px;fill:#e0f7fa;stroke:none;opacity:.8}
+    svg.cab-ov g.ghost text{font-size:6px;fill:#fff;stroke:none;opacity:.85}</style>`;
 
   function ghost(i) {
     body.querySelectorAll("svg g.ghost").forEach((g) => { g.style.display = +g.dataset.i === i ? "" : "none"; });
