@@ -42,6 +42,14 @@
       .opt{cursor:pointer;text-decoration:underline dotted}.opt.sel{outline:1px solid #ffeb3b}
       .opp{margin-top:6px;padding:5px 7px;border-radius:6px;background:#232837;font-size:12px}
       .res{display:flex;gap:4px;margin:3px 0}.res span{flex:1;text-align:center;border-radius:4px;padding:1px 0;color:#111;font-weight:600}
+      .grp{margin-top:4px;padding:5px 7px;border-radius:6px;background:#232837;font-size:12px}
+      .grp.winl{background:#3b4a1f;border:1px solid #c6e26b}
+      .gh{display:flex;justify-content:space-between;align-items:center;margin-bottom:2px}
+      .tag{font-size:10px;padding:1px 6px;border-radius:8px}.tag.ok{background:#3b4a1f;color:#c6e26b}
+      .tag.need{background:#3a2f22;color:#ffcc80}
+      .row{display:flex;align-items:baseline;gap:6px;padding:2px 0;border-top:1px solid #2e3447}
+      .row .x{flex:1;color:#90a4ae;font-size:10px}.row .pc{margin-left:auto;font-weight:600;font-variant-numeric:tabular-nums}
+      .row .num{color:#90a4ae;width:12px}
       .w{color:#ffcc80;font-size:11px;margin-top:4px}.n{color:#90a4ae;font-size:11px}.err{color:#ef9a9a}
       svg{display:block;margin:6px auto 0}
       .lv{display:flex;gap:4px;padding:0 10px 6px}.lv button{flex:1;background:#2a3040;color:#ccc;border:0;border-radius:4px;
@@ -158,15 +166,20 @@
     return h;
   }
 
+  // One block per piece type: what it costs you now, then a row per spot with the win chance on the right.
   function optionsHtml(opts, title, tip, mine) {
     if (!opts || !opts.length) return "";
-    const spot = (b) => `<span class="opt" data-i="${b.i}">${esc(b.text.replace(/^(Settlement|City|Road) (at |between )?/, ""))}</span> ` +
-      `${mine ? b.win : 100 - b.win}%${b.roads ? ` (${b.roads} road${b.roads > 1 ? "s" : ""})` : ""}${b.contested ? " ⚔" : ""}`;
-    return `<div class="opp"${tip ? ` title="${tip}"` : ""}>${title ? `<div>${title}</div>` : ""}` + opts.map((o) => `<div class="n"><b>${o.kind}</b>` +
-        (o.need ? ` (need ${esc(o.need)}${o.trade ? `; or trade ${esc(o.trade)}` : ""})` : " (affordable)") + ": " +
-        (o.none ? esc(o.none) : (o.target ? "not reachable yet; best targets: " : "") +
-          o.best.map((b) => (b.i === undefined ? `${b.win}%` : spot(b))).join(" · ")) +
-        "</div>").join("") + "</div>";
+    const row = (b) => `<div class="row">` + (b.i === undefined ? `<span>${esc(b.text)}</span>` :
+      `<span class="opt" data-i="${b.i}">${esc(b.text.replace(/^(Settlement|City|Road) (at |between )?/, ""))}</span>`) +
+      `<span class="x">${b.roads ? `${b.roads} road${b.roads > 1 ? "s" : ""} away` : ""}${b.contested ? " ⚔" : ""}</span>` +
+      `<span class="pc">${mine ? b.win : 100 - b.win}%</span></div>`;
+    return opts.map((o) => `<div class="grp"><div class="gh"><b>${o.kind}</b>` +
+        (o.need ? `<span class="tag need" title="${o.trade ? "or trade " + esc(o.trade) : ""}">need ${esc(o.need)}</span>` :
+          `<span class="tag ok">can afford</span>`) + `</div>` +
+        (o.need && o.trade ? `<div class="n">or trade ${esc(o.trade)}</div>` : "") +
+        (o.none ? `<div class="n">${esc(o.none)}</div>` :
+          (o.target ? `<div class="n">not reachable yet; best targets:</div>` : "") + o.best.map(row).join("")) +
+        "</div>").join("");
   }
 
   function luckHtml(l, over) {
@@ -287,9 +300,10 @@
       (a.legal_mismatch || []).map((w) => `<div class="w">⚠ ${esc(w)}</div>`).join("") +
       (a.notes || []).map((w) => `<div class="n">${esc(w)}</div>`).join("");
     tweenWin(a.win);
-    const plan = a.line && a.line.length ? a.line.map((m, i) => `${i + 1}. ${esc(m.text)}`).join(" · ") : "";
+    const plan = a.line && a.line.length ? a.line.map((m, i) =>
+      `<div class="row"><span class="num">${i + 1}</span><span>${esc(m.text)}</span></div>`).join("") : "";
     side.innerHTML = fold.side ? "" :
-      sec("plan", "Our plan", "The builds the search expects you to make with its top move", plan && `<div class="n">${plan}</div>`) +
+      sec("plan", a.winning ? "Win this turn" : "Our plan", a.winning ? "Play these in order to win now" : "The builds the search expects you to make with its top move", plan && `<div class="grp${a.winning ? " winl" : ""}">${plan}</div>`) +
       sec("options", "Build options", "Best spots if you had the cards now, with your win chance after building there (compare with your win chance above). Hover or click a spot to see it on the board.", optionsHtml(a.options, "", "", true)) +
       sec("threats", "Their threats", "The opponent's best spots if they had the cards, with your win chance after they build there (net only). ⚔ = also one of your best spots.", optionsHtml(a.threats, "", "", false));
     sideHost.style.display = !hidden && (side.innerHTML || fold.side) ? "" : "none";

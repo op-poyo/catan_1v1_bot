@@ -296,6 +296,7 @@ class Advisor:
             p, v = np.zeros_like(p), 1.0
             p[wl[0]] = 1.0
             out["line"] = self._line(game, codec, wl)
+            out["winning"] = True
         elif (hit := self._ready.get((g.obs(dec, version=OBS_VERSION).tobytes(), self.sims))) is not None:
             p = hit["p"] / hit["p"].sum()  # searched ahead of time: no need to wait for it again
             v = v if hit["v"] is None else hit["v"]
