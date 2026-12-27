@@ -36,7 +36,7 @@ def plain_settle2(st: dict) -> bool:
 
 
 class _Evaluator:
-    """Our net as an evaluator for jvstokes's search (CPU, batched rows)."""
+    """Our net as an evaluator for our search (CPU, batched rows)."""
 
     obs_version = OBS_VERSION
 
@@ -209,7 +209,7 @@ class Advisor:
         return max(8, int(self.sims * share))
 
     def _search(self, g: E.Game, player: int, vp_belief=None, sims: int | None = None) -> dict:
-        """jvstokes's search with our net: visit shares, searched value and the main line for ``player``."""
+        """Our search with the net: visit shares, searched value and the main line for ``player``."""
         from ..core import search as S
 
         if self._pool is None:

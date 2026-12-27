@@ -1,9 +1,9 @@
 """Opponent VP-card belief from development-card timing, kept outside the network.
 
 Everything about the opponent's development cards is public except their types: when each was bought and
-when one was played. A card held for many turns without being played is more likely a VP card. This follows
-jvstokes's model (``catan/vp_belief.py``: each turn a card is held unplayed scales its odds of being a
-non-VP card by 0.6), conditioned on the cards still unseen and on the opponent not having already won.
+when one was played. A card held for many turns without being played is more likely a VP card. Each turn a
+card is held unplayed scales its odds of being a non-VP card by 0.6, conditioned on the cards still unseen
+and on the opponent not having already won.
 The result feeds the search's hand sampling (``SearchPlayer.use_belief`` / ``game.vp_belief``).
 """
 
@@ -20,7 +20,7 @@ PLAYS = {E.A_KNIGHT, E.A_ROADB, *range(E.A_YOP, E.A_ROLL)}
 
 
 class DevTimer:
-    """Watches every action applied to a jvstokes ``Game`` and tracks the opponent's buy/play/end-turn timing."""
+    """Watches every action applied to a ``Game`` and tracks the opponent's buy/play/end-turn timing."""
 
     def __init__(self, observer: int):
         self.observer, self.opp = int(observer), 1 - int(observer)

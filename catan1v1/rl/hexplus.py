@@ -2,10 +2,10 @@
 
 - ``attn``: global self-attention over all corner and tile vectors after the listed blocks (1-based), so
   distant parts of the board see each other in one step instead of through 6 neighbour hops.
-- ``aux``: extra prediction heads trained alongside PPO, as in jvstokes's design: final VP margin, turns left,
+- ``aux``: extra prediction heads trained alongside PPO: final VP margin, turns left,
   final owner of every corner and road, and the opponent's hidden development cards.
 - The opponent-card head doubles as a hand guesser: ``vp_belief`` turns it into the distribution of hidden
-  VP cards that jvstokes's search uses when it samples the opponent's hand.
+  VP cards that the search uses when it samples the opponent's hand.
 """
 
 from __future__ import annotations
@@ -102,7 +102,7 @@ def end_targets(done: np.ndarray, player: np.ndarray, turn: np.ndarray, finals: 
 
 
 def aux_loss(out: dict, tg: dict) -> torch.Tensor:
-    """jvstokes's weights: VP margin 1, turns left 0.5, corners 1, roads 0.5, opponent cards 1."""
+    """Weights: VP margin 1, turns left 0.5, corners 1, roads 0.5, opponent cards 1."""
     w = tg["w"]
     nf = w.sum().clamp(min=1.0)
 

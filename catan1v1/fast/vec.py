@@ -46,7 +46,7 @@ def lib():
 
 
 def lib_jv() -> bool:
-    """Whether the shared pool currently uses jvstokes's rules."""
+    """Whether the shared pool currently uses the strict rules."""
     return bool(lib().cv_jv())
 
 
@@ -63,7 +63,7 @@ def configure(rules: Rules) -> None:
 class VecEnv:
     """Games ``base .. base+n-1`` of the shared C pool; ids passed to methods are pool ids.
 
-    ``jv`` (one setting for the whole pool) enables jvstokes's robber and bank-trade rules.
+    ``jv`` (one setting for the whole pool) enables the strict robber and bank-trade rules.
     """
 
     def __init__(

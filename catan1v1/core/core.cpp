@@ -51,10 +51,13 @@ inline int number_slot(int number) { return number < 7 ? number - 2 : number - 3
 // ---------------------------------------------------------------------------------------------------------------
 // random numbers (splitmix64)
 inline uint64_t rnd(uint64_t& s) {
-  uint64_t z = (s += 0x9E3779B97F4A7C15ULL);
-  z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ULL;
-  z = (z ^ (z >> 27)) * 0x94D049BB133111EBULL;
-  return z ^ (z >> 31);
+  s += 0x9E3779B97F4A7C15ULL;
+  uint64_t x = s;
+  x ^= x >> 30;
+  x *= 0xBF58476D1CE4E5B9ULL;
+  x ^= x >> 27;
+  x *= 0x94D049BB133111EBULL;
+  return x ^ (x >> 31);
 }
 inline double rnd01(uint64_t& s) { return (double)(rnd(s) >> 11) * 0x1.0p-53; }
 inline double rnd_open(uint64_t& s) { return ((double)(rnd(s) >> 11) + 0.5) * 0x1.0p-53; }
@@ -116,7 +119,7 @@ struct Graph {
     for (t = 0; t < TILES; t++)
       for (int k = 0; k < 6; k++) {
         const int a = tile_node[t][k], b = tile_node[t][(k + 1) % 6];
-        auto key = std::make_pair(std::min(a, b), std::max(a, b));
+        const std::pair<int, int> key(a < b ? a : b, a < b ? b : a);
         auto it = side.find(key);
         int e = it == side.end() ? (int)side.size() : it->second;
         if (it == side.end()) {
@@ -298,7 +301,11 @@ inline int hidden_devs(const Hand& h) {
   return n;
 }
 inline int public_vp(const Game& g, int p) {
-  return g.pl[p].settles + 2 * g.pl[p].cities + 2 * (g.lr == p) + 2 * (g.la == p);
+  const auto& me = g.pl[p];
+  int vp = me.settles + 2 * me.cities;
+  if (g.lr == p) vp += 2;
+  if (g.la == p) vp += 2;
+  return vp;
 }
 inline int total_vp(const Game& g, int p) { return public_vp(g, p) + g.pl[p].dev[VP] + g.pl[p].dev_new[VP]; }
 inline bool sheltered(const Game& g, int p) {  // friendly robber
@@ -310,7 +317,11 @@ inline bool affords(const Hand& h, const int8_t* cost) {
   return true;
 }
 inline void pay(Game& g, int p, const int8_t* cost) {
-  for (int r = 0; r < RES; r++) g.pl[p].res[r] -= cost[r], g.bank[r] += cost[r];
+  auto& hand = g.pl[p].res;
+  for (int r = 0; r < RES; r++) {
+    hand[r] -= cost[r];
+    g.bank[r] += cost[r];
+  }
 }
 inline bool spot_free(const Game& g, int n) {
   const Graph& B = G();
@@ -395,7 +406,9 @@ void new_board(Game& g) {
   int8_t res[TILES] = {0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, DESERT};
   shuffle(res, TILES, g.rng);
   std::memcpy(g.tile_res, res, TILES);
-  int8_t nums[18] = {2, 3, 3, 4, 4, 5, 5, 6, 6, 8, 8, 9, 9, 10, 10, 11, 11, 12};
+  int8_t nums[18];
+  for (int v = 2, k = 0; v <= 12; v++)  // one 2 and one 12, two of every other number but 7
+    for (int c = v == 7 ? 0 : (v == 2 || v == 12) ? 1 : 2; c > 0; c--) nums[k++] = (int8_t)v;
   for (int attempt = 0; attempt < 1000; attempt++) {  // no two red numbers (6, 8) side by side
     shuffle(nums, 18, g.rng);
     for (int t = 0, k = 0; t < TILES; t++) g.tile_num[t] = g.tile_res[t] == DESERT ? 0 : nums[k++];
@@ -499,17 +512,18 @@ void produce(Game& g, int total) {
 }
 
 void steal(Game& g, int thief, int victim) {
-  Hand& v = g.pl[victim];
-  const int n = cards(v);
-  if (n == 0) return;
-  int k = rnd_below(g.rng, n);
-  if (forced >= 0)
-    for (int r = k = 0; r < forced; r++) k += v.res[r];
-  for (int r = 0; r < RES; k -= v.res[r++])
-    if (k < v.res[r]) {
-      v.res[r]--, g.pl[thief].res[r]++;
-      return;
-    }
+  Hand& from = g.pl[victim];
+  const int total = cards(from);
+  if (!total) return;
+  int pick = rnd_below(g.rng, total);  // the pick-th card in resource order
+  if (forced >= 0) {
+    pick = 0;
+    for (int r = 0; r < forced; r++) pick += from.res[r];
+  }
+  int r = 0;
+  while (pick >= from.res[r]) pick -= from.res[r++];
+  from.res[r]--;
+  g.pl[thief].res[r]++;
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -1703,10 +1717,13 @@ struct Search {
   }
 
   static void backup(World& W, int node, double v, bool was_waiting) {
-    for (int c = node; c >= 0; c = W.nodes[c].parent) {
+    int c = node;
+    while (c >= 0) {
       Node& n = W.nodes[c];
-      n.visits++, n.wsum += v;
+      n.visits++;
+      n.wsum += v;
       if (was_waiting && c > 0) n.vloss--;
+      c = n.parent;
     }
   }
 
@@ -1740,16 +1757,20 @@ struct Search {
     for (int k = 0; k < n; k++) p[k] = sum > 0 ? p[k] / sum : 1.0 / n;
   }
 
-  double gamma(double a) {  // Marsaglia-Tsang
-    if (a < 1) return gamma(a + 1) * std::pow(rnd_open(rng), 1.0 / a);
-    const double d = a - 1.0 / 3, c = 1.0 / std::sqrt(9 * d);
-    for (;;) {
-      const double x = std::sqrt(-2.0 * std::log(rnd_open(rng))) * std::cos(2.0 * M_PI * rnd_open(rng));
-      double v = 1 + c * x;
-      if (v <= 0) continue;
-      v = v * v * v;
-      const double u = rnd_open(rng);
-      if (u < 1 - 0.0331 * x * x * x * x || std::log(u) < 0.5 * x * x + d * (1 - v + std::log(v))) return d * v;
+  double gamma(double shape) {  // Marsaglia and Tsang's squeeze method; shape < 1 boosted by U^(1/shape)
+    if (shape < 1) {
+      const double g = gamma(shape + 1);
+      return g * std::pow(rnd_open(rng), 1.0 / shape);
+    }
+    const double d = shape - 1.0 / 3, c = 1.0 / std::sqrt(9 * d);
+    while (true) {
+      const double radius = std::sqrt(-2.0 * std::log(rnd_open(rng)));
+      const double z = radius * std::cos(2.0 * M_PI * rnd_open(rng));  // a standard normal (Box-Muller)
+      const double t = 1 + c * z;
+      if (t <= 0) continue;
+      const double v = t * t * t, u = rnd_open(rng), z2 = z * z;
+      if (u < 1 - 0.0331 * z2 * z2) return d * v;
+      if (std::log(u) < 0.5 * z2 + d * (1 - v + std::log(v))) return d * v;
     }
   }
 
@@ -1877,8 +1898,12 @@ struct Pool {
   Workers* workers = nullptr;
   ~Pool() { delete workers; }
   void each(const std::function<void(int)>& fn) {
-    if (workers) workers->each((int)s.size(), fn);
-    else for (int i = 0; i < (int)s.size(); i++) fn(i);
+    const int n = (int)s.size();
+    if (!workers) {
+      for (int i = 0; i < n; i++) fn(i);
+      return;
+    }
+    workers->each(n, fn);
   }
 };
 Config config_from(const double* v) {

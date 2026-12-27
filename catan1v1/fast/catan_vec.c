@@ -5,8 +5,7 @@
  * catan1v1/rl/encoding.py, and many games stepped in parallel with OpenMP.
  * tests/test_vec.py checks masks and observations against Python.
  *
- * With jv mode on, two jvstokes/catan rules are enforced so training matches
- * the benchmark: the friendly robber also protects the mover, and a resource
+ * With strict mode on, two extra rules are enforced: the friendly robber also protects the mover, and a resource
  * received from a bank trade cannot be given in a bank trade the same turn.
  */
 #include "catan_fast.c"

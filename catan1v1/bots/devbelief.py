@@ -5,7 +5,6 @@ turns they played one. A card held through a turn in which nothing was played is
 that get played quickly: each such turn multiplies the odds of type ``t`` by ``1 - RATES[t]``, the chance a
 held playable card of that type is played in a turn (measured from net self-play). VP cards are never played,
 so long-held cards drift towards VP; a held Monopoly is played less eagerly than a Road Building, and so on.
-This generalises jvstokes's VP-only model (one 0.6 factor per turn for every non-VP type).
 
 The posterior over hands (counts per type) is exact: a DP over cards, weighting each type by the cards still
 unseen, and excluding hands whose VP cards would already have won. The search samples its worlds from it
@@ -23,7 +22,7 @@ from ..core import belief as B
 
 DECK = np.array([14, 5, 2, 2, 2])
 VP = E.DEV_CARDS.index("vp")
-# chance a held, playable card of each type is played in a turn; jvstokes net self-play, 1,024 games
+# chance a held, playable card of each type is played in a turn; net self-play, 1,024 games
 RATES = np.array([0.32, 0.0, 0.59, 0.41, 0.26])
 PLAYS = {E.A_KNIGHT, E.A_ROADB, *range(E.A_YOP, E.A_ROLL)}
 _OFF = E.glob_index("dev_hidden_op") - E.LAYOUT["glob"]["dev_hidden_op"].start

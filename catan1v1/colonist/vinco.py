@@ -1,8 +1,8 @@
 """Read a VINCO (catan.dcog.com) game from the match JSON its web client fetches, for the advisor.
 
 The extension copies the page's own ``/api/games/...`` responses to the local helper; nothing is ever sent to
-VINCO. jvstokes's ``dcog.Adapter`` tracks the match (board mapping, hidden hand, balanced dice) into an engine state.
-It needs a jvstokes-catan checkout, so VINCO support isn't part of the Windows build.
+VINCO. An external ``dcog.Adapter`` tracks the match (board mapping, hidden hand, balanced dice) into an engine
+state; it is an optional extra, not part of the Windows build.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ class VincoGame:
         if self.adapter is None or (mid is not None and mid != self.adapter.tracker.match_id):
             from ..external.jvstokes import jv_engine
 
-            jv_engine()  # puts jvstokes-catan on sys.path
+            jv_engine()  # puts the adapter's checkout on sys.path
             from catan.dcog import Adapter
 
             self.adapter = Adapter()

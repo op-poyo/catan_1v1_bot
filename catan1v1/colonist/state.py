@@ -1,8 +1,8 @@
-"""Rebuild a jvstokes engine state from Colonist.io's game messages (1v1 base game only).
+"""Rebuild an engine state from Colonist.io's game messages (1v1 base game only).
 
 Colonist sends the whole game once (message type 4) and then merges diffs (type 91). Colonist ids are
-used as the "dcog" ids of jvstokes's board mapper, which fits them to the engine board by geometry.
-Resource enums: Colonist 1 lumber, 2 brick, 3 wool, 4 grain, 5 ore; jvstokes brick, wood, sheep, wheat, ore.
+fitted to the engine board by geometry.
+Resource enums: Colonist 1 lumber, 2 brick, 3 wool, 4 grain, 5 ore; engine brick, wood, sheep, wheat, ore.
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ C2J = {1: 1, 2: 0, 3: 2, 4: 3, 5: 4}
 J2C = {v: k for k, v in C2J.items()}
 RES_NAME = ("brick", "lumber", "wool", "grain", "ore")
 TILE_NAME = {0: "desert", 1: "lumber", 2: "brick", 3: "wool", 4: "grain", 5: "ore"}
-# Colonist development-card enums -> jvstokes order (knight, vp, road building, year of plenty, monopoly).
+# Colonist development-card enums -> engine order (knight, vp, road building, year of plenty, monopoly).
 DEV = {11: D.KNIGHT, 12: D.VPCARD, 13: D.MONO, 14: D.ROADB, 15: D.YOP}
 HIDDEN_DEV = 10
 DEV_NAME = {D.KNIGHT: "knight", D.VPCARD: "VP", D.ROADB: "road building", D.YOP: "year of plenty", D.MONO: "monopoly"}
@@ -263,7 +263,7 @@ class ColonistGame:
         return w
 
     def phase(self) -> tuple[int, int]:
-        """(jvstokes phase, deciding colour)."""
+        """(engine phase, deciding colour)."""
         cs = self.gs["currentState"]
         cur = int((cs.get("currentTurnPlayerColors") or [self.order[0]])[0])
         ts = cs.get("turnState")
@@ -402,7 +402,7 @@ class ColonistGame:
         return bd
 
     def build(self) -> tuple[dict, list[str]]:
-        """jvstokes state dict for the current position, plus notes on approximations."""
+        """Engine state dict for the current position, plus notes on approximations."""
         if not self.ready:
             raise Unsupported("no game seen yet")
         if len(self.order) != 2:

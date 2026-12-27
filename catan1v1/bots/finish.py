@@ -107,7 +107,7 @@ def first_moves(env, idx: np.ndarray, max_nodes: int = 20000) -> np.ndarray:
     for j in range(len(idx)):
         if st[j, ph] not in (PRE_ROLL, MAIN, ROBBER, FREE_ROAD) or _hopeless(st[j], int(st[j, cur]), 1):
             continue
-        eng = sys.modules[type(env).__module__]  # our engine or jvstokes's (same state layout)
+        eng = sys.modules[type(env).__module__]  # whichever engine the env runs on
         g = eng.Game(config=env.config)
         g.set_state(eng.decode_state(st[j]))
         line = win_line(g, max_nodes)

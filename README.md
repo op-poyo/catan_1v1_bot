@@ -10,12 +10,11 @@ A 1v1 Settlers of Catan engine and bot in Python, with a browser UI to play agai
 
 ## Status
 
-Goal: a fast 1v1 bot that beats jvstokes's bot about 70% of the time, then Qatan, the strongest open-source bot
-(VINCO rank #1 by its own README). Measured so far (paired boards with seats swapped, 95% ranges):
+Goal: a fast 1v1 bot that beats the public 1v1 bots, Qatan (the strongest open-source bot,
+VINCO rank #1 by its own README) included. Measured so far (paired boards with seats swapped, 95% ranges):
 
 | Result | Score |
 |---|---|
-| `hexL` + jvstokes's 2,048-sim search vs jvstokes's full bot | about 57% of 213 games |
 | `sunXL2` raw net vs Qatan's raw net | Qatan wins 59–65% |
 | Setup moves at 2,048 sims vs 256 (1,200 board pairs) | 52.3% (about 50.6–54.0) |
 | Robber moves at 2,048 sims vs 256 (300 board pairs) | 53.7% (50.6–56.7) |
@@ -64,7 +63,7 @@ A Chrome extension shows our strongest network's suggested move while you play a
 It only reads the game data Colonist sends to your browser; it never makes moves for you.
 
 The model is `models/net_a2.pt` (a 2.6M-parameter board-graph network: our self-play net `sunXL2`, then trained in two
-rounds to copy QATAN's moves). Its raw network beats jvstokes's 64% (300 board pairs) and scores 46% against QATAN's
+rounds to copy QATAN's moves). Its raw network scores 46% against QATAN's
 (200 pairs). With 256-sim search it scores only 32% against QATAN's full Fast bot (100 pairs), whose turn planning and
 playouts are stronger than our search.
 The search spends more sims on moves the network is unsure of (`CATAN_ADVISOR_ADAPT=0` turns that off). It was trained
@@ -95,9 +94,7 @@ pip install -e ".[colonist]" numpy                                # or: uv pip i
 
 Our engine (`catan1v1/core/core.cpp`) compiles itself on first use.
 
-Benchmarks against jvstokes's bots, and VINCO games, also need his code next to this repo:
-`git clone https://github.com/jvstokes/catan.git jvstokes-catan && bash jvstokes-catan/engine/build.sh`
-(or set `JVSTOKES_DIR`).
+Benchmarks against external bots, and VINCO games, need those bots' own checkouts (see `catan1v1/external`).
 
 Then load the extension: open `chrome://extensions`, turn on **Developer mode**, click **Load unpacked** and pick
 the `extension/colonist` folder.
