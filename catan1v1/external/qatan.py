@@ -435,6 +435,11 @@ class QatanSide:
                 if a >= 0:
                     kind = _KINDS[int(np.searchsorted(_KIND_AT, a, side="right")) - 1]
                     self.stats[f"illegal:{kind}:{games[i].current_prompt}"] += 1
+                    if kind == "trade" and self.stats["trade_dumps"] < 4:
+                        self.stats["trade_dumps"] += 1
+                        legal = [E.TRADE_PAIRS[t] for t in np.flatnonzero(mask[i, E.A_TRADE : E.A_KNIGHT])]
+                        act = bot.spaces.space.decode(picks[i], games[i])
+                        self.stats[f"tradedump:{act.value} jv{E.TRADE_PAIRS[a - E.A_TRADE]} legal{legal}"] += 1
                 ok = mask[i].copy()
                 ok[E.A_TRADE : E.A_KNIGHT] = 0  # no more bank trades, or QATAN can loop on trades until the action cap
                 if not ok.any():
