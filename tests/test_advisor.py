@@ -134,3 +134,23 @@ def test_follow_ups_collects_the_road_under_each_settlement():
     out = A.follow_ups([tree, tree], 0, 249)
     assert list(out) == [3]
     assert out[3][110] == 10 and out[3][111] == 4 and out[3].sum() == 14
+
+
+def test_useful_road_skips_a_road_into_the_opponents_settlement():
+    E = A.E
+    en = [tuple(int(v) for v in x) for x in E.topology()["edge_nodes"]]
+    edge = {frozenset(x): e for e, x in enumerate(en)}
+    nbr = lambda n: [y if x == n else x for x, y in en if n in (x, y)]  # noqa: E731
+    st = E.Game(seed=0).state()
+    a, b = next((n, m) for n in range(E.NUM_NODES) for m in nbr(n) if len(nbr(n)) == 3 and len(nbr(m)) == 3)
+    c, d = [n for n in nbr(b) if n != a][:2]
+    owner, road = st["node_owner"].copy(), st["edge_owner"].copy()
+    owner[a], owner[c] = 0, 1  # our settlement at a with a road to b; theirs at c, next to b
+    road[edge[frozenset((a, b))]] = 0
+    st.update(node_owner=owner, edge_owner=road, p0_road_len=1)
+    into = {**st, "edge_owner": road.copy()}
+    into["edge_owner"][edge[frozenset((b, c))]] = 0
+    assert not A.useful_road(st, into, 0)
+    on = {**st, "edge_owner": road.copy()}
+    on["edge_owner"][edge[frozenset((b, d))]] = 0
+    assert A.useful_road(st, on, 0)

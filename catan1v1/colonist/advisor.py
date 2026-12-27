@@ -100,6 +100,42 @@ def own_line(trees: list[dict], player: int, first: int) -> list[int]:
     return main_line(best, player, first) if best is not None else []
 
 
+_TOPO = None
+
+
+def _road_dist(st: dict, seat: int) -> np.ndarray:
+    """Roads ``seat`` still needs to reach each corner (99: cut off), around the opponent's buildings."""
+    global _TOPO
+    if _TOPO is None:
+        en = E.topology()["edge_nodes"]
+        _TOPO = [[] for _ in range(E.NUM_NODES)]
+        for e, (x, y) in enumerate(en):
+            _TOPO[x].append((y, e))
+            _TOPO[y].append((x, e))
+    owner, road = np.asarray(st["node_owner"]), np.asarray(st["edge_owner"])
+    dist = np.full(E.NUM_NODES, 99)
+    todo = [n for n in range(E.NUM_NODES) if owner[n] != 1 - seat
+            and (owner[n] == seat or any(road[e] == seat for _, e in _TOPO[n]))]  # fmt: skip
+    dist[todo] = 0
+    for u in todo:  # breadth-first: ``todo`` grows as corners are reached
+        for v, e in _TOPO[u]:
+            if road[e] < 0 and owner[v] != 1 - seat and dist[v] > dist[u] + 1:
+                dist[v] = dist[u] + 1
+                todo.append(v)
+    return dist
+
+
+def useful_road(before: dict, after: dict, seat: int) -> bool:
+    """A road that brings an open settlement spot (within three roads) closer, or lengthens a road of 4+ toward
+    longest road; not one that runs into the opponent's pieces and opens nothing."""
+    if after[f"p{seat}_road_len"] > before[f"p{seat}_road_len"] and after[f"p{seat}_road_len"] >= 4:
+        return True
+    d0, d1 = _road_dist(before, seat), _road_dist(after, seat)
+    owner = np.asarray(before["node_owner"])
+    free = [n for n in range(E.NUM_NODES) if owner[n] < 0 and all(owner[v] < 0 for v, _ in _TOPO[n])]
+    return any(d1[n] < d0[n] <= 3 for n in free)
+
+
 def _certain(a: int) -> bool:
     """Moves with no dice or card luck in them (builds, setup pieces, bank trades, end turn)."""
     return a < E.A_ROBBER or a == E.A_END or E.A_TRADE <= a < E.A_KNIGHT
@@ -497,11 +533,19 @@ class Advisor:
                 out.append(row)
                 continue
             else:
-                games = [g]
+                games, kept = [g], []
                 for a in acts:
                     h = g.clone()
                     h.apply(a)
+                    if kind == "Road" and not useful_road(st2, h.state(), seat):
+                        continue
                     games.append(h)
+                    kept.append(a)
+                acts = kept
+                if not acts:
+                    row["none"] = "no road gets closer to an open spot or longest road"
+                    out.append(row)
+                    continue
             v = self._value(games, seat)
             order = list(np.argsort(-v[1:])[: top + 1])
             pending.append((row, games, v.copy(), order, acts, target))
