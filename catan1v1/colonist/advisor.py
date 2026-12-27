@@ -291,7 +291,7 @@ class Advisor:
         p, v, jm = self._scores(g, dec, only)
         codec = D.ActionCodec(game.bmap)
         self._belief = self._vp_belief(game, g)
-        wl = win_line(g) if out["my_turn"] and only is None else None
+        wl = win_line(g, first=only) if out["my_turn"] and game.special != "mono" else None
         if wl:
             p, v = np.zeros_like(p), 1.0
             p[wl[0]] = 1.0
@@ -676,7 +676,12 @@ class Advisor:
         dec = int(st["decision"])
         out["my_turn"] = dec == game.human
         p, v, jm = self._scores(g, dec)
-        if self.sims > 0 and st["phase"] != D.P_DISCARD and jm.sum() > 1 and not plain_settle2(st):
+        if out["my_turn"] and (wl := win_line(g)):
+            p, v = np.zeros_like(p), 1.0
+            p[wl[0]] = 1.0
+            out["line"] = [d for d in (describe(st, a) for a in wl) if d["kind"] in LINE_KINDS]
+            out["winning"] = True
+        elif self.sims > 0 and st["phase"] != D.P_DISCARD and jm.sum() > 1 and not plain_settle2(st):
             sr = self._search(g, dec, None, self.budget(float(p.max())))
             p, v = sr["p"], sr["v"]
             out["sims"] = sr["sims"]
@@ -690,6 +695,8 @@ class Advisor:
                 if not jm[a] or p[a] <= 0:
                     break
                 moves.append({"p": round(float(p[a]) * 100, 1), "action": int(a), **describe(st, int(a))})
+            if out.get("winning") and moves:
+                moves[0]["text"] = "Wins this turn: " + ", then ".join(describe(st, a)["text"] for a in wl)
         out["moves"] = moves
         out["legal_mismatch"] = []
         out["ok"] = True
@@ -721,7 +728,12 @@ class Advisor:
                 jm &= chk.mask
             if not chk.ok:
                 out["legal_mismatch"] = ["engine and VINCO disagree on the legal moves"]
-        if self.sims > 0 and st["phase"] != D.P_DISCARD and jm.sum() > 1 and not plain_settle2(st):
+        if out["my_turn"] and (wl := win_line(g)) and all(jm[a] for a in wl[:1]):
+            p, v = np.zeros_like(p), 1.0
+            p[wl[0]] = 1.0
+            out["line"] = [d for d in (describe(st, a) for a in wl) if d["kind"] in LINE_KINDS]
+            out["winning"] = True
+        elif self.sims > 0 and st["phase"] != D.P_DISCARD and jm.sum() > 1 and not plain_settle2(st):
             sr = self._search(g, dec, ad.vp_belief(g) if out["my_turn"] else None, self.budget(float(p.max())))
             p, v = sr["p"], sr["v"]
             out["sims"] = sr["sims"]
@@ -735,6 +747,8 @@ class Advisor:
                 if not jm[a] or p[a] <= 0:
                     break
                 moves.append({"p": round(float(p[a]) * 100, 1), "action": int(a), **describe(st, int(a))})
+            if out.get("winning") and moves:
+                moves[0]["text"] = "Wins this turn: " + ", then ".join(describe(st, a)["text"] for a in wl)
         out["moves"] = moves
         out.setdefault("legal_mismatch", [])
         out["ok"] = True
