@@ -29,7 +29,7 @@
     root.innerHTML = `<style>
       .p{font:13px system-ui,sans-serif;background:rgba(20,24,33,.93);color:#eee;border-radius:10px;width:280px;
          box-shadow:0 4px 18px rgba(0,0,0,.4);user-select:none}
-      .b.wait{opacity:.45;transition:opacity .2s}
+      .b .mv,.b svg{transition:opacity .3s}.b.wait .mv,.b.wait svg{opacity:.55}
       .prog{height:4px;background:#2a3040;border-radius:2px;margin:4px 0;overflow:hidden}
       .prog i{display:block;height:100%;width:0;background:#c6e26b;transition:width .2s}
       .h{display:flex;justify-content:space-between;align-items:center;padding:7px 10px;cursor:move;font-weight:600}
@@ -234,6 +234,23 @@
     if (t && p.of) t.textContent = `Net's instant pick; searching (${Math.min(p.done || 0, p.of)} of ${p.of} sims)…`;
   }
 
+  // The win chance eases from the last shown value to the new one, rather than jumping.
+  let shownWin = null, winAnim = 0;
+  function tweenWin(to) {
+    const el = body.querySelector(".win");
+    if (!el || to == null) return;
+    const from = shownWin == null ? to : shownWin, t0 = performance.now(), id = ++winAnim;
+    const step = (t) => {
+      if (id !== winAnim) return;
+      const f = Math.min(1, (t - t0) / 450);
+      shownWin = from + (to - from) * (1 - (1 - f) ** 3);
+      el.textContent = (f < 1 ? Math.round(shownWin) : to) + "%";
+      if (f < 1) requestAnimationFrame(step);
+    };
+    el.textContent = Math.round(from) + "%";
+    requestAnimationFrame(step);
+  }
+
   function show(a) {
     if (!panel) build();
     lastA = a; shownId = (a && a.id) || 0; pending = !!(a && a.pending);
@@ -250,7 +267,7 @@
     const over = a.moves.length === 1 && a.moves[0].text === "Game over";
     const who = over ? "" : a.my_turn ? "Your move" : "Opponent to move (their likely move)";
     body.innerHTML =
-      `<div>${a.win == null ? "" : `<span class="win">${a.win}%</span> win chance`}</div><div class="n">${who}</div>` +
+      `<div>${a.win == null ? "" : `<span class="win">${shownWin == null ? a.win : Math.round(shownWin)}%</span> win chance`}</div><div class="n">${who}</div>` +
       (a.pending ? `<div class="prog"><i></i></div><div class="n prog-t">Net's instant pick; searching…</div>` :
         a.ready ? `<div class="n">Searched ahead while you waited</div>` : "") +
       reviewHtml(a.review, over) + luckHtml(a.luck, over) +
@@ -269,6 +286,7 @@
       (a.warnings || []).map((w) => `<div class="w">⚠ ${esc(w)}</div>`).join("") +
       (a.legal_mismatch || []).map((w) => `<div class="w">⚠ ${esc(w)}</div>`).join("") +
       (a.notes || []).map((w) => `<div class="n">${esc(w)}</div>`).join("");
+    tweenWin(a.win);
     const plan = a.line && a.line.length ? a.line.map((m, i) => `${i + 1}. ${esc(m.text)}`).join(" · ") : "";
     side.innerHTML = fold.side ? "" :
       sec("plan", "Our plan", "The builds the search expects you to make with its top move", plan && `<div class="n">${plan}</div>`) +
