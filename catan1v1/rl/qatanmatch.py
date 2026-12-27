@@ -68,6 +68,11 @@ def paired_match(a, b, pairs: int, seed: int = 0, threads: int = 8, log=None, lo
         for s in (a, b):
             if hasattr(s, "observe"):
                 s.observe(player, acts, live)
+        for s in qs:
+            for i in s.capped:
+                if res[i] == -9:
+                    res[i] = -1  # past QATAN's turn limit: a draw under its rules
+        live = res == -9
         mover = player.copy()
         chance = live & (acts >= E.A_ROBBER) & (acts <= E.A_BUYDEV) if qs else np.zeros(games, bool)
         pre = {int(i): env.get_state(int(i)) for i in np.flatnonzero(chance)}
@@ -134,7 +139,7 @@ def main(argv=None) -> None:
     print(f"{r['a']} vs {r['b']}: {100 * r['rate']:.1f}% per pair ({100 * r['lo']:.1f}-{100 * r['hi']:.1f}, "
           f"{a.pairs} pairs) {r['pair_scores']} {r['secs']}s", flush=True)  # fmt: skip
     print(f"  seconds per move (a, b): {r['secs_per_move']}; bridge: {r['bridge']}", flush=True)
-    print(f"  draws (action cap): {r['draws']}; mirror: {r['mirror']}", flush=True)
+    print(f"  draws (action cap or QATAN's 400-turn limit): {r['draws']}; mirror: {r['mirror']}", flush=True)
     if a.out:
         json.dump(r, open(a.out, "w"), indent=1)
 

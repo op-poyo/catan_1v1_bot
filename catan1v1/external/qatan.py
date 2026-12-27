@@ -329,6 +329,7 @@ class QatanSide:
         self.player = None
         self.last_ok = np.zeros(0, bool)
         self.chunk = chunk
+        self.capped: set = set()  # games past QATAN's 400-turn limit, which it scores as draws
 
     def __call__(self, env, obs, mask, idx):
         bot, (SETTLE, ROAD) = self.bot, self.phases
@@ -359,6 +360,12 @@ class QatanSide:
             bot.seed += 1
             games[i], fasts[i] = g, cpp.FastGame(g, bot.seed)
             f = fasts[i]
+            if f.over:
+                # QATAN's engine calls the game a draw after 400 turns and has no moves from then on: pass
+                self.capped.add(int(i))
+                del games[i], fasts[i]
+                direct[i] = E.A_END if mask[i, E.A_END] else int(np.flatnonzero(mask[i])[0])
+                continue
             legal = [int(a) for a in f.legal_flat()]
             if len(legal) == 1:
                 picks[i] = legal[0]
@@ -396,15 +403,6 @@ class QatanSide:
                 if a >= 0:
                     kind = _KINDS[int(np.searchsorted(_KIND_AT, a, side="right")) - 1]
                     self.stats[f"illegal:{kind}:{games[i].current_prompt}"] += 1
-                    if kind == "city" and self.stats["city_dumps"] < 4:
-                        self.stats["city_dumps"] += 1
-                        st, p, n = env.get_state(int(i)), int(self.player[i]), a - E.A_CITY
-                        g = games[i]
-                        jv = f"jv_phase{int(st['phase'])} own{int(st['node_owner'][n])} lvl{int(st['node_level'][n])} "
-                        jv += f"res{list(map(int, st[f'p{p}_res']))} cities_left{int(st[f'p{p}_cities_left'])}"
-                        cp = f"cpp_cur{g.current_player_index} res{list(g.player(p).resources)}"
-                        cp += f" pend{self.mirrors[i].pending}"
-                        self.stats[f"citydump:seat{p}:node{n}:{jv}:{cp}"] += 1
                 ok = mask[i].copy()
                 ok[E.A_TRADE : E.A_KNIGHT] = 0  # no more bank trades, or QATAN can loop on trades until the action cap
                 if not ok.any():
@@ -462,16 +460,6 @@ class QatanSide:
             out = bot.actor(**x, mask=torch.as_tensor(b.mask[:1], device=bot.device).bool())
         logits = out[0][0].float().cpu().numpy()
         legal = {int(f) for f in fast.legal_flat()}
-        if not legal and self.stats["net_dumps"] < 4:
-            self.stats["net_dumps"] += 1
-            pts = [[int(fast.actual_points(q)), int(fast.public_points(q))] for q in range(2)]
-            vps = [int(game.player(q).actual_victory_points) for q in range(2)]
-            self.stats[
-                f"netdump:over{fast.over} winner{fast.winner} chance{fast.chance_pending} phase{fast.phase} "
-                f"cur{fast.current_player_index} turn{fast.turn_player_index} pts{pts} target{fast.target} "
-                f"game_vps{vps} game_win{game.winning_player_index} game_acts{len(list(game.playable_actions))} "
-                f"prompt{str(game.current_prompt)[13:]}"
-            ] += 1
         for f in np.argsort(-logits):
             if int(f) in legal:
                 a = to_jv(bot.spaces.space.decode(int(f), game))
