@@ -114,6 +114,7 @@ def paired_match(a, b, pairs: int, seed: int = 0, threads: int = 8, log=None, lo
 def main(argv=None) -> None:
     ap = argparse.ArgumentParser(prog="python -m catan1v1.rl.qatanmatch")
     ap.add_argument("--model", required=True)
+    ap.add_argument("--model-b", default="", help="side b's net, when it differs from --model")
     ap.add_argument("--a", default="search:sims=256,settle2=plain")
     ap.add_argument("--a-settle2", default="", help="who plays side a's --moves (any side kind, qatan included)")
     ap.add_argument("--b", default="qatan:preset=v53_fast")
@@ -126,16 +127,19 @@ def main(argv=None) -> None:
     ap.add_argument("--out")
     a = ap.parse_args(argv)
     net = H.load(a.model).eval()
+    nets = net, (H.load(a.model_b).eval() if a.model_b else net)
     n = 2 * a.pairs
     sa, sb = (
-        Settle2(side(m, net, n, a.threads, a.seed + k), side(s, net, n, a.threads, a.seed + 2 + k), MOVES[a.moves])
+        Settle2(
+            side(m, nets[k], n, a.threads, a.seed + k), side(s, nets[k], n, a.threads, a.seed + 2 + k), MOVES[a.moves]
+        )
         if s
-        else side(m, net, n, a.threads, a.seed + k)
+        else side(m, nets[k], n, a.threads, a.seed + k)
         for k, (m, s) in enumerate(((a.a, a.a_settle2), (a.b, a.b_settle2)))
     )
     r = paired_match(sa, sb, a.pairs, a.seed, a.threads, log=lambda s: print(s, flush=True), log_every=a.log_every)
     name = lambda m, s: m + (f" [{a.moves}: {s}]" if s else "")  # noqa: E731
-    r.update(a=name(a.a, a.a_settle2), b=name(a.b, a.b_settle2), model=a.model)
+    r.update(a=name(a.a, a.a_settle2), b=name(a.b, a.b_settle2), model=a.model, model_b=a.model_b)
     print(f"{r['a']} vs {r['b']}: {100 * r['rate']:.1f}% per pair ({100 * r['lo']:.1f}-{100 * r['hi']:.1f}, "
           f"{a.pairs} pairs) {r['pair_scores']} {r['secs']}s", flush=True)  # fmt: skip
     print(f"  seconds per move (a, b): {r['secs_per_move']}; bridge: {r['bridge']}", flush=True)
