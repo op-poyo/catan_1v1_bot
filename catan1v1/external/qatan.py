@@ -218,9 +218,16 @@ class Mirror:
 
     def sync(self, d: dict) -> None:
         """Count, then overwrite, any hand or bank that differs from jvstokes's."""
-        if self.pending:
-            return
         g = self.g
+        if self.pending:
+            if int(d["phase"]) == 4:
+                return
+            # jvstokes finished the discards but some never matched cppanatron's: finish them there, then
+            # overwrite the hands below, so the mirror can't stay out of step for the rest of the game
+            self.stats["pending_stuck"] += 1
+            while g.is_discarding:
+                g.execute(next(iter(g.playable_actions)))
+            self.pending.clear()
         for q in range(2):
             hand = [int(d[f"p{q}_res"][RES_J[r]]) for r in CPP_RES]
             if list(g.player(q).resources) != hand:
@@ -299,10 +306,21 @@ class QatanSide:
 
     def __call__(self, env, obs, mask, idx):
         bot, (SETTLE, ROAD) = self.bot, self.phases
-        games, fasts, picks = {}, {}, {}
+        games, fasts, picks, direct = {}, {}, {}, {}
         groups: dict[str, list] = {"open": [], "net": [], "search": []}
         for i in idx:
-            g = self.mirrors[i].view(int(self.player[i]))
+            mi, p = self.mirrors[i], int(self.player[i])
+            if mask[i, E.A_DISCARD : E.A_DISCARD + 5].any() and (mi.pending or mi.g.current_player_index != p):
+                # both seats discard and the two engines order them differently: QATAN's copy can't be trusted
+                # here (it picked builds), so discard the card held most, keeping the hand even
+                held = np.full(5, -1)
+                for r, c in zip(CPP_RES, mi.g.player(p).resources):
+                    held[RES_J[r]] = c - sum(1 for col, x in mi.pending if col == mi.g.colors[p] and x == r)
+                held[~mask[i, E.A_DISCARD : E.A_DISCARD + 5].astype(bool)] = -99
+                direct[i] = E.A_DISCARD + int(np.argmax(held))
+                self.stats["discard_direct"] += 1
+                continue
+            g = mi.view(p)
             if g.current_player_index != int(self.player[i]) or g.winning_player_index is not None:
                 self.stats["desync"] += 1
                 continue
@@ -331,6 +349,10 @@ class QatanSide:
             picks.update(zip(part, (int(x) for x in out)))
         acts, self.last_ok = np.zeros(len(idx), np.int32), np.zeros(len(idx), bool)
         for k, i in enumerate(idx):
+            if i in direct:
+                acts[k], self.last_ok[k] = direct[i], False
+                self.stats["moves"] += 1
+                continue
             a = -1
             if i in picks:
                 try:
