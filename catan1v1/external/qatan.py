@@ -462,13 +462,17 @@ class QatanSide:
             out = bot.actor(**x, mask=torch.as_tensor(b.mask[:1], device=bot.device).bool())
         logits = out[0][0].float().cpu().numpy()
         legal = {int(f) for f in fast.legal_flat()}
-        if not np.isfinite(logits[sorted(legal)]).any() and self.stats["net_dumps"] < 3:
+        top = int(np.argmax(logits))
+        if (top not in legal or 0 in legal) and self.stats["net_dumps"] < 3:
             self.stats["net_dumps"] += 1
+            ll, m = logits[sorted(legal)], b.mask[0]
             bad = [k for k in keys if not np.isfinite(getattr(b, k)[0]).all()]
-            big = {k: float(np.nanmax(np.abs(getattr(b, k)[0]))) for k in keys}
             self.stats[
-                f"netdump:nan{int(np.isnan(logits).sum())} inf{int(np.isinf(logits).sum())} mask{int(b.mask[0].sum())} "
-                f"legal{len(legal)} badin{bad} maxin{big} dtype{out[0].dtype} turns{game.num_turns}"
+                f"netdump:top{top}={logits[top]:.3g} nan{int(np.isnan(logits).sum())} inf{int(np.isinf(logits).sum())} "
+                f"legal{sorted(legal)[:6]}n{len(legal)} legal_logits{float(np.nanmin(ll)):.3g}.."
+                f"{float(np.nanmax(ll)):.3g} "
+                f"mask_n{int(m.sum())} mask_on{np.flatnonzero(m)[:6].tolist()} badin{bad} "
+                f"phase{fast.phase} cur{fast.current_player_index} prompt{str(game.current_prompt)[13:]}"
             ] += 1
         for f in np.argsort(-logits):
             if int(f) in legal:
