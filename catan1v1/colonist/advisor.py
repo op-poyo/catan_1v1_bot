@@ -653,6 +653,48 @@ class Advisor:
             out.append({"text": text, "accept": _pct(after), "decline": _pct(base), "delta": _pct(after) - _pct(base)})
         return out
 
+    def advise_twosheep(self, game) -> dict:
+        """Advice for a TwoSheep game tracked by ``twosheep.TwoSheepGame`` (same reply shape as ``advise``)."""
+        from .twosheep import Unsupported as TsUnsupported
+        from .vinco import describe
+
+        out = {"ok": False, "warnings": [], "notes": []}
+        if not game.ready:
+            out["error"] = "waiting for a TwoSheep game (open or reload the game page)"
+            return out
+        if game.winner is not None:
+            out.update(ok=True, win=None, my_turn=False, moves=[{"p": 100.0, "text": "Game over"}])
+            return out
+        try:
+            st = game.state()
+        except (TsUnsupported, D.BoardError) as e:
+            out["error"] = str(e)
+            return out
+        out["notes"] = list(game.notes)
+        g = E.Game(seed=0, config=D.engine_config(game.rules(), game.balanced))
+        g.set_state(st)
+        dec = int(st["decision"])
+        out["my_turn"] = dec == game.human
+        p, v, jm = self._scores(g, dec)
+        if self.sims > 0 and st["phase"] != D.P_DISCARD and jm.sum() > 1 and not plain_settle2(st):
+            sr = self._search(g, dec, None, self.budget(float(p.max())))
+            p, v = sr["p"], sr["v"]
+            out["sims"] = sr["sims"]
+            out["line"] = [d for d in (describe(st, a) for a in sr["line"]) if d["kind"] in LINE_KINDS]
+        out["win"] = _pct(v if out["my_turn"] else -v)
+        if st["phase"] == D.P_DISCARD:
+            moves = [self._discard(g, dec, int(st["discard_left"][dec]))]
+        else:
+            moves = []
+            for a in np.argsort(-np.where(jm, p, -1.0))[: self.top]:
+                if not jm[a] or p[a] <= 0:
+                    break
+                moves.append({"p": round(float(p[a]) * 100, 1), "action": int(a), **describe(st, int(a))})
+        out["moves"] = moves
+        out["legal_mismatch"] = []
+        out["ok"] = True
+        return out
+
     def advise_vinco(self, game) -> dict:
         """Advice for a VINCO game tracked by ``vinco.VincoGame`` (same reply shape as ``advise``)."""
         from .vinco import describe

@@ -1,5 +1,5 @@
 // Runs in the page: copies incoming binary WebSocket frames (Colonist) or the game's own /api/games responses
-// (VINCO) to the content script. Outgoing data is untouched.
+// (VINCO), or TwoSheep's own decoded game object, to the content script. Outgoing data is untouched.
 (() => {
   if (window.__catanAdvisor) return;
   window.__catanAdvisor = true;
@@ -33,6 +33,34 @@
       } catch {}
       return res;
     };
+  }
+  if (location.hostname === "twosheep.io") {
+    // TwoSheep decodes its game in the page; read it (and the viewer's colour) from the React props of the game view.
+    let last = "";
+    const big = (k, v) => (typeof v === "bigint" ? Number(v) : v instanceof Uint8Array ? undefined : v);
+    setInterval(() => {
+      try {
+        const el = document.getElementById("root");
+        const key = el && Object.keys(el).find((k) => k.startsWith("__reactContainer"));
+        if (!key) return;
+        let f = el[key];
+        if (f.stateNode && f.stateNode.current) f = f.stateNode.current;
+        const stack = [f];
+        let game = null, viewer = null;
+        while (stack.length && (!game || viewer == null)) {
+          const n = stack.pop(), p = n.memoizedProps;
+          if (p && typeof p === "object") {
+            if (!game && p.game && typeof p.game.toProto === "function" && typeof p.game.getFlowState === "function") game = p.game;
+            if (viewer == null && typeof p.viewerColor === "number" && p.viewerColor > 0) viewer = p.viewerColor;
+          }
+          if (n.child) stack.push(n.child);
+          if (n.sibling) stack.push(n.sibling);
+        }
+        if (!game) return;
+        const s = JSON.stringify({ game: game.toProto(), viewer }, big);
+        if (s !== last) { last = s; window.postMessage({ catanAdvisor: true, sheep: s }, location.origin); }
+      } catch {}
+    }, 300);
   }
   if (location.hostname.endsWith("colonist.io")) {
     // Where the board is drawn: the land tiles' faces on Colonist's PIXI stage (their mean centre is the centre

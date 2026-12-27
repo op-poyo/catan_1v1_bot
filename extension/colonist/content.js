@@ -2,6 +2,8 @@
 (() => {
   let queue = [], matches = [];
   const vinco = location.hostname === "catan.dcog.com";
+  const sheep = location.hostname === "twosheep.io";
+  let sheepGame = null;
   let busy = false;
   let panel, body, hidden = false, side, sideHost;
   // Collapsed sections of the side panel (plan, build options, threats), kept between games.
@@ -19,6 +21,7 @@
     if (e.source !== window || !e.data || !e.data.catanAdvisor) return;
     if (e.data.frame) queue.push(e.data.frame);
     if (e.data.match) { try { matches.push(JSON.parse(e.data.match)); } catch {} }
+    if (e.data.sheep) sheepGame = e.data.sheep;
     if (typeof e.data.board === "string") { bt = e.data.board ? e.data.board.split(",").map(Number) : null; if (panel) place(); }
   });
 
@@ -315,7 +318,7 @@
       r.onmouseleave = () => ghost(sel);
     });
     place();
-    ov.innerHTML = vinco ? "" : BOARD_GHOST +
+    ov.innerHTML = vinco || sheep ? "" : BOARD_GHOST +
       [...body.querySelectorAll("svg g.ghost")].map((g) => g.outerHTML).join("");
     ghost(sel);
     progress(a);
@@ -342,11 +345,12 @@
 
   setInterval(() => {
     if (panel) place();
-    if (busy || (!queue.length && !matches.length && panel && sims === simsSent && !pending)) return;
+    if (busy || (!queue.length && !matches.length && !sheepGame && panel && sims === simsSent && !pending)) return;
     const refresh = !panel || sims !== simsSent;
     simsSent = sims;
-    const msg = vinco ? { vinco: true, matches, refresh, sims } : { frames: queue, refresh, sims };
-    queue = []; matches = [];
+    const msg = vinco ? { vinco: true, matches, refresh, sims }
+      : sheep ? { twosheep: true, ...(sheepGame ? JSON.parse(sheepGame) : {}), refresh, sims } : { frames: queue, refresh, sims };
+    queue = []; matches = []; sheepGame = null;
     busy = true;
     // A slow answer (deep setup or robber search) means the shown advice is for an earlier position: dim it and hide
     // its board ghost until the new advice arrives.

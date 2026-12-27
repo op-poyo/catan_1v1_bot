@@ -125,6 +125,11 @@ Panel features:
 - **Trade offers**: your win chance if an open player trade is accepted, against now.
 All of these, plus the end of the game, have been checked in a full live game against a Colonist bot.
 
+**TwoSheep.io** 1v1 games work too, with the same extension and helper: open a 1v1 game on
+[twosheep.io](https://twosheep.io) and the panel appears. It reads the game the TwoSheep page has already decoded,
+and gives the top moves, the win estimate and the planned line. The board ghost and the Colonist-specific trackers
+(trade check, opponent tracker, move review) aren't wired up for TwoSheep yet. Only the base 1v1 board is supported.
+
 To debug, set `CATAN_ADVISOR_TRACE=advice.jsonl` before starting the helper: it appends each update's phase,
 errors and top moves (no game data) to that file.
 

@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "Catan 1v1 advisor",
-  "version": "0.4.4",
-  "description": "Shows the catan-1v1-bot model's suggested move on Colonist.io (and VINCO, when enabled in the helper). Listens only; never sends game actions.",
+  "version": "0.5.0",
+  "description": "Shows the catan-1v1-bot model's suggested move on Colonist.io and TwoSheep.io (and VINCO, when enabled in the helper). Listens only; never sends game actions.",
   "host_permissions": [
     "http://127.0.0.1:8765/*"
   ],
@@ -13,7 +13,8 @@
     {
       "matches": [
         "https://colonist.io/*",
-        "https://catan.dcog.com/*"
+        "https://catan.dcog.com/*",
+        "https://twosheep.io/*"
       ],
       "js": [
         "page.js"
@@ -24,7 +25,8 @@
     {
       "matches": [
         "https://colonist.io/*",
-        "https://catan.dcog.com/*"
+        "https://catan.dcog.com/*",
+        "https://twosheep.io/*"
       ],
       "js": [
         "content.js"
