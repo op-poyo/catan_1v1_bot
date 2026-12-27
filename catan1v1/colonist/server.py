@@ -32,6 +32,7 @@ from .luck import Luck
 from .review import Review
 from .state import ColonistGame
 from .svg import render
+from .twosheep import TwoSheepGame
 from .vinco import VincoGame
 from .wire import game_message
 
@@ -248,6 +249,24 @@ def create_app(model: str = DEFAULT_MODEL) -> FastAPI:
                 except Exception as e:
                     vlast.update(_failed(e, "VINCO advice"))
             return vlast
+
+    sheep = TwoSheepGame()
+    slast: dict = {"ok": False, "error": "waiting for a TwoSheep game (open or reload the game page)"}
+
+    @app.post("/twosheep")
+    async def twosheep(req: Request):
+        body = await req.json()
+        with lock:
+            stop_work()
+            set_sims(body)
+            changed = bool(body.get("game")) and sheep.feed(body)
+            if changed or body.get("refresh"):
+                slast.clear()
+                try:
+                    slast.update(adv.advise_twosheep(sheep))
+                except Exception as e:
+                    slast.update(_failed(e, "TwoSheep advice"))
+            return slast
 
     @app.get("/health")
     def health():
