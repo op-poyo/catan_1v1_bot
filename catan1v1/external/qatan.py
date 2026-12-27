@@ -462,6 +462,14 @@ class QatanSide:
             out = bot.actor(**x, mask=torch.as_tensor(b.mask[:1], device=bot.device).bool())
         logits = out[0][0].float().cpu().numpy()
         legal = {int(f) for f in fast.legal_flat()}
+        if not np.isfinite(logits[sorted(legal)]).any() and self.stats["net_dumps"] < 3:
+            self.stats["net_dumps"] += 1
+            bad = [k for k in keys if not np.isfinite(getattr(b, k)[0]).all()]
+            big = {k: float(np.nanmax(np.abs(getattr(b, k)[0]))) for k in keys}
+            self.stats[
+                f"netdump:nan{int(np.isnan(logits).sum())} inf{int(np.isinf(logits).sum())} mask{int(b.mask[0].sum())} "
+                f"legal{len(legal)} badin{bad} maxin{big} dtype{out[0].dtype} turns{game.num_turns}"
+            ] += 1
         for f in np.argsort(-logits):
             if int(f) in legal:
                 a = to_jv(bot.spaces.space.decode(int(f), game))
