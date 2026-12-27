@@ -210,6 +210,8 @@ def create_app(model: str = DEFAULT_MODEL) -> FastAPI:
                 first["ms"] = {"wait": round(1000 * (t1 - t0)), "first": round(1000 * (time.perf_counter() - t1))}
                 with pub:
                     keep = {k: last[k] for k in ("review", "luck") if k in last}
+                    if first.get("quick") and last.get("win") is not None:
+                        first["win"] = last["win"]  # the net alone swings ~10 points from the search: wait for it
                     last.clear()
                     last.update(keep, **first, pending=True, id=next(ids))
                 start_work(snap)

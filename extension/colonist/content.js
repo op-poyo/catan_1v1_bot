@@ -5,7 +5,7 @@
   let busy = false;
   let panel, body, hidden = false, side, sideHost;
   // Collapsed sections of the side panel (plan, build options, threats), kept between games.
-  const fold = JSON.parse(localStorage.getItem("catanAdvisorFold") || "{}");
+  const fold = JSON.parse(localStorage.getItem("catanAdvisorFold") || '{"side":true}');  // starts as a small tab
   let sel = 0, selKey = "", shownId = 0, pending = false, lastA = null, toggleHide, toggleBoard;
   const LEVELS = [["fast", 50], ["normal", 200], ["strong", 800]];
   let sims = +localStorage.getItem("catanAdvisorSims") || 200, simsSent = 0;
@@ -67,7 +67,7 @@
     toggleBoard = () => { onBoard = !onBoard; localStorage.setItem("catanAdvisorBoard", onBoard ? "1" : "0"); mark(); place(); };
     lv.querySelector("button[data-b]").onclick = toggleBoard;
     mark();
-    drag(host, root.querySelector(".h"));
+    drag(host, root.querySelector(".h"), "catanAdvisorPos");
     document.documentElement.appendChild(host);
     // The side panel: our plan, build options and their threats, each section foldable.
     sideHost = document.createElement("div");
@@ -77,16 +77,23 @@
       `<div class="p"><div class="h"><span>Plan &amp; threats</span><button title="fold">–</button></div><div class="b"></div></div>`;
     side = sroot.querySelector(".b");
     sroot.querySelector("button").onclick = () => fold_("side");
-    drag(sideHost, sroot.querySelector(".h"));
+    drag(sideHost, sroot.querySelector(".h"), "catanAdvisorSidePos");
     document.documentElement.appendChild(sideHost);
   }
 
-  function drag(host, head) {
+  // Drag a panel by its title bar; where it was left is remembered.
+  function drag(host, head, key) {
+    const at = JSON.parse(localStorage.getItem(key) || "null");
+    if (at && at[0] < innerWidth - 60 && at[1] < innerHeight - 30) Object.assign(host.style, { left: at[0] + "px", top: at[1] + "px", right: "auto" });
     head.onmousedown = (e) => {
       if (e.target.tagName === "BUTTON") return;
       const r = host.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
       const mv = (m) => { host.style.left = m.clientX - dx + "px"; host.style.top = m.clientY - dy + "px"; host.style.right = "auto"; };
-      const up = () => { removeEventListener("mousemove", mv); removeEventListener("mouseup", up); };
+      const up = () => {
+        removeEventListener("mousemove", mv); removeEventListener("mouseup", up);
+        const r2 = host.getBoundingClientRect();
+        localStorage.setItem(key, JSON.stringify([Math.round(r2.left), Math.round(r2.top)]));
+      };
       addEventListener("mousemove", mv); addEventListener("mouseup", up);
     };
   }
