@@ -197,6 +197,7 @@ class Mirror:
             if act is None or self.pending:
                 self.pending.append((g.colors[p], r))
                 self._flush()
+                self.sync(post)
                 return
         if act is None:
             self.stats["missing"] += 1
@@ -347,6 +348,10 @@ class QatanSide:
                 direct[i] = E.A_DISCARD + int(np.argmax(held))
                 self.stats["discard_direct"] += 1
                 continue
+            if mi.g.is_discarding and not mask[i, E.A_DISCARD : E.A_DISCARD + 5].any():
+                # jvstokes has finished the discards but cppanatron hasn't: catch it up before QATAN looks
+                self.stats["discard_catchup"] += 1
+                mi.sync(env.get_state(int(i)))
             g = mi.view(p)
             if g.current_player_index != int(self.player[i]) or g.winning_player_index is not None:
                 self.stats["desync"] += 1
