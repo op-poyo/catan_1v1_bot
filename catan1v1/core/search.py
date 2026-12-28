@@ -63,6 +63,7 @@ class SearchConfig:
     fpu_reduction: float = _D["fpu_reduction"]
     chance_sampled: int = int(_D["chance_sampled"])
     obs_version: int = 2
+    q_span: float = _D["q_span"]  # > 0: fixed Q range in the root's sigma (2 for values in [-1, 1]); 0: min-max
 
     def array(self) -> np.ndarray:
         assert {f.name for f in fields(self)} == set(CFG_FIELDS)

@@ -1397,12 +1397,13 @@ using namespace cc;
 
 const char* CONFIG_LAYOUT =
     "sims,c_puct,gumbel,gumbel_m,gumbel_scale,c_visit,c_scale,dets,pending,seed,threads,"
-    "dirichlet_alpha,dirichlet_frac,fpu_reduction,chance_sampled,obs_version";
-constexpr int CONFIG_N = 16;
+    "dirichlet_alpha,dirichlet_frac,fpu_reduction,chance_sampled,obs_version,q_span";
+constexpr int CONFIG_N = 17;
 struct Config {
   double sims = 256, c_puct = 1.5, gumbel = 1, gumbel_m = 16, gumbel_scale = 1.0, c_visit = 50.0, c_scale = 0.1,
          dets = 4, pending = 16, seed = 0, threads = 1, dirichlet_alpha = 0, dirichlet_frac = 0.25,
-         fpu_reduction = 0.0, chance_sampled = 0, obs_version = 2;
+         fpu_reduction = 0.0, chance_sampled = 0, obs_version = 2,
+         q_span = 0;  // > 0: the root's Q range for sigma is fixed at this (2: values in [-1, 1]); 0: min-max
   double* at(int i) { return &sims + i; }
   int n_sims() const { return std::max(0, (int)sims); }
   int n_pending() const { return std::max(1, (int)pending); }
@@ -1621,7 +1622,7 @@ struct Search {
       out[i] = n[i] ? q[i] : mixed;
       lo = std::min(lo, out[i]), hi = std::max(hi, out[i]);
     }
-    const double span = std::max(hi - lo, 1e-8), scale = (cfg.c_visit + most) * cfg.c_scale;
+    const double span = cfg.q_span > 0 ? cfg.q_span : std::max(hi - lo, 1e-8), scale = (cfg.c_visit + most) * cfg.c_scale;
     for (int i = 0; i < nroot; i++) out[i] = scale * (out[i] - lo) / span;
   }
 
