@@ -57,7 +57,7 @@
       svg{display:block;margin:6px auto 0}
       .lv{display:flex;gap:4px;padding:0 10px 6px}.lv button{flex:1;background:#2a3040;color:#ccc;border:0;border-radius:4px;
          padding:2px 0;cursor:pointer;font-size:11px}.lv button.on{background:#c6e26b;color:#111}</style>
-      <div class="p"><div class="h" title="Alt+H hide · Alt+B board ghost · Alt+1–4 or Alt+N pick a move"><span>Catan advisor</span><button title="hide">–</button></div>
+      <div class="p"><div class="h" title="Alt+H hide · Alt+B board ghost · Alt+1–4 or Alt+N pick a move"><span>HexZero</span><button title="hide">–</button></div>
       <div class="lv" title="search strength: stronger is slower">${LEVELS.map(([n, v]) =>
         `<button data-s="${v}">${n}</button>`).join("")}<button data-b="1" title="show the selected move on the Colonist board">on board</button></div>
       <div class="b"></div></div>`;
