@@ -48,6 +48,15 @@
   .gv:fullscreen { background:var(--bg); padding:12px 20px; overflow:auto; }
   .gv:fullscreen #board svg { max-height:calc(100vh - 290px); }
   .gv.replay:fullscreen #board svg { max-height:calc(100vh - 150px); }
+  .roll { display:flex; align-items:center; gap:8px; margin:0 0 8px; padding:6px 8px; border-radius:8px; border:2px solid var(--line); }
+  .roll.new { border-color:#f9a825; background:#fff8e1; animation:rollin .5s ease-out; }
+  .roll .sum { font-size:26px; font-weight:700; min-width:34px; text-align:center; } .roll .sum.seven { color:var(--bad); }
+  .roll .who { font-size:13px; color:var(--mute); } .roll.new .who { color:var(--ink); font-weight:600; }
+  .die { width:34px; height:34px; }
+  @keyframes rollin { from { transform:scale(.85); opacity:.3; } to { transform:none; opacity:1; } }
+  #board .rolled { fill:#ffeb3b; stroke:#f57f17; stroke-width:2.5; }
+  #board .rolled.new { animation:pulse 1.2s ease-in-out 2; }
+  @keyframes pulse { 50% { stroke-width:6; } }
   svg.chart { background:var(--card); border:1px solid var(--line); border-radius:8px; display:block; width:100%; }
 </style>
 </head>
@@ -203,12 +212,34 @@ function toggleFull() {
   if (document.fullscreenElement) document.exitFullscreen(); else $("#gv")?.requestFullscreen?.();
 }
 
+const PIPS = { 1: [[2, 2]], 2: [[1, 1], [3, 3]], 3: [[1, 1], [2, 2], [3, 3]], 4: [[1, 1], [3, 1], [1, 3], [3, 3]],
+  5: [[1, 1], [3, 1], [2, 2], [1, 3], [3, 3]], 6: [[1, 1], [3, 1], [1, 2], [3, 2], [1, 3], [3, 3]] };
+const die = (n) => `<svg class="die" viewBox="0 0 40 40"><rect x="1.5" y="1.5" width="37" height="37" rx="7" fill="#fff" stroke="#333" stroke-width="2"/>${(PIPS[n] || []).map(([x, y]) => `<circle cx="${x * 10}" cy="${y * 10}" r="3.6" fill="#222"/>`).join("")}</svg>`;
+function rollHtml(p, prev) {
+  if (!p.dice) return '<div class="roll"><span class="who">No roll yet this turn</span></div>';
+  const sum = p.dice[0] + p.dice[1], fresh = !prev || prev.turn !== p.turn || String(prev.dice) !== String(p.dice);
+  const who = p.roller == null ? "" : p.roller ? "You" : "They";
+  const label = fresh ? (who ? `${who} rolled` : "New roll") : `Roll this turn${who ? ` (${who.toLowerCase()})` : ""}`;
+  return `<div class="roll${fresh ? " new" : ""}">${die(p.dice[0])}${die(p.dice[1])}<span class="sum${sum === 7 ? " seven" : ""}">${sum}</span><span class="who">${label}${sum === 7 ? " · robber moves" : ""}</span></div>`;
+}
+function markRoll(p, prev) {
+  const svg = $("#board svg"); if (!svg || !p.dice) return;
+  const sum = p.dice[0] + p.dice[1], fresh = !prev || prev.turn !== p.turn || String(prev.dice) !== String(p.dice);
+  svg.querySelectorAll("text[font-size='11']").forEach((t) => {
+    if (+t.textContent !== sum) return;
+    const c = document.createElementNS("http://www.w3.org/2000/svg", "circle");
+    c.setAttribute("cx", t.getAttribute("x")); c.setAttribute("cy", +t.getAttribute("y") - 4); c.setAttribute("r", 9);
+    c.setAttribute("class", "rolled" + (fresh ? " new" : "")); t.parentNode.insertBefore(c, t);
+  });
+}
 function showPos() {
   const a = current, p = a.positions[pos];
+  const prev = pos > 0 ? a.positions[pos - 1] : null;
   $("#board").innerHTML = p.svg || '<p class="note">No map for this position.</p>';
+  markRoll(p, prev);
   const c = $("#cursor"), x = current._chart.sx(pos); c.setAttribute("x1", x); c.setAttribute("x2", x);
   $("#slider").value = pos;
-  $("#posinfo").innerHTML = `<b>Turn ${p.turn}</b> · ${p.mine ? "your decision" : "their decision"}${p.dice ? ` · last roll ${p.dice[0] + p.dice[1]}` : ""}<br>
+  $("#posinfo").innerHTML = rollHtml(p, prev) + `<b>Turn ${p.turn}</b> · ${p.mine ? "your decision" : "their decision"}<br>
     Your win chance: <b>${p.win}%</b>${p.winning ? ' · <span class="won">sure win this turn</span>' : ""}
     <ol class="moves">${p.moves.map((m) => `<li>${esc(m.text)}<span class="p">${m.p}%</span></li>`).join("")}</ol>
     ${p.line.length ? `<div class="note">Plan: ${p.line.map(esc).join(", then ")}</div>` : ""}`;

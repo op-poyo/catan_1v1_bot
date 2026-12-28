@@ -26,7 +26,7 @@ from .review import LOSS_SHOWN, Review, _dice, _signature
 from .state import DEV, DEV_NAME, RES_NAME, TS_OVER, ColonistGame, _seq
 from .svg import render
 
-VERSION = 4
+VERSION = 5
 # Each analysis version: the advisor release, what changed, and whether older results are worth redoing for it
 # (a new net, or a change to the win chances or move costs; not just extra information).
 CHANGES = [
@@ -37,6 +37,7 @@ CHANGES = [
      "what": "Forced moves valued by the net, not 50%: fixes false swings and costly moves"},
     {"version": 4, "advisor": "0.6.4", "rescan": False,
      "what": "Both players' resources and dev cards in the replay; search value scaling from 0.6.3 (small)"},
+    {"version": 5, "advisor": "0.6.6", "rescan": False, "what": "The replay shows who rolled"},
 ]  # fmt: skip
 SIMS = 200
 LOW = 10  # win chance (%) below which a won game counts as a comeback
@@ -130,9 +131,11 @@ def analyse_game(path: str, adv, stop=lambda: False) -> dict:
         except Exception:  # noqa: BLE001  (the position still counts without its map)
             svg = ""
         d = _dice(snap.gs)
+        cur = ((snap.gs.get("currentState") or {}).get("currentTurnPlayerColors") or [None])[0]
         positions.append({
             "turn": _turn(snap), "mine": bool(out.get("my_turn")), "win": int(out["win"]),
             "winning": bool(out.get("winning")), "dice": [d[1], d[2]] if d[0] else None,
+            "roller": None if cur is None else int(cur) == game.me,
             "moves": [{"text": x["text"], "p": x["p"]} for x in moves],
             "line": [x.get("text", "") for x in out.get("line") or []], "svg": svg,
             "hands": hands(snap, out.get("opp")),

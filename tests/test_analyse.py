@@ -31,6 +31,7 @@ def test_saved_games_are_analysed_and_served(tmp_path):
     lib._run(lib.files())
     a = client.get("/analysis/game/20261227-120000-1.jsonl").json()
     assert a["positions"] and all(0 <= p["win"] <= 100 and p["svg"].startswith("<svg") for p in a["positions"])
+    assert {p["roller"] for p in a["positions"] if p["dice"]} == {True, False}
     h = [p["hands"] for p in a["positions"] if p["hands"]]
     names = {"brick", "lumber", "wool", "grain", "ore"}
     assert h and all(set(x["you"]["res"]) == set(x["them"]["res"]) == names for x in h)
@@ -50,7 +51,7 @@ def test_saved_games_are_analysed_and_served(tmp_path):
     assert client.post("/analysis/rescan", json={"files": [name, "../x.jsonl"]}).json()["queued"] == [name]
     lib._thread.join()
     a = client.get("/analysis/game/" + name).json()
-    assert a["version"] == 4 and a["worth"] == [] and not lib.queued and "hands" in a["positions"][0]
+    assert a["version"] == 5 and a["worth"] == [] and not lib.queued and "hands" in a["positions"][0]
 
 
 def test_calibration_counts_your_positions_in_finished_games():
