@@ -249,7 +249,8 @@ class Mirror:
         if list(g.resource_bank) != bank:
             self.stats["bank_fix"] += 1
             g.set_resource_bank(bank)
-        if g.winning_player_index is None and g.current_player_index != int(d["decision"]):
+        if g.winning_player_index is None and g.current_player_index != int(d["decision"]) and int(d["phase"]) != 4:
+            # (both seats discarding in a different order is expected: ``view`` lines that up)
             self.stats["turn_desync"] += 1
             self.stats[f"turn_desync:{int(d['phase'])}:{g.current_prompt}"] += 1
 
@@ -369,11 +370,11 @@ class QatanSide:
         groups: dict[str, list] = {"open": [], "net": [], "search": []}
         for i in idx:
             mi, p = self.mirrors[i], int(self.player[i])
-            if mask[i, E.A_DISCARD : E.A_DISCARD + 5].any() and (
-                mi.pending or mi.g.current_player_index != p or not mi.g.is_discarding
-            ):
-                # both seats discard and the two engines order them differently: QATAN's copy can't be trusted
-                # here (it picked builds), so discard the card held most, keeping the hand even
+            discard = mask[i, E.A_DISCARD : E.A_DISCARD + 5].any()
+            g = mi.view(p) if discard and mi.g.is_discarding else None
+            if discard and (g is None or not g.is_discarding or g.current_player_index != p):
+                # jvstokes wants a discard QATAN's copy doesn't (it would pick builds): discard the card held most,
+                # keeping the hand even. When both seats discard in a different order, ``view`` lines it up.
                 held = np.full(5, -1)
                 for r, c in zip(CPP_RES, mi.g.player(p).resources):
                     held[RES_J[r]] = c - sum(1 for col, x in mi.pending if col == mi.g.colors[p] and x == r)
@@ -385,7 +386,8 @@ class QatanSide:
                 # jvstokes has finished the discards but cppanatron hasn't: catch it up before QATAN looks
                 self.stats["discard_catchup"] += 1
                 mi.sync(env.get_state(int(i)))
-            g = mi.view(p)
+            if g is None:
+                g = mi.view(p)
             if g.current_player_index != int(self.player[i]) or g.winning_player_index is not None:
                 self.stats["desync"] += 1
                 continue
