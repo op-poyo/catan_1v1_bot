@@ -62,5 +62,5 @@ jobs:
         run: |
           gh release view advisor-windows >/dev/null 2>&1 || \
             gh release create advisor-windows --target "$GITHUB_SHA" --prerelease \
-              --title "Colonist advisor for Windows" --notes "Built from ai/bench-and-tuning by CI."
+              --title "HexZero advisor for Windows" --notes "Built from ai/bench-and-tuning by CI."
           gh release upload advisor-windows catan-colonist-advisor-windows.zip --clobber
