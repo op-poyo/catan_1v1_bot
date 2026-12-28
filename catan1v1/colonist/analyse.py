@@ -3,7 +3,9 @@
 Each game is replayed through the advisor as if live: your win chance at every position, the top moves, the moves
 that cost you win chance, luck, and each turn where a sure win was on the board but the turn ended without it.
 Across finished games: how often you won from each win-chance band, which shows whether the estimates run high or
-low. Results are cached in ``.analysis`` inside the games folder, so each game is analysed once.
+low. Results are cached in ``.analysis`` inside the games folder, so each game is analysed once. After an update,
+old results are kept; games analysed before a change listed in ``CHANGES`` as worth a rescan are marked on the page,
+and are redone only when you ask.
 
     python -m catan1v1.colonist.analyse [games folder]      (the Windows build: catan-colonist-advisor.exe --analyse)
 """
@@ -25,6 +27,17 @@ from .state import DEV, DEV_NAME, RES_NAME, TS_OVER, ColonistGame, _seq
 from .svg import render
 
 VERSION = 4
+# Each analysis version: the advisor release, what changed, and whether older results are worth redoing for it
+# (a new net, or a change to the win chances or move costs; not just extra information).
+CHANGES = [
+    {"version": 1, "advisor": "0.6.0", "rescan": True, "what": "First analysis (100 sims per position)"},
+    {"version": 2, "advisor": "0.6.1", "rescan": True,
+     "what": "Move costs judged against the advisor's best move from the same search; 200 sims per position"},
+    {"version": 3, "advisor": "0.6.2", "rescan": True,
+     "what": "Forced moves valued by the net, not 50%: fixes false swings and costly moves"},
+    {"version": 4, "advisor": "0.6.4", "rescan": False,
+     "what": "Both players' resources and dev cards in the replay; search value scaling from 0.6.3 (small)"},
+]  # fmt: skip
 SIMS = 200
 LOW = 10  # win chance (%) below which a won game counts as a comeback
 LOG_WINNER = 45
@@ -152,6 +165,12 @@ def analyse_game(path: str, adv, stop=lambda: False) -> dict:
     }  # fmt: skip
 
 
+def worth(a: dict) -> list[dict]:
+    """The changes since ``a`` was made that are worth a rescan."""
+    v = a.get("version") or 0
+    return [c for c in CHANGES if c["version"] > v and c["rescan"]]
+
+
 def summary(a: dict) -> dict:
     """What the game list needs (not the positions)."""
     pts = [p["win"] for p in a["positions"] if p["mine"]]
@@ -189,6 +208,7 @@ class Library:
         self._lock = threading.Lock()
         self._thread: threading.Thread | None = None
         self._stop = threading.Event()
+        self.queued: set[str] = set()  # games to redo though they have an analysis (asked for on the page)
         self.status = {"running": False, "done": 0, "total": 0, "current": None, "errors": {}}
 
     def files(self) -> list[str]:
@@ -198,7 +218,7 @@ class Library:
         return os.path.join(self.cache, name[: -len(".jsonl")] + ".json")
 
     def load(self, name: str) -> dict | None:
-        """The analysis of one game, if it is cached and up to date."""
+        """The analysis of one game, if it is cached and its game file hasn't changed since (an older version too)."""
         src, out = os.path.join(self.folder, name), self._cached(name)
         if os.path.basename(name) != name or not os.path.exists(out) or not os.path.exists(src):
             return None
@@ -207,8 +227,7 @@ class Library:
                 a = json.load(f)
         except (OSError, ValueError):
             return None
-        ok = a.get("version") == VERSION and a.get("size") == os.path.getsize(src) and a.get("sims") == self.sims
-        return a if ok else None
+        return a if a.get("size") == os.path.getsize(src) else None
 
     def games(self) -> dict:
         rows, waiting = [], []
@@ -218,16 +237,31 @@ class Library:
                 waiting.append(name)
                 rows.append({"file": name, "pending": True, "error": self.status["errors"].get(name)})
             else:
-                rows.append(summary(a))
+                w = [c["version"] for c in worth(a)]
+                rows.append(summary(a) | {"version": a.get("version"), "worth": w, "queued": name in self.queued})
         done = [r for r in rows if not r.get("pending")]
         return {"folder": os.path.abspath(self.folder), "games": rows, "calibration": calibration(done),
-                "status": dict(self.status), "waiting": len(waiting), "low": LOW, "sims": self.sims}  # fmt: skip
+                "status": dict(self.status), "waiting": len(waiting), "low": LOW, "sims": self.sims,
+                "version": VERSION, "changes": CHANGES}  # fmt: skip
+
+    def todo(self) -> list[str]:
+        """Games to analyse: new ones (or changed since), and old ones asked to be redone."""
+        new = [n for n in self.files() if self.load(n) is None and n not in self.status["errors"]]
+        return [n for n in self.files() if n in self.queued or n in new]
+
+    def rescan(self, names: list[str]) -> None:
+        """Redo these games' analyses; the old ones stay on show until the new ones are done."""
+        names = set(names) & set(self.files())
+        for n in names:
+            self.status["errors"].pop(n, None)
+        self.queued |= names
+        self.start()
 
     def start(self) -> None:
         with self._lock:
             if self._thread is not None and self._thread.is_alive():
                 return
-            todo = [n for n in self.files() if self.load(n) is None and n not in self.status["errors"]]
+            todo = self.todo()
             if not todo:
                 return
             self._stop.clear()
@@ -257,8 +291,12 @@ class Library:
         return self._adv
 
     def _run(self, todo: list[str]) -> None:
+        tried, todo = set(), list(todo)
         try:
-            for name in todo:
+            while todo or (todo := [n for n in self.todo() if n not in tried]):
+                name = todo.pop(0)
+                tried.add(name)
+                self.status["total"] = max(self.status["total"], self.status["done"] + len(todo) + 1)
                 if self._stop.is_set():
                     break
                 self.status["current"] = name
@@ -268,14 +306,18 @@ class Library:
                     a = analyse_game(src, self._advisor(), self._halt)
                     a.update(size=size, sims=self.sims, made=time.strftime("%Y-%m-%d %H:%M"))
                     os.makedirs(self.cache, exist_ok=True)
-                    with open(self._cached(name), "w", encoding="utf-8") as f:
+                    tmp = self._cached(name) + ".tmp"
+                    with open(tmp, "w", encoding="utf-8") as f:
                         json.dump(a, f)
+                    os.replace(tmp, self._cached(name))
+                    self.queued.discard(name)
                 except InterruptedError:
                     break
                 except Exception as e:  # noqa: BLE001  (one bad file shouldn't stop the rest)
                     if self._stop.is_set():
                         break
                     self.status["errors"][name] = f"{type(e).__name__}: {e}"
+                    self.queued.discard(name)
                 self.status["done"] += 1
         finally:
             self.status.update(running=False, current=None)
@@ -283,7 +325,7 @@ class Library:
 
 def attach(app, lib: Library) -> None:
     """The analysis page and its data, on the helper's server."""
-    from fastapi import HTTPException
+    from fastapi import Body, HTTPException
     from fastapi.responses import HTMLResponse
 
     @app.get("/analysis", response_class=HTMLResponse)
@@ -301,7 +343,12 @@ def attach(app, lib: Library) -> None:
         a = lib.load(name)
         if a is None:
             raise HTTPException(404, "not analysed yet")
-        return a
+        return a | {"worth": worth(a), "queued": name in lib.queued}
+
+    @app.post("/analysis/rescan")
+    def rescan(files: list[str] = Body(..., embed=True)):
+        lib.rescan(files)
+        return {"queued": sorted(lib.queued)}
 
 
 def main(argv=None) -> None:

@@ -38,6 +38,19 @@ def test_saved_games_are_analysed_and_served(tmp_path):
     assert a["shown"] == {"3": 40} and a["result"] is None and a["low"]["win"] == min(p["win"] for p in a["positions"])
     rows = client.get("/analysis/games").json()["games"]
     assert len(rows) == 1 and not rows[0].get("pending") and rows[0]["file"] == "20261227-120000-1.jsonl"
+    assert rows[0]["worth"] == [] and lib.todo() == []
+
+    name = "20261227-120000-1.jsonl"  # an analysis from before a change worth a rescan: kept, marked, redone on request
+    old = {**a, "version": 1, "positions": [{k: v for k, v in p.items() if k != "hands"} for p in a["positions"]]}
+    with open(lib._cached(name), "w") as f:
+        json.dump(old, f)
+    rows = client.get("/analysis/games").json()["games"]
+    assert not rows[0].get("pending") and rows[0]["worth"] == [2, 3] and lib.todo() == []
+    assert client.get("/analysis/game/" + name).json()["worth"]
+    assert client.post("/analysis/rescan", json={"files": [name, "../x.jsonl"]}).json()["queued"] == [name]
+    lib._thread.join()
+    a = client.get("/analysis/game/" + name).json()
+    assert a["version"] == 4 and a["worth"] == [] and not lib.queued and "hands" in a["positions"][0]
 
 
 def test_calibration_counts_your_positions_in_finished_games():

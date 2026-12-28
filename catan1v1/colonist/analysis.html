@@ -22,6 +22,10 @@
   .won { color:var(--good); font-weight:600; } .lost { color:var(--bad); font-weight:600; } .mute { color:var(--mute); }
   .flag { display:inline-block; padding:1px 6px; border-radius:9px; font-size:11px; margin-right:4px; background:#eee; }
   .flag.miss { background:#fde2e1; color:#a01; } .flag.comeback { background:#e2f3e4; color:#185; }
+  .flag.stale { background:#fff1c2; color:#7a5300; } .flag.queued { background:#dde8fb; color:#1e4fa0; }
+  .card.stale { background:#fff8e1; border-color:#f0d58a; margin:12px 0; }
+  button.rescan { border:1px solid #d9b44a; background:#fff; padding:2px 9px; border-radius:12px; cursor:pointer; font-size:12px; }
+  tr.worth td { background:#fff8e1; }
   .filters button { border:1px solid var(--line); background:#fff; padding:4px 10px; border-radius:14px; cursor:pointer; margin-right:6px; }
   .filters button.on { background:var(--ink); color:#fff; border-color:var(--ink); }
   .grid { display:grid; grid-template-columns: 280px 1fr; gap:16px; }
@@ -60,6 +64,12 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 const sg = (x) => (x == null ? "" : (x > 0 ? "+" : "") + x);
 const fileDate = (f) => { const m = f.match(/^(\d{4})(\d\d)(\d\d)-(\d\d)(\d\d)/); return m ? `${m[1]}-${m[2]}-${m[3]} ${m[4]}:${m[5]}` : f; };
 const resText = (r) => (r === 1 ? '<span class="won">Won</span>' : r === 0 ? '<span class="lost">Lost</span>' : '<span class="mute">Unfinished</span>');
+const byVer = (vs) => (lib?.changes || []).filter((c) => vs.includes(c.version));
+const worthText = (cs) => cs.map((c) => `${c.advisor}: ${c.what}`).join("; ");
+async function rescan(files) {
+  await fetch("/analysis/rescan", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ files }) });
+  await route();
+}
 let lib = null, filter = "all", sortKey = "file", sortDir = -1, current = null, pos = 0;
 
 function spark(pts, w = 160, h = 34) {
@@ -99,6 +109,11 @@ function overview() {
     <div class="card stat"><b>${won}/${fin.length}</b><span>finished games won</span></div>
     <div class="card stat"><b>${lowWon}/${low.length}</b><span>won after dropping below ${lib.low}%</span></div>
     <div class="card stat"><b>${missed}</b><span>sure wins not taken</span></div></div>`;
+  const stale = done.filter((g) => g.worth?.length && !g.queued);
+  if (stale.length) {
+    const vs = [...new Set(stale.flatMap((g) => g.worth))];
+    h += `<div class="card stale"><b>${stale.length} game${stale.length > 1 ? "s were" : " was"} analysed before ${vs.length > 1 ? "changes" : "a change"} worth a rescan</b> (highlighted below):<ul>${byVer(vs).map((c) => `<li>${esc(c.advisor)}: ${esc(c.what)}</li>`).join("")}</ul>Their old results are shown until you rescan. <button class="rescan" id="rescanAll">Rescan ${stale.length > 1 ? "these " + stale.length : "it"} (about ${3 * stale.length}–${5 * stale.length} min)</button></div>`;
+  }
   h += `<h2>Are the win chances right?</h2><div class="grid" style="grid-template-columns:380px 1fr"><div>${calChart(lib.calibration)}</div><div><table><tr><th>Advisor said</th><th>Positions</th><th>Games</th><th>You won</th></tr>`;
   for (const r of lib.calibration) h += `<tr><td>${r.band}–${r.band + 10}%</td><td>${r.positions}</td><td>${r.games}</td><td>${r.won == null ? "" : r.won + "%"}</td></tr>`;
   h += `</table><p class="note">Every position on your turn in finished games, by the advisor's win chance. If the estimates are right, the dots sit on the dashed line. Positions in one game aren't independent, so with few games this is rough.</p></div></div>`;
@@ -111,11 +126,17 @@ function overview() {
   h += `<table><tr><th class="sort" data-k="file">Date</th><th>Result</th><th class="sort" data-k="turns">Turns</th><th class="sort" data-k="low">Lowest win chance</th><th>Win chance over the game</th><th class="sort" data-k="luck">Dice luck</th><th>Flags</th></tr>`;
   for (const g of shown) {
     if (g.pending) { h += `<tr><td>${fileDate(g.file)}</td><td colspan="6" class="mute">${g.error ? "Couldn't analyse: " + esc(g.error) : "Waiting to be analysed…"}</td></tr>`; continue; }
-    const flags = (g.result === 1 && g.low && g.low.win < lib.low ? `<span class="flag comeback">comeback</span>` : "") + (g.missed.length ? `<span class="flag miss">${g.missed.length} missed win${g.missed.length > 1 ? "s" : ""}</span>` : "") + (g.costly ? `<span class="flag">${g.costly} costly move${g.costly > 1 ? "s" : ""}</span>` : "");
-    h += `<tr class="row" data-file="${esc(g.file)}"><td>${fileDate(g.file)}</td><td>${resText(g.result)}</td><td>${g.turns}</td><td>${g.low ? `${g.low.win}% (turn ${g.low.turn})` : ""}</td><td>${spark(g.spark)}</td><td>${g.luck == null ? "" : sg(g.luck) + " pts"}</td><td>${flags}</td></tr>`;
+    const stale = g.worth?.length ? (g.queued ? `<span class="flag queued">rescan queued</span>` : `<span class="flag stale" title="${esc(worthText(byVer(g.worth)))}">older analysis</span><button class="rescan" data-rescan="${esc(g.file)}">Rescan</button>`) : g.queued ? `<span class="flag queued">rescan queued</span>` : "";
+    const flags = stale + (g.result === 1 && g.low && g.low.win < lib.low ? `<span class="flag comeback">comeback</span>` : "") + (g.missed.length ? `<span class="flag miss">${g.missed.length} missed win${g.missed.length > 1 ? "s" : ""}</span>` : "") + (g.costly ? `<span class="flag">${g.costly} costly move${g.costly > 1 ? "s" : ""}</span>` : "");
+    h += `<tr class="row${g.worth?.length && !g.queued ? " worth" : ""}" data-file="${esc(g.file)}"><td>${fileDate(g.file)}</td><td>${resText(g.result)}</td><td>${g.turns}</td><td>${g.low ? `${g.low.win}% (turn ${g.low.turn})` : ""}</td><td>${spark(g.spark)}</td><td>${g.luck == null ? "" : sg(g.luck) + " pts"}</td><td>${flags}</td></tr>`;
   }
   h += `</table><p class="note">Folder: ${esc(lib.folder)}</p>`;
+  h += `<details><summary class="note">Analysis versions (now ${lib.version})</summary><table><tr><th>Version</th><th>Advisor</th><th>Change</th><th>Worth a rescan?</th><th>Your games on it</th></tr>` +
+    lib.changes.slice().reverse().map((c) => `<tr${c.rescan ? ' class="worth"' : ""}><td>${c.version}</td><td>${esc(c.advisor)}</td><td>${esc(c.what)}</td><td>${c.rescan ? "<b>Yes</b>" : "No"}</td><td>${done.filter((g) => (g.version || 0) === c.version).length}</td></tr>`).join("") +
+    `</table><p class="note">After an update, games keep their old analysis. Only changes marked "Yes" (a new net, or different win chances or move costs) make a rescan worth it.</p></details>`;
   $("#app").innerHTML = h;
+  $("#rescanAll")?.addEventListener("click", () => rescan(stale.map((g) => g.file)));
+  document.querySelectorAll("button[data-rescan]").forEach((b) => (b.onclick = (e) => { e.stopPropagation(); rescan([b.dataset.rescan]); }));
   document.querySelectorAll(".filters button").forEach((b) => (b.onclick = () => { filter = b.dataset.f; overview(); }));
   document.querySelectorAll("th.sort").forEach((t) => (t.onclick = () => { sortDir = sortKey === t.dataset.k ? -sortDir : 1; sortKey = t.dataset.k; overview(); }));
   document.querySelectorAll("tr.row").forEach((r) => (r.onclick = () => (location.hash = "#/game/" + encodeURIComponent(r.dataset.file))));
@@ -157,6 +178,7 @@ function luckTable(l) {
 const RES = ["brick", "lumber", "wool", "grain", "ore"];
 const chips = (o) => Object.entries(o || {}).map(([k, n]) => `<span class="chip dev">${n > 1 ? n + "× " : ""}${esc(k)}</span>`).join("");
 function handsHtml(h) {
+  if (h === undefined) return '<p class="note">This older analysis has no hands. Rescan the game to add them.</p>';
   if (!h) return '<p class="note">Hands not available for this position.</p>';
   const side = (label, s) => {
     const total = RES.reduce((t, r) => t + s.res[r], 0);
@@ -203,16 +225,18 @@ async function gamePage(name, start) {
   const jump = (i, text) => `<span class="clickable" data-pos="${i}">${text}</span>`;
   const findTurn = (t) => Math.max(0, a.positions.findIndex((p) => p.turn >= t));
   let h = `<div id="gv" class="gv ${focus}"><div class="ctl"><a href="#/">← All games</a><span style="flex:1"></span><span class="focus">Focus: <button data-focus="analysis">Analysis</button><button data-focus="replay">Replay</button></span><button id="full" title="F">Full screen</button></div><h2>${fileDate(a.file)} · ${resText(a.result)} in ${a.turns} turns${a.low ? ` · lowest ${a.low.win}% (turn ${a.low.turn})` : ""}</h2>`;
+  if (a.worth?.length) h += `<div class="card stale">${a.queued ? "Rescan queued; the old analysis is shown until it's done." : `Analysed with an older version (${a.version || 1}). Changes since that are worth a rescan: ${esc(worthText(a.worth))}. <button class="rescan" id="rescanOne">Rescan this game</button>`}</div>`;
   h += ch.s + `<div class="ctl"><button id="prev">◀</button><input type="range" id="slider" min="0" max="${a.positions.length - 1}" value="${pos}"><button id="next">▶</button><span class="note">← → step · R replay/analysis · F full screen</span></div>`;
   h += `<div class="grid"><div><div class="card" id="board"></div></div><div><div class="card" id="posinfo"></div><div class="card" id="hands" style="margin-top:12px"></div><div class="ana">`;
   h += `<h2>Biggest swings</h2><table><tr><th>Turn</th><th>Change</th><th>After</th></tr>${a.swings.map((s) => `<tr><td>${jump(s.pos, s.turn)}</td><td class="${s.delta > 0 ? "won" : "lost"}">${sg(s.delta)}</td><td>${s.cause}</td></tr>`).join("")}</table>`;
-  h += `<h2>Moves that cost win chance</h2>` + (a.costly.length ? `<table><tr><th>Turn</th><th>Cost</th><th>You played</th><th>Advisor's move</th></tr>${a.costly.map((m) => `<tr><td>${jump(findTurn(m.turn), m.turn)}</td><td class="lost">−${m.loss}</td><td>${esc(m.played)}</td><td>${esc(m.best)}</td></tr>`).join("")}</table>` : `<p class="note">None of 5+ points.</p>`) + `<p class="note">${a.agreed} of ${a.moves_judged} judged moves were the advisor's or within 5 points of it. A move's cost is the advisor's value of its own move minus yours, from the same search.</p>`;
+  h += `<h2>Moves that cost win chance</h2>` + (a.costly.length ? `<table><tr><th>Turn</th><th>Cost</th><th>You played</th><th>Advisor's move</th></tr>${a.costly.map((m) => `<tr><td>${jump(findTurn(m.turn), m.turn)}</td><td class="lost">−${m.loss}</td><td>${esc(m.played)}</td><td>${esc(m.best)}</td></tr>`).join("")}</table>` : `<p class="note">None of 5+ points.</p>`) + `<p class="note">${a.agreed ?? "?"} of ${a.moves_judged} judged moves were the advisor's or within 5 points of it. A move's cost is the advisor's value of its own move minus yours, from the same search.</p>`;
   if (a.missed.length) h += `<h2>Sure wins not taken</h2><table>${a.missed.map((m) => `<tr><td>${jump(m.pos, "Turn " + m.turn)}</td><td>${esc(m.line)}</td></tr>`).join("")}</table>`;
   h += `<h2>Luck</h2>${luckTable(a.luck)}</div></div></div></div>`;
   $("#app").innerHTML = h;
   document.querySelectorAll("[data-pos]").forEach((e) => (e.onclick = () => { pos = +e.dataset.pos; showPos(); }));
   document.querySelectorAll(".focus button[data-focus]").forEach((b) => (b.onclick = () => setFocus(b.dataset.focus)));
   $("#full").onclick = toggleFull;
+  $("#rescanOne")?.addEventListener("click", () => rescan([a.file]));
   setFocus(focus);
   $("#slider").oninput = (e) => { pos = +e.target.value; showPos(); };
   $("#prev").onclick = () => { pos = Math.max(0, pos - 1); showPos(); };
