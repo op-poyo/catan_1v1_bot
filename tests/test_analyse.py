@@ -31,6 +31,10 @@ def test_saved_games_are_analysed_and_served(tmp_path):
     lib._run(lib.files())
     a = client.get("/analysis/game/20261227-120000-1.jsonl").json()
     assert a["positions"] and all(0 <= p["win"] <= 100 and p["svg"].startswith("<svg") for p in a["positions"])
+    h = [p["hands"] for p in a["positions"] if p["hands"]]
+    names = {"brick", "lumber", "wool", "grain", "ore"}
+    assert h and all(set(x["you"]["res"]) == set(x["them"]["res"]) == names for x in h)
+    assert all("dev" in x["you"] and "dev_hidden" in x["them"] for x in h)
     assert a["shown"] == {"3": 40} and a["result"] is None and a["low"]["win"] == min(p["win"] for p in a["positions"])
     rows = client.get("/analysis/games").json()["games"]
     assert len(rows) == 1 and not rows[0].get("pending") and rows[0]["file"] == "20261227-120000-1.jsonl"

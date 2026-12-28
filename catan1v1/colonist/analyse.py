@@ -21,10 +21,10 @@ import webbrowser
 
 from .luck import Luck
 from .review import LOSS_SHOWN, Review, _dice, _signature
-from .state import TS_OVER, ColonistGame, _seq
+from .state import DEV, DEV_NAME, RES_NAME, TS_OVER, ColonistGame, _seq
 from .svg import render
 
-VERSION = 3
+VERSION = 4
 SIMS = 200
 LOW = 10  # win chance (%) below which a won game counts as a comeback
 LOG_WINNER = 45
@@ -56,6 +56,32 @@ def winner(game: ColonistGame) -> int | None:
 
 def _turn(game: ColonistGame) -> int:
     return int(((game.gs or {}).get("currentState") or {}).get("completedTurns") or 0)
+
+
+def _names(cards) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for c in cards:
+        if c in DEV:
+            out[DEV_NAME[DEV[c]]] = out.get(DEV_NAME[DEV[c]], 0) + 1
+    return out
+
+
+def hands(game: ColonistGame, opp: dict | None) -> dict | None:
+    """Both players' resources and dev cards; the opponent's unplayed dev cards only as a count and the odds."""
+    try:
+        res = game.hands()
+    except Exception:  # noqa: BLE001  (a position whose hands don't add up gets none)
+        return None
+    side = {}
+    for who, col in (("you", game.me), ("them", game.opp)):
+        held, used = game._devs(col)
+        side[who] = {"res": {RES_NAME[r]: int(res[col][r]) for r in range(5)}, "played": _names(used)}
+        if who == "you":
+            side[who]["dev"] = _names(held)
+        else:
+            side[who]["dev_hidden"] = len(held)
+            side[who]["odds"] = [d for d in (opp or {}).get("dev") or [] if d.get("any")]
+    return side
 
 
 def analyse_game(path: str, adv, stop=lambda: False) -> dict:
@@ -96,6 +122,7 @@ def analyse_game(path: str, adv, stop=lambda: False) -> dict:
             "winning": bool(out.get("winning")), "dice": [d[1], d[2]] if d[0] else None,
             "moves": [{"text": x["text"], "p": x["p"]} for x in moves],
             "line": [x.get("text", "") for x in out.get("line") or []], "svg": svg,
+            "hands": hands(snap, out.get("opp")),
         })  # fmt: skip
     w = winner(game)
     result = None if w is None else int(w == game.me)

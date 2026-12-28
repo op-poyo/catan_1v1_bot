@@ -30,6 +30,20 @@
   .ctl { display:flex; gap:8px; align-items:center; margin:8px 0; } .ctl input[type=range] { flex:1; }
   .ctl button { padding:3px 10px; }
   .clickable { cursor:pointer; color:var(--acc); }
+  .hand { margin:6px 0 10px; } .hand .who { font-weight:600; margin-bottom:3px; }
+  .chip { display:inline-block; min-width:30px; padding:2px 6px; margin:0 4px 4px 0; border-radius:5px; font-size:12px; text-align:center; color:#fff; }
+  .chip.zero { opacity:.3; } .chip.brick { background:#b5532b; } .chip.lumber { background:#2f6e33; } .chip.wool { background:#86b95a; }
+  .chip.grain { background:#d4a72c; } .chip.ore { background:#7d8490; } .chip.dev { background:#6a4c9c; }
+  .focus button { border:1px solid var(--line); background:#fff; padding:3px 10px; cursor:pointer; }
+  .focus button.on { background:var(--ink); color:#fff; border-color:var(--ink); }
+  #board svg { width:100%; height:auto; display:block; }
+  .gv.replay .grid { grid-template-columns: minmax(0, 1fr) 330px; }
+  .gv.replay .ana { display:none; }
+  .gv.replay { display:flex; flex-direction:column; } .gv.replay #wc { order:1; margin-top:12px; }
+  .gv.replay #board svg { max-height:calc(100vh - 220px); }
+  .gv:fullscreen { background:var(--bg); padding:12px 20px; overflow:auto; }
+  .gv:fullscreen #board svg { max-height:calc(100vh - 290px); }
+  .gv.replay:fullscreen #board svg { max-height:calc(100vh - 150px); }
   svg.chart { background:var(--card); border:1px solid var(--line); border-radius:8px; display:block; width:100%; }
 </style>
 </head>
@@ -140,6 +154,33 @@ function luckTable(l) {
   return `<table><tr><th></th><th>You</th><th>Them</th></tr>` + rows.map(([k, f]) => `<tr><td>${k}</td><td>${f(l.you)}</td><td>${f(l.them)}</td></tr>`).join("") + `</table>`;
 }
 
+const RES = ["brick", "lumber", "wool", "grain", "ore"];
+const chips = (o) => Object.entries(o || {}).map(([k, n]) => `<span class="chip dev">${n > 1 ? n + "× " : ""}${esc(k)}</span>`).join("");
+function handsHtml(h) {
+  if (!h) return '<p class="note">Hands not available for this position.</p>';
+  const side = (label, s) => {
+    const total = RES.reduce((t, r) => t + s.res[r], 0);
+    let x = `<div class="hand"><div class="who">${label} · ${total} card${total === 1 ? "" : "s"}</div>` +
+      RES.map((r) => `<span class="chip ${r}${s.res[r] ? "" : " zero"}" title="${r}">${r[0].toUpperCase() + r.slice(1, 3)} ${s.res[r]}</span>`).join("");
+    if (s.dev) x += `<div>Dev cards: ${chips(s.dev) || '<span class="mute">none</span>'}</div>`;
+    else x += `<div>Dev cards: ${s.dev_hidden ? `${s.dev_hidden} hidden` : '<span class="mute">none</span>'}${s.dev_hidden && s.odds?.length ? ` <span class="note">(chance of at least one: ${s.odds.map((d) => `${esc(d.card)} ${d.any}%`).join(", ")})</span>` : ""}</div>`;
+    if (Object.keys(s.played || {}).length) x += `<div class="note">Played: ${Object.entries(s.played).map(([k, n]) => `${n} ${esc(k)}`).join(", ")}</div>`;
+    return x + "</div>";
+  };
+  return side("You", h.you) + side("Them", h.them);
+}
+
+let focus = localStorage.getItem("analysisFocus") || "analysis";
+function setFocus(f) {
+  focus = f; localStorage.setItem("analysisFocus", f);
+  const g = $("#gv"); if (!g) return;
+  g.className = "gv " + f;
+  document.querySelectorAll(".focus button[data-focus]").forEach((b) => b.classList.toggle("on", b.dataset.focus === f));
+}
+function toggleFull() {
+  if (document.fullscreenElement) document.exitFullscreen(); else $("#gv")?.requestFullscreen?.();
+}
+
 function showPos() {
   const a = current, p = a.positions[pos];
   $("#board").innerHTML = p.svg || '<p class="note">No map for this position.</p>';
@@ -149,6 +190,7 @@ function showPos() {
     Your win chance: <b>${p.win}%</b>${p.winning ? ' · <span class="won">sure win this turn</span>' : ""}
     <ol class="moves">${p.moves.map((m) => `<li>${esc(m.text)}<span class="p">${m.p}%</span></li>`).join("")}</ol>
     ${p.line.length ? `<div class="note">Plan: ${p.line.map(esc).join(", then ")}</div>` : ""}`;
+  $("#hands").innerHTML = handsHtml(p.hands);
 }
 
 async function gamePage(name, start) {
@@ -160,15 +202,18 @@ async function gamePage(name, start) {
   const ch = winChart(a); a._chart = ch;
   const jump = (i, text) => `<span class="clickable" data-pos="${i}">${text}</span>`;
   const findTurn = (t) => Math.max(0, a.positions.findIndex((p) => p.turn >= t));
-  let h = `<p><a href="#/">← All games</a></p><h2>${fileDate(a.file)} · ${resText(a.result)} in ${a.turns} turns${a.low ? ` · lowest ${a.low.win}% (turn ${a.low.turn})` : ""}</h2>`;
-  h += ch.s + `<div class="ctl"><button id="prev">◀</button><input type="range" id="slider" min="0" max="${a.positions.length - 1}" value="${pos}"><button id="next">▶</button><span class="note">← → keys step; click the chart to jump</span></div>`;
-  h += `<div class="grid"><div><div class="card" id="board"></div></div><div><div class="card" id="posinfo"></div>`;
+  let h = `<div id="gv" class="gv ${focus}"><div class="ctl"><a href="#/">← All games</a><span style="flex:1"></span><span class="focus">Focus: <button data-focus="analysis">Analysis</button><button data-focus="replay">Replay</button></span><button id="full" title="F">Full screen</button></div><h2>${fileDate(a.file)} · ${resText(a.result)} in ${a.turns} turns${a.low ? ` · lowest ${a.low.win}% (turn ${a.low.turn})` : ""}</h2>`;
+  h += ch.s + `<div class="ctl"><button id="prev">◀</button><input type="range" id="slider" min="0" max="${a.positions.length - 1}" value="${pos}"><button id="next">▶</button><span class="note">← → step · R replay/analysis · F full screen</span></div>`;
+  h += `<div class="grid"><div><div class="card" id="board"></div></div><div><div class="card" id="posinfo"></div><div class="card" id="hands" style="margin-top:12px"></div><div class="ana">`;
   h += `<h2>Biggest swings</h2><table><tr><th>Turn</th><th>Change</th><th>After</th></tr>${a.swings.map((s) => `<tr><td>${jump(s.pos, s.turn)}</td><td class="${s.delta > 0 ? "won" : "lost"}">${sg(s.delta)}</td><td>${s.cause}</td></tr>`).join("")}</table>`;
   h += `<h2>Moves that cost win chance</h2>` + (a.costly.length ? `<table><tr><th>Turn</th><th>Cost</th><th>You played</th><th>Advisor's move</th></tr>${a.costly.map((m) => `<tr><td>${jump(findTurn(m.turn), m.turn)}</td><td class="lost">−${m.loss}</td><td>${esc(m.played)}</td><td>${esc(m.best)}</td></tr>`).join("")}</table>` : `<p class="note">None of 5+ points.</p>`) + `<p class="note">${a.agreed} of ${a.moves_judged} judged moves were the advisor's or within 5 points of it. A move's cost is the advisor's value of its own move minus yours, from the same search.</p>`;
   if (a.missed.length) h += `<h2>Sure wins not taken</h2><table>${a.missed.map((m) => `<tr><td>${jump(m.pos, "Turn " + m.turn)}</td><td>${esc(m.line)}</td></tr>`).join("")}</table>`;
-  h += `<h2>Luck</h2>${luckTable(a.luck)}</div></div>`;
+  h += `<h2>Luck</h2>${luckTable(a.luck)}</div></div></div></div>`;
   $("#app").innerHTML = h;
   document.querySelectorAll("[data-pos]").forEach((e) => (e.onclick = () => { pos = +e.dataset.pos; showPos(); }));
+  document.querySelectorAll(".focus button[data-focus]").forEach((b) => (b.onclick = () => setFocus(b.dataset.focus)));
+  $("#full").onclick = toggleFull;
+  setFocus(focus);
   $("#slider").oninput = (e) => { pos = +e.target.value; showPos(); };
   $("#prev").onclick = () => { pos = Math.max(0, pos - 1); showPos(); };
   $("#next").onclick = () => { pos = Math.min(a.positions.length - 1, pos + 1); showPos(); };
@@ -181,6 +226,9 @@ async function gamePage(name, start) {
 
 document.addEventListener("keydown", (e) => {
   if (!current || !location.hash.startsWith("#/game/")) return;
+  if (e.target.tagName === "INPUT" && e.target.type !== "range") return;
+  if (e.key === "r" || e.key === "R") { setFocus(focus === "replay" ? "analysis" : "replay"); return; }
+  if (e.key === "f" || e.key === "F") { toggleFull(); return; }
   if (e.key === "ArrowLeft") pos = Math.max(0, pos - 1); else if (e.key === "ArrowRight") pos = Math.min(current.positions.length - 1, pos + 1); else return;
   e.preventDefault(); showPos();
 });
