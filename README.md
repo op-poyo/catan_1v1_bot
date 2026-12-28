@@ -1,6 +1,6 @@
-# catan_1v1_bot
+# HexZero (catan_1v1_bot)
 
-A 1v1 Settlers of Catan engine and bot in Python, with a browser UI to play against it.
+HexZero is a 1v1 Settlers of Catan bot and advisor: a Python engine and bot, with a browser UI to play against it.
 
 - **Engine** with configurable rules. Defaults to [Colonist.io](https://colonist.io) 1v1 rules: 15 VP to win, balanced dice, friendly robber, discard over 9 cards.
 - **Bots**: `random` (baseline), `heuristic` (pip/diversity/port valuation, trade logic), `mcts` (information-set MCTS with heuristic rollouts and a heuristic prior).

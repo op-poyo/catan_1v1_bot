@@ -201,7 +201,7 @@ class GameSession:
 
 
 def create_app() -> FastAPI:
-    app = FastAPI(title="Catan 1v1 bot")
+    app = FastAPI(title="HexZero")
     games: dict = {}
 
     @app.get("/")

@@ -53,7 +53,7 @@ def main() -> None:
             return
         except OSError:
             threading.Timer(1.0, webbrowser.open, (page,)).start()
-    print("Catan 1v1 advisor for Colonist.io")
+    print("HexZero advisor for Colonist.io")
     print(f"Loading the model... (helper on http://127.0.0.1:{port})")
     app = create_app(model)
     print("Ready. Open or reload your Colonist game tab. Close this window to stop.")
