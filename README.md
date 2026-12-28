@@ -121,7 +121,7 @@ Panel features:
 - **Plan**: the search's expected follow-up moves for the top suggestion, numbered on both boards.
 - **Sure wins**: when a win this turn needs no luck (builds, trades, Year of Plenty, Road Building, Knights), the top move reads "Wins this turn: …" with the full sequence.
 - **Opponent tracker**: their exact resources (from the bank counts, or replayed from the game log if Colonist withholds them), recent changes, the chance of each hidden dev card, cards played and the deck left.
-- **Move review**: a win-chance graph, a warning when a move costs 5+ points, and your costliest moves at game end.
+- **Move review**: a win-chance graph, a warning when a move costs 5+ points, and your costliest moves at game end. A move's cost is the advisor's value of its best move minus yours, from the same search, so search noise between positions doesn't count.
 - **Trade offers**: your win chance if an open player trade is accepted, against now.
 All of these, plus the end of the game, have been checked in a full live game against a Colonist bot.
 

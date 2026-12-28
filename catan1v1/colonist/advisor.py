@@ -238,6 +238,8 @@ class Advisor:
             "lines": {int(a): own_line(trees, player, int(a)) for a in np.argsort(-r["policy"])[: self.top]},
             "sims": int(st["sims"]),
             "trees": trees,
+            "q": r["q"],
+            "visits": r["visits"],
         }
 
     @torch.no_grad()
@@ -291,7 +293,7 @@ class Advisor:
         p, v, jm = self._scores(g, dec, only)
         codec = D.ActionCodec(game.bmap)
         self._belief = self._vp_belief(game, g)
-        wl = None
+        wl = q = visits = None
         if out["my_turn"] and game.special != "mono":
             wl = win_line(g, first=only) or (after_roll_line(g) if only is None else None)
         if wl:
@@ -303,6 +305,7 @@ class Advisor:
             p = hit["p"] / hit["p"].sum()  # searched ahead of time: no need to wait for it again
             v = v if hit["v"] is None else hit["v"]
             out["sims"], out["ready"] = hit["sims"], True
+            q, visits = hit.get("q"), hit.get("visits")
             out["line"] = self._line(game, codec, hit["line"])
             lines = hit.get("lines", {})
         elif self.quick and self.sims > 0:
@@ -310,14 +313,15 @@ class Advisor:
         elif self.sims > 0 and only is None and st["phase"] != D.P_DISCARD and jm.sum() > 1 and not plain_settle2(st):
             key = st["phase"] in KEY_PHASES
             sr = self._search(g, dec, self._belief, self.budget(float(p.max()), key))
-            p, v = sr["p"], sr["v"]
+            p, v, q, visits = sr["p"], sr["v"], sr["q"], sr["visits"]
             out["sims"] = sr["sims"]
             out["line"] = self._line(game, codec, sr["line"])
             lines = sr["lines"]
             if st["phase"] == D.P_SETUP_SETTLE:
                 self._keep_roads(g, dec, sr["trees"], len(p))
         if not self.quick:
-            self._last = {"g": g, "me": game.seat(game.me), "p": p, "belief": self._belief, "phase": st["phase"]}
+            self._last = {"g": g, "me": game.seat(game.me), "p": p, "belief": self._belief, "phase": st["phase"],
+                          "q": q, "visits": visits}  # fmt: skip
         if st["phase"] == D.P_ROBBER:
             p = drop_dominated_robber(p, g.state(), dec)
         me_decides = out["my_turn"]
@@ -417,7 +421,7 @@ class Advisor:
             if key in self._ready or st["phase"] == D.P_DISCARD or jm.sum() <= 1 or plain_settle2(st) or win_line(h):
                 continue
             sr = self._search(h, me, last["belief"], self.budget(float(q.max()), st["phase"] in KEY_PHASES))
-            self._store(key, {"p": sr["p"], "v": sr["v"], "line": sr["line"], "lines": sr["lines"], "sims": sr["sims"]})
+            self._store(key, {k: sr[k] for k in ("p", "v", "line", "lines", "sims", "q", "visits")})
             if st["phase"] == D.P_SETUP_SETTLE:
                 self._keep_roads(h, me, sr["trees"], len(q))
             done += 1
@@ -810,6 +814,23 @@ class Advisor:
         """The builds on the search's main line (which can pass through a 7, so also discards Colonist can't name)."""
         acts = (int(a) for a in line if not E.A_DISCARD <= a < E.A_DISCARD + 5)
         return [d for d in (self.describe(game, codec.encode(a), a) for a in acts) if d["kind"] in LINE_KINDS]
+
+    def after_values(self, g: E.Game, actions: list[int], sims: int = 0) -> list[int]:
+        """Your win chance after each of ``actions`` from ``g`` (your decision): the net's estimate, or a search."""
+        me, out = int(g.decision), []
+        for a in actions:
+            h = g.clone()
+            h.apply(int(a))
+            if h.over:
+                out.append(100 if h.winner == me else 0)
+                continue
+            dec = int(h.decision)
+            v = self._search(h, dec, self._belief, sims)["v"] if sims else self._scores(h, dec)[1]
+            out.append(_pct(v if dec == me else -v))
+        return out
+
+    def move_text(self, game: ColonistGame, a: int) -> str:
+        return self.describe(game, D.ActionCodec(game.bmap).encode(int(a)), int(a))["text"]
 
     def describe(self, game: ColonistGame, act: dict, j: int) -> dict:
         k, args = act["kind"], act["args"]

@@ -63,7 +63,7 @@ def create_app(model: str = DEFAULT_MODEL) -> FastAPI:
     adv = Advisor(model)
     adv.warm()
     game = ColonistGame()
-    review = Review()
+    review = Review(adv.move_text, adv.after_values)
     luck = Luck()
     lock = threading.Lock()
     trace = os.environ.get("CATAN_ADVISOR_TRACE")  # optional: append one line of advice per update (no game data)
@@ -128,7 +128,7 @@ def create_app(model: str = DEFAULT_MODEL) -> FastAPI:
         """The game review, luck report, map and trace line for one piece of advice."""
         if snap.ready and not quick:
             try:
-                out["review"] = review.update(snap, out)
+                out["review"] = review.update(snap, out, adv._last)
             except Exception as e:
                 out["review_error"] = str(e)
             try:

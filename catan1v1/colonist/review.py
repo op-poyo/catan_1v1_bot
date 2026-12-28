@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
-from .state import TS_TURN, ColonistGame
+import numpy as np
+
+from ..core import engine as E
+from .state import ColonistGame, D
 
 LOSS_SHOWN = 5  # points of win chance; smaller changes are mostly search noise
 
@@ -31,34 +34,50 @@ def _dice(gs: dict) -> tuple:
     return bool(d.get("diceThrown")), d.get("dice1"), d.get("dice2")
 
 
-def _followed(game: ColonistGame, m: dict) -> bool:
-    """Whether the board now shows the suggested build or robber move (other kinds can't be told apart)."""
-    ms = game.gs["mapState"]
-    if "edge" in m:
-        return ms["tileEdgeStates"][str(m["edge"])].get("owner") == game.me
-    if "corner" in m:
-        c = ms["tileCornerStates"][str(m["corner"])]
-        return c.get("owner") == game.me and c.get("buildingType") == (2 if m.get("kind") == "build_city" else 1)
-    if "tile" in m:
-        return (game.gs.get("mechanicRobberState") or {}).get("locationTileIndex") == m["tile"]
-    return False
+MIN_VISITS = 8  # the search's value of a move it barely tried is too noisy to judge by
+
+
+def played_action(g, nxt: dict) -> int | None:
+    """The move from ``g`` (the engine game at your decision) that leads to the engine state ``nxt``, judged by the
+    board, your hand and your played dev cards; None if no single move fits (a roll, or several steps at once)."""
+    st = g.state()
+    me = int(st["decision"])
+    same = ("node_owner", "node_level", "edge_owner", "robber", f"p{me}_played")
+    hits = []
+    for a in np.flatnonzero(g.legal()):
+        a = int(a)
+        if a == E.A_ROLL:
+            continue
+        h = g.clone()
+        h.apply(a)
+        s = h.state()
+        if not all(np.array_equal(s[k], nxt[k]) for k in same):
+            continue
+        if not E.A_ROBBER <= a < E.A_BUYDEV and not np.array_equal(s[f"p{me}_res"], nxt[f"p{me}_res"]):
+            continue  # (a robber move's steal is random, so the hand can't tell those apart)
+        hits.append(a)
+    return hits[0] if len(hits) == 1 else None
 
 
 class Review:
-    def __init__(self):
+    """Each of your moves, against the advisor's best move from the same position. Both moves' values come from
+    the one search when it tried both enough; otherwise from ``evaluate(g, [best, played])`` (win % each). Two
+    separate estimates (before and after your move) would count search noise as a loss."""
+
+    def __init__(self, name=None, evaluate=None):
+        self.name = name or (lambda game, a: E.action_name(a))
+        self.evaluate = evaluate
         self.game_id = None
         self.reset()
 
     def reset(self):
         self.points: list[int] = []  # your win chance at each of your decisions
-        self.moves: list[dict] = []  # your moves: turn, before, after, loss, what was suggested
+        self.moves: list[dict] = []  # your judged moves: turn, what you played, the best move, loss
         self._sig = None
         self._pending: dict | None = None
 
-    def update(self, game: ColonistGame, adv: dict) -> dict:
-        """Call after each piece of advice. A move is judged by your win chance just before and just after it,
-        both from searches where you decide (the net's estimate shifts when the side to move changes), so
-        the last move of a turn gets no number; a roll in between voids the comparison."""
+    def update(self, game: ColonistGame, adv: dict, last: dict | None = None) -> dict:
+        """Call after each searched piece of advice, with the advisor's ``_last`` for that position."""
         if game.game_id != self.game_id:
             self.game_id = game.game_id
             self.reset()
@@ -68,24 +87,39 @@ class Review:
         if win is None or sig == self._sig:
             return self.summary()
         self._sig = sig
-        mine = bool(adv.get("my_turn"))
         p, self._pending = self._pending, None
-        if p is not None and not (_dice(gs) != p["dice"] and _dice(gs)[0]):
-            best, main = p.pop("best_move"), p.pop("main")
-            del p["dice"]
-            if not mine:
-                if main and best.get("kind") != "end_turn":
-                    self.moves.append({**p, "after": None, "loss": None, "ended": True})
-            elif not _followed(game, best):
-                self.moves.append({**p, "after": win, "loss": p["before"] - win})
-        moves = adv.get("moves") or []
-        if mine:
+        if p is not None and last is not None:
+            rec = self._judge(game, p, last["g"].state())
+            if rec is not None:
+                self.moves.append(rec)
+        if adv.get("my_turn"):
             self.points.append(int(win))
-            if moves and moves[0].get("kind") != "roll":
-                self._pending = {"turn": int(gs.get("currentState", {}).get("completedTurns", 0)), "before": win,
-                                 "best": moves[0]["text"], "best_move": moves[0], "dice": _dice(gs),
-                                 "main": gs.get("currentState", {}).get("turnState") == TS_TURN}  # fmt: skip
+            if last is not None and last.get("me") == int(last["g"].decision) and last["phase"] != D.P_DISCARD:
+                self._pending = {
+                    **last,
+                    "before": int(win),
+                    "turn": int(gs.get("currentState", {}).get("completedTurns", 0)),
+                }
         return self.summary()
+
+    def _judge(self, game: ColonistGame, p: dict, nxt: dict) -> dict | None:
+        g = p["g"]
+        a = played_action(g, nxt)
+        if a is None:
+            return None
+        best = int(np.argmax(p["p"]))
+        q, n = p.get("q"), p.get("visits")
+        if a == best:
+            loss, how = 0, "same"
+        elif q is not None and n[a] >= MIN_VISITS and n[best] >= MIN_VISITS:
+            loss, how = round(50 * float(q[best] - q[a])), "search"
+        elif self.evaluate is not None:
+            vb, va = self.evaluate(g, [best, a])
+            loss, how = round(vb - va), "checked"
+        else:
+            return None
+        return {"turn": p["turn"], "before": p["before"], "after": p["before"] - loss, "loss": loss, "how": how,
+                "played": self.name(game, a), "best": self.name(game, best)}  # fmt: skip
 
     def summary(self, worst: int = 5) -> dict:
         last = self.moves[-1] if self.moves else None

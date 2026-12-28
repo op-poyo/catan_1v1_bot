@@ -20,12 +20,12 @@ import time
 import webbrowser
 
 from .luck import Luck
-from .review import Review, _dice, _signature
+from .review import LOSS_SHOWN, Review, _dice, _signature
 from .state import TS_OVER, ColonistGame, _seq
 from .svg import render
 
-VERSION = 1
-SIMS = 100
+VERSION = 2
+SIMS = 200
 LOW = 10  # win chance (%) below which a won game counts as a comeback
 LOG_WINNER = 45
 VP_WEIGHT = {"0": 1, "1": 2, "2": 1, "3": 2, "4": 2}  # settlements, cities, VP cards, longest road, largest army
@@ -60,7 +60,8 @@ def _turn(game: ColonistGame) -> int:
 
 def analyse_game(path: str, adv, stop=lambda: False) -> dict:
     """Replay one saved game through ``adv`` (an ``Advisor``); the per-position record the page shows."""
-    game, review, luck = ColonistGame(), Review(), Luck()
+    review = Review(adv.move_text, lambda g, acts: adv.after_values(g, acts, adv.sims))
+    game, luck = ColonistGame(), Luck()
     positions: list[dict] = []
     shown: dict[int, int] = {}  # turn -> the panel's last win chance on your turn, when the file has it
     sig, last_luck = None, None
@@ -80,7 +81,7 @@ def analyse_game(path: str, adv, stop=lambda: False) -> dict:
         sig = s
         snap = copy.deepcopy(game)
         out = adv.advise(snap)
-        review.update(snap, out)
+        review.update(snap, out, adv._last)
         last_luck = luck.update(snap, out)
         if not out.get("ok") or out.get("win") is None:
             continue
@@ -113,11 +114,12 @@ def analyse_game(path: str, adv, stop=lambda: False) -> dict:
         cause = "dice" if b["dice"] and a["dice"] != b["dice"] else ("your move" if a["mine"] else "their move")
         swings.append({"pos": i, "turn": b["turn"], "delta": b["win"] - a["win"], "cause": cause})
     swings = sorted(swings, key=lambda s: -abs(s["delta"]))[:10]
-    costly = [mv for mv in review.moves if (mv.get("loss") or 0) >= 5]
+    costly = [mv for mv in review.moves if mv["loss"] >= LOSS_SHOWN]
     return {
         "version": VERSION, "file": os.path.basename(path), "result": result, "turns": _turn(game),
         "me": game.me, "positions": positions, "missed": missed, "swings": swings,
         "costly": sorted(costly, key=lambda m: -m["loss"])[:15], "moves_judged": len(review.moves),
+        "agreed": sum(m["loss"] < LOSS_SHOWN for m in review.moves),
         "luck": last_luck, "shown": shown,
         "low": None if low is None else {"pos": low, "turn": positions[low]["turn"], "win": positions[low]["win"]},
     }  # fmt: skip

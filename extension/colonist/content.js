@@ -159,13 +159,11 @@
     if (!r) return "";
     let h = graph(r.points);
     const l = r.last;
-    if (l && l.ended)
-      h += `<div class="w">You ended your turn; suggested: ${esc(l.best)}</div>`;
-    else if (l && l.loss >= r.shown_from)
-      h += `<div class="w">Last move cost ${l.loss} points (${l.before}% → ${l.after}%); suggested: ${esc(l.best)}</div>`;
+    if (l && l.loss >= r.shown_from)
+      h += `<div class="w">Last move cost ${l.loss} points: ${esc(l.played)}; best was ${esc(l.best)}</div>`;
     if (over && r.worst && r.worst.length)
       h += `<div class="opp"><div>Your costliest moves</div>` + r.worst.map((m) =>
-        `<div class="n">Turn ${m.turn}: −${m.loss} (${m.before}% → ${m.after}%); suggested: ${esc(m.best)}</div>`).join("") + "</div>";
+        `<div class="n">Turn ${m.turn}: ${esc(m.played)} −${m.loss}; best was ${esc(m.best)}</div>`).join("") + "</div>";
     return h;
   }
 
