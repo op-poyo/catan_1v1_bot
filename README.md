@@ -130,8 +130,8 @@ All of these, plus the end of the game, have been checked in a full live game ag
 The helper saves every Colonist game to the `games` folder (next to the exe, or the current folder from source).
 To review them, double-click `analyse games.bat` in the Windows download, or open
 `http://127.0.0.1:8765/analysis` while the helper runs (from source without the helper:
-`python -m catan1v1.colonist.analyse [games folder]`, on port 8766). New games are analysed in the background, about
-half a minute each, and cached in `games/.analysis`.
+`python -m catan1v1.colonist.analyse [games folder]`, on port 8766). New games are analysed in the background, one at a time and paused while you play, about
+3–5 minutes each, and cached in `games/.analysis`.
 - **Games**: result, lowest win chance, a win-chance graph, dice luck and flags (comebacks from under 10%,
   missed sure wins, costly moves), with filters.
 - **Are the win chances right?**: how often you won from each win-chance band, over all finished games.
