@@ -232,7 +232,8 @@ class Advisor:
         best = max(trees, key=lambda t: int(t["visits"][0]), default=None)
         return {
             "p": r["policy"].astype(np.float64),
-            "v": float(st["root_search_value"]),
+            # a forced move (one legal action) isn't searched; its searched value is then 0, so use the net's
+            "v": float(st["root_search_value"]) if st["sims"] else self._scores(g, player)[1],
             "line": main_line(best, player, int(np.argmax(r["policy"]))) if best is not None else [],
             # each top move's own main line (in setup: the second settlement it pairs with)
             "lines": {int(a): own_line(trees, player, int(a)) for a in np.argsort(-r["policy"])[: self.top]},
@@ -449,7 +450,11 @@ class Advisor:
                 pool.deactivate(i)
         self.status = {"done": 0, "of": sims * len(games), "stage": "options"}
         pool.run(self._ev, self._tick)
-        return [float(pool.stats(i)["root_search_value"]) for i in range(len(games))]
+        out = []
+        for i, g in enumerate(games):
+            st = pool.stats(i)
+            out.append(float(st["root_search_value"]) if st["sims"] else self._scores(g, int(g.decision))[1])
+        return out
 
     def _value(self, games: list, seat: int, search: bool = False) -> np.ndarray:
         """Each position's value in [-1, 1] for ``seat``: the net's, or a short search's (``OPTION_SIMS``)."""

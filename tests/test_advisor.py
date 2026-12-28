@@ -154,3 +154,16 @@ def test_useful_road_skips_a_road_into_the_opponents_settlement():
     on = {**st, "edge_owner": road.copy()}
     on["edge_owner"][edge[frozenset((b, d))]] = 0
     assert A.useful_road(st, on, 0)
+
+
+def test_a_forced_move_gets_the_nets_value_not_an_empty_searchs_zero(adv):
+    g = A.E.Game(seed=5, config=A.E.Config(auto_forced=0))
+    rng = np.random.default_rng(5)
+    for k in range(2000):
+        if k >= 40 and len(g.legal_actions()) == 1 and not g.over:
+            break
+        g.apply(int(rng.choice(g.legal_actions())))
+    assert len(g.legal_actions()) == 1 and not g.over
+    v = adv._scores(g, g.decision)[1]
+    assert adv._search(g, g.decision, None, 16)["v"] == pytest.approx(v)
+    assert adv._search_values([g], 16) == [pytest.approx(v)]

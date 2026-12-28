@@ -24,7 +24,7 @@ from .review import LOSS_SHOWN, Review, _dice, _signature
 from .state import TS_OVER, ColonistGame, _seq
 from .svg import render
 
-VERSION = 2
+VERSION = 3
 SIMS = 200
 LOW = 10  # win chance (%) below which a won game counts as a comeback
 LOG_WINNER = 45
