@@ -134,11 +134,14 @@ To review them, double-click `analyse games.bat` in the Windows download, or ope
 3–5 minutes each, and cached in `games/.analysis`. After an update, games keep their old analysis; ones analysed before a change
 worth redoing (a new net, or different win chances or move costs) are highlighted, with a button to rescan them.
 Keep the whole `games` folder, `.analysis` included, when moving to a new download.
-- **Games**: result, lowest win chance, a win-chance graph, dice luck and flags (comebacks from under 10%,
-  missed sure wins, costly moves), with filters.
+- **Games**: result, lowest win chance, a win-chance graph, dice luck, the points your moves cost, an opening
+  grade (A–E, by win chance lost in setup) and flags (comebacks from under 10%, missed sure wins, costly moves),
+  with filters.
 - **Are the win chances right?**: how often you won from each win-chance band, over all finished games.
 - **Each game**: a board replay with a slider (← → keys) and a clickable win-chance graph, the advisor's top moves
-  and plan at each position, the biggest swings (dice, your move or theirs), costly moves and luck.
+  and plan at each position, the biggest swings (dice, your move or theirs), costly moves, the opening and luck.
+  Replay focus adds a turn log beside the board (each turn's roll, every move and the change in win chance).
+  Where your move differs from the advisor's, the board shows both: the advisor's ringed in yellow, yours in red.
 - **Missed wins**: positions where a win this turn needed no luck but the game went on.
 
 **TwoSheep.io** 1v1 games work too, with the same extension and helper: open a 1v1 game on

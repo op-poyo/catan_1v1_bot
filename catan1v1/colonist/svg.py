@@ -9,6 +9,7 @@ from .state import ColonistGame, _hex_xy
 TILE_FILL = {0: "#d9c78f", 1: "#2e7d32", 2: "#c8552b", 3: "#9ccc65", 4: "#f2c230", 5: "#9e9e9e"}
 PLAYER = {1: "#d32f2f", 2: "#1e63d6", 3: "#f57c00", 4: "#fafafa", 5: "#388e3c", 6: "#7b1fa2"}
 S = 22.0
+PLAYED = "#e53935"  # ring of the move actually made, next to the advisor's (yellow)
 
 
 def _corner_xy(c: dict) -> tuple[float, float]:
@@ -37,26 +38,26 @@ def _plan(board: dict, corners: dict, line: list[dict]) -> list[str]:
     return out
 
 
-def _ghost(board: dict, corners: dict, tiles: dict, m: dict, col: str) -> list[str]:
-    """One suggested move as a translucent piece in the mover's colour, ringed in yellow."""
+def _ghost(board: dict, corners: dict, tiles: dict, m: dict, col: str, ring: str = "#ffeb3b") -> list[str]:
+    """One suggested move as a translucent piece in the mover's colour, ringed (in yellow)."""
     out = []
     if "edge" in m:
         a, b = board["edge_nodes"][m["edge"]]
         (x1, y1), (x2, y2) = _corner_xy(corners[str(a)]), _corner_xy(corners[str(b)])
         seg = f'x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}" stroke-linecap="round"'
-        out.append(f'<line {seg} stroke="#ffeb3b" stroke-width="8"/>')
+        out.append(f'<line {seg} stroke="{ring}" stroke-width="8"/>')
         out.append(f'<line {seg} stroke="{col}" stroke-width="4" opacity="0.75"/>')
     elif "corner" in m:
         x, y = _corner_xy(corners[str(m["corner"])])
         r = 6 if m.get("kind") == "build_city" else 4.5
-        out.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="9" fill="none" stroke="#ffeb3b" stroke-width="3"/>')
+        out.append(f'<circle cx="{x:.1f}" cy="{y:.1f}" r="9" fill="none" stroke="{ring}" stroke-width="3"/>')
         out.append(f'<rect x="{x - r:.1f}" y="{y - r:.1f}" width="{2 * r}" height="{2 * r}" fill="{col}" '
                    f'opacity="0.7" stroke="#000" stroke-dasharray="2 1"/>')  # fmt: skip
     elif "tile" in m:
         h = tiles[str(m["tile"])]
         cx, cy = (v * S for v in _hex_xy(h["x"], h["y"]))
-        out.append(_hexagon(cx, cy, 'fill="none" stroke="#ffeb3b" stroke-width="3"'))
-        out.append(f'<circle cx="{cx:.1f}" cy="{cy - 10:.1f}" r="5" fill="#111" opacity="0.6" stroke="#ffeb3b"/>')
+        out.append(_hexagon(cx, cy, f'fill="none" stroke="{ring}" stroke-width="3"'))
+        out.append(f'<circle cx="{cx:.1f}" cy="{cy - 10:.1f}" r="5" fill="#111" opacity="0.6" stroke="{ring}"/>')
     return out
 
 
@@ -71,10 +72,12 @@ def render(
     moves: list[dict] | dict | None,
     line: list[dict] | None = None,
     extra: list[tuple[int, dict, int]] | None = None,
+    played: dict | None = None,
 ) -> str:
     """The board, with each suggested move as a ghost in its own ``<g class="ghost" data-i=…>``: the first
     is shown, the panel shows the others when their row is clicked. ``line`` (the first move's plan) is
-    drawn in the first group. ``extra``: more hidden ghosts as (index, move, player colour), e.g. build options."""
+    drawn in the first group. ``extra``: more hidden ghosts as (index, move, player colour), e.g. build options.
+    ``played``: the move actually made, always shown, ringed in red (to compare with the first suggestion)."""
     if isinstance(moves, dict):
         moves = [moves]
     moves = moves or []
@@ -115,6 +118,8 @@ def render(
         g = _plan(board, corners, plan) + _ghost(board, corners, tiles, m, col)
         hide = "" if i == 0 else ' style="display:none"'
         out.append(f'<g class="ghost" data-i="{i}"{hide}>' + "".join(g) + "</g>")
+    if played is not None:
+        out.append('<g class="played">' + "".join(_ghost(board, corners, tiles, played, col, PLAYED)) + "</g>")
     for i, m, c in extra or []:
         g = _ghost(board, corners, tiles, m, PLAYER.get(c, "#fff"))
         out.append(f'<g class="ghost" data-i="{i}" style="display:none">' + "".join(g) + "</g>")

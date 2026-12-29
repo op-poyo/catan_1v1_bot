@@ -22,11 +22,11 @@ import time
 import webbrowser
 
 from .luck import Luck
-from .review import LOSS_SHOWN, Review, _dice, _signature
-from .state import DEV, DEV_NAME, RES_NAME, TS_OVER, ColonistGame, _seq
+from .review import LOSS_SHOWN, Review, _dice, _signature, played_action
+from .state import DEV, DEV_NAME, RES_NAME, TS_OVER, ColonistGame, D, _seq
 from .svg import render
 
-VERSION = 5
+VERSION = 6
 # Each analysis version: the advisor release, what changed, and whether older results are worth redoing for it
 # (a new net, or a change to the win chances or move costs; not just extra information).
 CHANGES = [
@@ -38,12 +38,20 @@ CHANGES = [
     {"version": 4, "advisor": "0.6.4", "rescan": False,
      "what": "Both players' resources and dev cards in the replay; search value scaling from 0.6.3 (small)"},
     {"version": 5, "advisor": "0.6.6", "rescan": False, "what": "The replay shows who rolled"},
+    {"version": 6, "advisor": "0.6.7", "rescan": False,
+     "what": "Turn log of every move; your move and the advisor's on the board; game score; opening grade"},
 ]  # fmt: skip
 SIMS = 200
 LOW = 10  # win chance (%) below which a won game counts as a comeback
 LOG_WINNER = 45
 VP_WEIGHT = {"0": 1, "1": 2, "2": 1, "3": 2, "4": 2}  # settlements, cities, VP cards, longest road, largest army
 PAGE = os.path.join(os.path.dirname(__file__), "analysis.html")
+SETUP = (D.P_SETUP_SETTLE, D.P_SETUP_ROAD)
+GRADES = ((2, "A"), (5, "B"), (10, "C"), (20, "D"))  # opening grade by win-chance points lost in setup; else E
+
+
+def grade(lost: int) -> str:
+    return next((g for top, g in GRADES if lost <= top), "E")
 
 
 def read_game(path: str) -> list[dict]:
@@ -105,6 +113,8 @@ def analyse_game(path: str, adv, stop=lambda: False) -> dict:
     positions: list[dict] = []
     shown: dict[int, int] = {}  # turn -> the panel's last win chance on your turn, when the file has it
     sig, last_luck = None, None
+    pend = None  # the position whose move the review is waiting to judge: (review's record, index, snapshot, plan)
+    prev = None  # the last position's (advisor search record, snapshot), to name the move made from it
     for m in read_game(path):
         if stop():
             raise InterruptedError
@@ -120,11 +130,23 @@ def analyse_game(path: str, adv, stop=lambda: False) -> dict:
             continue
         sig = s
         snap = copy.deepcopy(game)
+        before = adv._last
         out = adv.advise(snap)
-        review.update(snap, out, adv._last)
+        last = adv._last if adv._last is not before else None
+        judged = len(review.moves)
+        review.update(snap, out, last)
+        if len(review.moves) > judged and pend is not None:
+            _compare(adv, review.moves[-1], *pend[1:], out)
+        if review._pending is not None and (pend is None or review._pending is not pend[0]):
+            pend = (review._pending, len(positions), snap, out.get("line"))
         last_luck = luck.update(snap, out)
         if not out.get("ok") or out.get("win") is None:
             continue
+        if prev is not None and last is not None and positions:
+            a = played_action(prev[0]["g"], last["g"].state())
+            if a is not None:
+                positions[-1]["played"] = adv.move_text(prev[1], a)
+        prev = None if last is None else (last, snap)
         moves = out.get("moves") or []
         try:
             svg = render(snap, moves, out.get("line"))
@@ -158,14 +180,39 @@ def analyse_game(path: str, adv, stop=lambda: False) -> dict:
         swings.append({"pos": i, "turn": b["turn"], "delta": b["win"] - a["win"], "cause": cause})
     swings = sorted(swings, key=lambda s: -abs(s["delta"]))[:10]
     costly = [mv for mv in review.moves if mv["loss"] >= LOSS_SHOWN]
+    keep = {id(m) for m in sorted(costly, key=lambda m: -m["loss"])[:15]}
+    judged = [{k: v for k, v in mv.items() if k not in ("action", "best_action") and (k != "svg" or id(mv) in keep
+                                                                                      or mv["phase"] in SETUP)}
+              for mv in review.moves]  # fmt: skip
+    opening = [mv for mv in judged if mv["phase"] in SETUP]
+    lost = sum(max(0, mv["loss"]) for mv in opening)
     return {
         "version": VERSION, "file": os.path.basename(path), "result": result, "turns": _turn(game),
         "me": game.me, "positions": positions, "missed": missed, "swings": swings,
-        "costly": sorted(costly, key=lambda m: -m["loss"])[:15], "moves_judged": len(review.moves),
+        "costly": [mv for mv in sorted(judged, key=lambda m: -m["loss"]) if mv["loss"] >= LOSS_SHOWN][:15],
+        "moves_judged": len(review.moves), "judged": judged,
+        "decisions": sum(max(0, mv["loss"]) for mv in review.moves),
+        "opening": {"moves": opening, "lost": lost, "grade": grade(lost)} if opening else None,
         "agreed": sum(m["loss"] < LOSS_SHOWN for m in review.moves),
         "luck": last_luck, "shown": shown,
         "low": None if low is None else {"pos": low, "turn": positions[low]["turn"], "win": positions[low]["win"]},
     }  # fmt: skip
+
+
+def _compare(adv, rec: dict, i: int, snap: ColonistGame, line: list | None, nxt: dict) -> None:
+    """Fill in a judged move: its position, the advisor's plan after it, and (when it differs from the advisor's
+    move) the board with both moves, the advisor's ringed in yellow and yours in red."""
+    rec["pos"] = i
+    if nxt.get("my_turn") and nxt.get("moves"):
+        rec["plan_after"] = [nxt["moves"][0]["text"]] + [x.get("text", "") for x in nxt.get("line") or []][1:]
+    if rec["loss"] <= 0 and rec["phase"] not in SETUP:
+        return
+    codec = D.ActionCodec(snap.bmap)
+    best, mine = (adv.describe(snap, codec.encode(rec[k]), rec[k]) for k in ("best_action", "action"))
+    try:
+        rec["svg"] = render(snap, [best], line, played=None if rec["loss"] == 0 else mine)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def worth(a: dict) -> list[dict]:
@@ -181,6 +228,8 @@ def summary(a: dict) -> dict:
     return {k: a[k] for k in ("file", "result", "turns", "low", "missed")} | {
         "spark": [p["win"] for p in a["positions"][::step]], "points": pts,
         "luck": (a.get("luck") or {}).get("dice_win"), "costly": len(a.get("costly") or []),
+        "decisions": a.get("decisions"), "opening": {k: a["opening"][k] for k in ("lost", "grade")} if a.get("opening")
+        else None,
     }  # fmt: skip
 
 

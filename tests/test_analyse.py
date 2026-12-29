@@ -36,6 +36,12 @@ def test_saved_games_are_analysed_and_served(tmp_path):
     names = {"brick", "lumber", "wool", "grain", "ore"}
     assert h and all(set(x["you"]["res"]) == set(x["them"]["res"]) == names for x in h)
     assert all("dev" in x["you"] and "dev_hidden" in x["them"] for x in h)
+    assert any(p.get("played") for p in a["positions"] if p["mine"]) and any(
+        p.get("played") for p in a["positions"] if not p["mine"]
+    )
+    assert a["judged"] and all(0 <= m["pos"] < len(a["positions"]) for m in a["judged"])
+    assert all(m["svg"].count('class="played"') == 1 for m in a["judged"] if m["loss"] > 0 and "svg" in m)
+    assert a["decisions"] == sum(max(0, m["loss"]) for m in a["judged"])
     assert a["shown"] == {"3": 40} and a["result"] is None and a["low"]["win"] == min(p["win"] for p in a["positions"])
     rows = client.get("/analysis/games").json()["games"]
     assert len(rows) == 1 and not rows[0].get("pending") and rows[0]["file"] == "20261227-120000-1.jsonl"
@@ -51,7 +57,7 @@ def test_saved_games_are_analysed_and_served(tmp_path):
     assert client.post("/analysis/rescan", json={"files": [name, "../x.jsonl"]}).json()["queued"] == [name]
     lib._thread.join()
     a = client.get("/analysis/game/" + name).json()
-    assert a["version"] == 5 and a["worth"] == [] and not lib.queued and "hands" in a["positions"][0]
+    assert a["version"] == 6 and a["worth"] == [] and not lib.queued and "hands" in a["positions"][0]
 
 
 def test_calibration_counts_your_positions_in_finished_games():

@@ -119,7 +119,8 @@ class Review:
         else:
             return None
         return {"turn": p["turn"], "before": p["before"], "after": p["before"] - loss, "loss": loss, "how": how,
-                "played": self.name(game, a), "best": self.name(game, best)}  # fmt: skip
+                "played": self.name(game, a), "best": self.name(game, best),
+                "action": int(a), "best_action": best, "phase": int(p["phase"])}  # fmt: skip
 
     def summary(self, worst: int = 5) -> dict:
         last = self.moves[-1] if self.moves else None
