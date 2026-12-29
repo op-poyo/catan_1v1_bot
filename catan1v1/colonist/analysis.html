@@ -27,6 +27,10 @@
   #wtip b { color:var(--lime); }
   td.act { width:1%; white-space:nowrap; text-align:right; } button.redo { visibility:hidden; border:1px solid var(--line); background:var(--card); color:var(--mute); border-radius:12px; padding:1px 8px; cursor:pointer; font-size:12px; }
   tr.row:hover button.redo, tr.worth button.redo { visibility:visible; } button.redo:hover { color:var(--ink); border-color:var(--mute); }
+  .focusrow { display:grid; grid-template-columns:2fr 1fr; gap:12px; margin:16px 0 4px; } .focus-card h3 { margin:0 0 8px; font-size:14px; }
+  .fitem { padding:6px 0; border-top:1px solid var(--line); } .fitem:first-of-type { border-top:0; }
+  .verdict { margin:-4px 0 12px; color:var(--mute); }
+  @media (max-width:800px) { .focusrow { grid-template-columns:1fr; } }
   .empty { padding:24px; text-align:center; color:var(--mute); }
   @media (max-width:800px) { main { padding:12px; } .grid, .gv.replay .grid { grid-template-columns:1fr !important; } .charts { grid-template-columns:1fr; } header { padding:10px 12px; gap:12px; } header .status { margin-left:0; width:100%; } table { font-size:12.5px; } }
   main { max-width:1200px; margin:0 auto; padding:20px 24px; }
@@ -145,7 +149,7 @@ async function loadLib() {
   lib = await (await fetch("/analysis/games")).json();
   const st = lib.status;
   const bar = st.total ? `<span class="pb"><i style="width:${(100 * st.done) / st.total}%"></i></span>` : "";
-  $("#status").innerHTML = st.running ? (st.paused ? `Analysis paused while you play · ${st.done} of ${st.total} done ${bar}` : `Analysing game ${st.done + 1} of ${st.total} (${esc(fileDate(st.current || ""))}) · about ${4 * (st.total - st.done)} min left ${bar}`) : lib.waiting ? `${lib.waiting} not analysed` : `All ${lib.games.length} games analysed`;
+  $("#status").innerHTML = st.running ? (st.paused ? `<span title="Paused while a game is in progress so the live advice stays fast. It resumes when the game ends, or 90 seconds after the last game message if you leave it.">Paused: a game is in progress · ${st.done} of ${st.total} done</span> ${bar}` : `Analysing game ${st.done + 1} of ${st.total} (${esc(fileDate(st.current || ""))}) · about ${4 * (st.total - st.done)} min left ${bar}`) : lib.waiting ? `${lib.waiting} not analysed` : `All ${lib.games.length} games analysed`;
   return lib;
 }
 
@@ -170,6 +174,7 @@ function overview() {
   const key = { file: (g) => g.file, turns: (g) => g.turns ?? 0, low: (g) => g.low?.win ?? 101, luck: (g) => g.luck ?? 0, cards: (g) => g.cards ?? 0,
     decisions: (g) => g.decisions ?? 1e9, opening: (g) => g.opening?.lost ?? 1e9 }[sortKey];
   shown.sort((a, b) => (key(a) > key(b) ? 1 : key(a) < key(b) ? -1 : 0) * sortDir);
+  h += focusHtml(done);
   h += `<h2>Games</h2><div class="filters">` + ["all", "won", "lost", "comeback", "missed"].map((f) => `<button data-f="${f}" class="${f === filter ? "on" : ""}">${{ all: "All", won: "Won", lost: "Lost", comeback: `Comebacks (won from under ${lib.low}%)`, missed: "Missed wins" }[f]}</button>`).join("") + `</div><br>`;
   const queue = lib.games.filter((g) => g.pending && !g.error).map((g) => g.file).sort(), now = lib.status.current;
   const qpos = (f) => (f === now ? 0 : queue.filter((x) => x !== now).indexOf(f) + 1);
@@ -228,17 +233,51 @@ function rolling(v, k = 10) {
 function trendChart(title, vals, files, opt = {}) {
   const w = 460, h = 170, pad = 30, n = vals.length, ok = vals.filter((x) => x != null);
   if (ok.length < 2) return `<div class="card"><h3>${title}</h3><p class="note">Needs at least 2 games${opt.rescan ? " analysed with 0.6.8 or later (rescan older ones)" : ""}.</p></div>`;
-  const avg = rolling(vals), lo = Math.min(opt.min ?? Infinity, ...ok), hi = Math.max(opt.max ?? -Infinity, ...ok, lo + 1);
+  const avg = rolling(vals), nice = (x) => { const e = 10 ** Math.floor(Math.log10(Math.max(x, 1e-9))); return [1, 2, 2.5, 5, 10].map((m) => m * e).find((m) => m >= x - 1e-9); };
+  let lo, hi, ticks;
+  if (opt.zero) { hi = nice(Math.max(1, ...ok.map(Math.abs))); lo = -hi; ticks = [lo, 0, hi]; }
+  else { lo = Math.min(opt.min ?? Infinity, ...ok); hi = opt.max ?? nice(Math.max(...ok, lo + 1)); if (opt.min == null) lo = -nice(-lo); ticks = [lo, (lo + hi) / 2, hi]; }
   const sx = (i) => pad + ((w - 2 * pad) * i) / Math.max(1, n - 1), sy = (v) => h - pad - ((h - 2 * pad) * (v - lo)) / (hi - lo);
   let s = `<svg class="chart" viewBox="0 0 ${w} ${h}">`;
-  for (const t of [lo, (lo + hi) / 2, hi]) s += `<line x1="${pad}" x2="${w - pad}" y1="${sy(t)}" y2="${sy(t)}" stroke="#eee"/><text x="${pad - 4}" y="${sy(t) + 3}" font-size="10" text-anchor="end" fill="#777">${Math.round(t)}</text>`;
-  if (lo < 0 && hi > 0) s += `<line x1="${pad}" x2="${w - pad}" y1="${sy(0)}" y2="${sy(0)}" stroke="#bbb"/>`;
-  vals.forEach((v, i) => { if (v != null) s += `<circle cx="${sx(i)}" cy="${sy(v)}" r="3.5" fill="#999" opacity=".6" class="clickable" data-file="${esc(files[i])}"><title>${fileDate(files[i])}: ${Math.round(v)}</title></circle>`; });
+  for (const t of ticks) s += `<line x1="${pad}" x2="${w - pad}" y1="${sy(t)}" y2="${sy(t)}" stroke="${opt.zero && t === 0 ? "#bbb" : "#eee"}"${opt.zero && t === 0 ? ' stroke-width="1.5"' : ""}/><text x="${pad - 4}" y="${sy(t) + 3}" font-size="10" text-anchor="end" fill="#777">${opt.zero ? sg(+t.toFixed(1)) : +t.toFixed(1)}</text>`;
+  if (!opt.zero && lo < 0 && hi > 0) s += `<line x1="${pad}" x2="${w - pad}" y1="${sy(0)}" y2="${sy(0)}" stroke="#bbb"/>`;
+  vals.forEach((v, i) => { if (v != null) s += `<circle cx="${sx(i)}" cy="${sy(v)}" r="3.5" fill="${opt.zero ? (v > 0 ? "#43a047" : v < 0 ? "#e53935" : "#999") : "#999"}" opacity=".6" class="clickable" data-file="${esc(files[i])}"><title>${fileDate(files[i])}: ${opt.zero ? sg(+v.toFixed(1)) : Math.round(v)} (click to open)</title></circle>`; });
   const d = avg.map((v, i) => (v == null ? null : `${sx(i).toFixed(1)},${sy(v).toFixed(1)}`)).filter(Boolean).join(" ");
   s += `<polyline fill="none" stroke="${opt.color || "#1e63d6"}" stroke-width="2.5" points="${d}"/>`;
   s += `<text x="${w / 2}" y="${h - 8}" font-size="10" text-anchor="middle" fill="#777">oldest → newest game · ${opt.better || ""}</text></svg>`;
   return `<div class="card"><h3>${title}</h3>${s}</div>`;
 }
+// What to work on: the move types that cost the most per game lately, each with its costliest example to replay.
+function focusHtml(done) {
+  const fin = done.filter((g) => g.types && g.result != null), typed = (fin.length ? fin : done.filter((g) => g.types)).sort((a, b) => (a.file < b.file ? -1 : 1)).slice(-10);
+  const last = done.filter((g) => g.result != null || g.decisions != null).sort((a, b) => (a.file < b.file ? 1 : -1))[0];
+  let h = `<div class="focusrow">`;
+  if (typed.length) {
+    const t = {};
+    for (const g of typed) for (const [k, x] of Object.entries(g.types)) t[k] = (t[k] || 0) + x.lost;
+    const tops = Object.keys(t).filter((k) => t[k] >= 1).sort((a, b) => t[b] - t[a]).slice(0, 2);
+    const ex = typed.flatMap((g) => (g.worst || []).map((m) => ({ ...m, file: g.file })));
+    h += `<div class="card focus-card"><h3>Work on this</h3>` + (tops.length ? tops.map((k) => {
+      const m = ex.filter((x) => x.type === k).sort((a, b) => b.loss - a.loss)[0];
+      return `<div class="fitem"><div><b>${k}</b> <span class="lost">${(t[k] / typed.length).toFixed(1)} pts a game</span></div>` +
+        (m ? `<div class="note">Worst: turn ${m.turn}, ${esc(m.played)} (−${m.loss}); advisor: ${esc(m.best)} <a href="#/game/${encodeURIComponent(m.file)}/${m.pos}">see it →</a></div>` : "") + `</div>`;
+    }).join("") : `<p class="note">No move type is costing you points. Nice.</p>`) +
+      `<p class="note">From your last ${typed.length} ${fin.length ? "finished" : "analysed"} game${typed.length === 1 ? "" : "s"} · <a href="#/progress">all move types and trends</a></p></div>`;
+  }
+  if (last) h += `<div class="card focus-card"><h3>Latest game</h3><div><b>${fileDate(last.file)}</b> · ${resText(last.result)} · ${last.turns} turns</div>` +
+    `<div class="note">${verdict(last.decisions, last.luck, last.result)}</div><p><a href="#/game/${encodeURIComponent(last.file)}">Review it →</a></p></div>`;
+  return h + `</div>`;
+}
+// One line on what decided a game: your moves or the dice.
+function verdict(cost, dice, result) {
+  if (cost == null) return "";
+  const c = Math.round(cost), d = dice == null ? null : Math.round(dice);
+  if (d != null && d <= -10 && -d > c) return `Mostly the dice: they cost you ${-d} points, your moves ${c}.`;
+  if (d != null && d >= 10 && d > c && result === 1) return `The dice helped (+${d} points); your moves cost ${c}.`;
+  if (c >= 10) return `Your moves cost ${c} win-chance points${d == null ? "" : ` (dice ${sg(d)})`}: start with the costly moves.`;
+  return `Clean play: your moves cost only ${c} points${d == null ? "" : `, dice ${sg(d)}`}.`;
+}
+
 function progressPage() {
   const gs = lib.games.filter((g) => !g.pending && g.result != null).sort((a, b) => (a.file < b.file ? -1 : 1));
   const files = gs.map((g) => g.file), recent = gs.slice(-10), earlier = gs.slice(0, -10);
@@ -248,12 +287,6 @@ function progressPage() {
   let h = `<h2>Progress over ${gs.length} finished game${gs.length === 1 ? "" : "s"}</h2>`;
   const few = gs.filter((g) => g.decisions != null).length < 2;
   h += `<div class="cards">${card("win rate", (g) => 100 * g.result, 0, "%")}${card("points your moves cost per game", (g) => g.decisions)}${card("opening points lost", (g) => g.opening?.lost)}${card("card luck per game", (g) => g.cards, 1)}${card("dice luck per game", (g) => g.luck)}</div>`;
-  h += few ? `<div class="card empty">Trend charts appear once 2 or more finished games are analysed.</div>` : `<div class="charts">${trendChart("Points your moves cost per game", gs.map((g) => g.decisions ?? null), files, { min: 0, color: "#c62828", better: "lower is better" })}
-    ${trendChart("Opening: points lost in setup", gs.map((g) => g.opening?.lost ?? null), files, { min: 0, color: "#ef6c00", better: "lower is better" })}
-    ${trendChart("Win rate (%)", gs.map((g) => 100 * g.result), files, { min: 0, max: 100, color: "#2e7d32", better: "higher is better" })}
-    ${trendChart("Card luck per game: cards your tiles paid minus expected", gs.map((g) => g.cards ?? null), files, { color: "#777", better: "luck, not skill" })}
-    ${trendChart("Dice luck per game (win-chance points)", gs.map((g) => g.luck ?? null), files, { color: "#777", better: "luck, not skill" })}</div>`;
-  h += `<p class="note">Dots are single games, lines the average of the last 10. Points your moves cost depend on game length and on the costliest few moves, so watch the line, not single games. Compare card and dice luck to see whether a run of wins or losses was the dice.</p>`;
   const typed = gs.filter((g) => g.types), all = {}, rec = {}, old = {};
   const add = (t, g) => { for (const [k, x] of Object.entries(g.types)) { const y = (t[k] ??= { moves: 0, lost: 0, costly: 0, games: 0 }); y.moves += x.moves; y.lost += x.lost; y.costly += x.costly; } };
   typed.forEach((g, i) => { add(all, g); add(i >= typed.length - 10 ? rec : old, g); });
@@ -272,6 +305,13 @@ function progressPage() {
       h += `<h3 style="font-size:13px;margin:14px 0 4px">${k}: your costliest</h3><table>${xs.map((m) => `<tr class="row" data-go="#/game/${encodeURIComponent(m.file)}/${m.pos}"><td>${fileDate(m.file)}</td><td>turn ${m.turn}</td><td class="lost">−${m.loss}</td><td>${esc(m.played)}</td><td class="mute">advisor: ${esc(m.best)}</td></tr>`).join("")}</table>`;
     }
   }
+  h += `<h2>Trends</h2>`;
+  h += few ? `<div class="card empty">Trend charts appear once 2 or more finished games are analysed.</div>` : `<div class="charts">${trendChart("Points your moves cost per game", gs.map((g) => g.decisions ?? null), files, { min: 0, color: "#c62828", better: "lower is better" })}
+    ${trendChart("Opening: points lost in setup", gs.map((g) => g.opening?.lost ?? null), files, { min: 0, color: "#ef6c00", better: "lower is better" })}
+    ${trendChart("Win rate (%)", gs.map((g) => 100 * g.result), files, { min: 0, max: 100, color: "#2e7d32", better: "higher is better" })}
+    ${trendChart("Card luck per game: cards your tiles paid minus expected", gs.map((g) => g.cards ?? null), files, { color: "#777", zero: true, better: "above 0 = lucky · luck, not skill" })}
+    ${trendChart("Dice luck per game (win-chance points)", gs.map((g) => g.luck ?? null), files, { color: "#777", zero: true, better: "above 0 = lucky · luck, not skill" })}</div>`;
+  h += `<p class="note">Dots are single games, lines the average of the last 10. Points your moves cost depend on game length and on the costliest few moves, so watch the line, not single games. Compare card and dice luck to see whether a run of wins or losses was the dice.</p>`;
   h += `<details style="margin-top:20px"><summary class="note">Advisor check: are its win chances right?</summary><div class="grid" style="grid-template-columns:380px 1fr;margin-top:8px"><div>${calChart(lib.calibration)}</div><div><table><tr><th>Advisor said</th><th>Positions</th><th>Games</th><th>You won</th></tr>` +
     lib.calibration.map((r) => `<tr><td>${r.band}–${r.band + 10}%</td><td>${r.positions}</td><td>${r.games}</td><td>${r.won == null ? "" : r.won + "%"}</td></tr>`).join("") +
     `</table><p class="note">Every position on your turn in finished games, by the advisor's win chance. If the estimates are right, the dots sit on the dashed line. Positions in one game aren't independent, so with few games this is rough.</p></div></div></details>`;
@@ -458,17 +498,18 @@ async function gamePage(name, start) {
   if (a.queued && !a.worth?.length) h += `<div class="card stale">Rescan queued; the old analysis is shown until it's done.</div>`;
   if (a.worth?.length) h += `<div class="card stale">${a.queued ? "Rescan queued; the old analysis is shown until it's done." : `Analysed with an older version (${a.version || 1}). Changes since that are worth a rescan: ${esc(worthText(a.worth))}. <button class="rescan" id="rescanOne">Rescan this game</button>`}</div>`;
   const op = a.opening;
+  h += `<p class="verdict">${verdict(a.decisions, a.luck?.dice_win, a.result)}</p>`;
   h += `<div class="cards"><div class="card stat"><b class="${a.decisions >= 5 ? "bad" : ""}">${a.decisions == null ? "–" : neg(a.decisions)}</b><span>win-chance points your moves cost${a.decisions == null ? " (rescan to add)" : ""}</span></div>
     <div class="card stat"><b class="${tone(a.luck?.you.card_luck, 1)}">${a.luck?.you.card_luck == null ? "–" : sg(a.luck.you.card_luck)}</b><span title="Cards your tiles' numbers paid, counting cards the robber blocked as paid, minus the cards expected at Colonist's dice odds">card luck: cards your tiles paid minus expected${a.luck?.you.card_luck == null ? " (rescan to add)" : ` · robber blocked ${a.luck.you.blocked} · them ${sg(a.luck.them.card_luck)}, ${a.luck.them.blocked} blocked`}</span></div>
     <div class="card stat"><b class="${tone(a.luck?.dice_win, 5)}">${a.luck ? sg(a.luck.dice_win) : "–"}</b><span>dice luck, you minus them</span></div>
     <div class="card stat"><b>${op ? gradeHtml(op) + ` <span style="font-size:14px">${neg(op.lost)}</span>` : "–"}</b><span title="${GRADE_NOTE}">opening grade${op ? "" : a.decisions == null ? " (rescan to add)" : ""}</span></div></div>`;
-  h += ch.s + `<div class="ctl"><button id="prev">◀</button><input type="range" id="slider" min="0" max="${a.positions.length - 1}" value="${pos}"><button id="next">▶</button><span class="note">← → step · R replay/analysis · F full screen</span></div>`;
+  h += ch.s + `<div class="ctl"><button id="prev">◀</button><input type="range" id="slider" min="0" max="${a.positions.length - 1}" value="${pos}"><button id="next">▶</button>${a.costly.length ? `<button id="prevm" title="previous costly move (Shift+M)">◀ mistake</button><button id="nextm" title="next costly move (M)">mistake ▶</button>` : ""}<span class="note">← → step · M next mistake · R replay/analysis · F full screen</span></div>`;
   h += `<div class="grid"><div class="tlcol"><div class="card" id="tlog">${turnLog(a)}</div></div><div><div class="card" id="board"></div></div><div><div class="card" id="posinfo"></div><div class="card" id="hands" style="margin-top:12px"></div><div class="ana">`;
-  h += `<h2>Biggest swings</h2><table><tr><th>Turn</th><th>Change</th><th>After</th></tr>${a.swings.map((s) => `<tr><td>${jump(s.pos, s.turn)}</td><td class="${s.delta > 0 ? "won" : "lost"}">${sg(s.delta)}</td><td>${s.cause === "dice" ? "dice" : `${s.cause === "your move" ? "you" : "they"}: ${esc(a.positions[s.pos - 1]?.played || s.cause)}`}</td></tr>`).join("")}</table>`;
   h += `<h2>Moves that cost win chance</h2>` + (a.costly.length ? `<table><tr><th>Turn</th><th>Cost</th><th>You played</th><th>Advisor's move</th></tr>${a.costly.map((m) => `<tr><td>${jump(m.pos ?? findTurn(m.turn), m.turn)}</td><td class="lost">−${m.loss}</td><td>${esc(m.played)}</td><td>${esc(m.best)}</td></tr>`).join("")}</table>` : `<p class="note">None of 5+ points.</p>`) + `<p class="note">${a.agreed ?? "?"} of ${a.moves_judged} judged moves were the advisor's or within 5 points of it. A move's cost is the advisor's value of its own move minus yours, from the same search.</p>`;
+  if (a.missed.length) h += `<h2>Sure wins not taken</h2><table>${a.missed.map((m) => `<tr><td>${jump(m.pos, "Turn " + m.turn)}</td><td>${esc(m.line)}</td></tr>`).join("")}</table>`;
   if (op) h += `<h2>Opening: ${gradeHtml(op)} · ${op.lost >= 0.5 ? op.lost : 0} points lost</h2><table><tr><th>Placement</th><th>You played</th><th>Advisor's move</th><th>Cost</th></tr>${op.moves.map((m, k) => `<tr><td>${jump(m.pos, k + 1)}</td><td>${esc(m.played)}</td><td>${esc(m.best)}</td><td class="${m.loss >= 1 ? "lost" : "mute"}">${m.loss >= 1 ? "−" + m.loss : "0"}</td></tr>`).join("")}</table><p class="note">${GRADE_NOTE} Click a placement to see both on the board.</p>`;
   if ((a.judged || []).some((m) => m.type)) h += `<h2>Where this game's points went</h2>` + typesTable(sumTypes([a.judged])) ;
-  if (a.missed.length) h += `<h2>Sure wins not taken</h2><table>${a.missed.map((m) => `<tr><td>${jump(m.pos, "Turn " + m.turn)}</td><td>${esc(m.line)}</td></tr>`).join("")}</table>`;
+  h += `<h2>Biggest swings</h2><table><tr><th>Turn</th><th>Change</th><th>After</th></tr>${a.swings.map((s) => `<tr><td>${jump(s.pos, s.turn)}</td><td class="${s.delta > 0 ? "won" : "lost"}">${sg(s.delta)}</td><td>${s.cause === "dice" ? "dice" : `${s.cause === "your move" ? "you" : "they"}: ${esc(a.positions[s.pos - 1]?.played || s.cause)}`}</td></tr>`).join("")}</table>`;
   h += `<h2>Luck</h2>${luckTable(a.luck)}</div></div></div></div>`;
   $("#app").innerHTML = h;
   document.querySelectorAll("[data-pos]").forEach((e) => (e.onclick = () => { pos = +e.dataset.pos; showPos(); }));
@@ -478,6 +519,7 @@ async function gamePage(name, start) {
   setFocus(focus);
   $("#slider").oninput = (e) => { pos = +e.target.value; showPos(); };
   $("#prev").onclick = () => { pos = Math.max(0, pos - 1); showPos(); };
+  $("#nextm")?.addEventListener("click", () => jumpMistake(1)); $("#prevm")?.addEventListener("click", () => jumpMistake(-1));
   $("#next").onclick = () => { pos = Math.min(a.positions.length - 1, pos + 1); showPos(); };
   $("#wcHit").onclick = (e) => {
     const box = e.target.getBoundingClientRect(), x = ((e.clientX - box.left) / box.width) * ch.w;
@@ -501,9 +543,17 @@ document.addEventListener("keydown", (e) => {
   if (e.target.tagName === "INPUT" && e.target.type !== "range") return;
   if (e.key === "r" || e.key === "R") { setFocus(focus === "replay" ? "analysis" : "replay"); return; }
   if (e.key === "f" || e.key === "F") { toggleFull(); return; }
+  if (e.key === "m" || e.key === "M") { jumpMistake(e.shiftKey ? -1 : 1); return; }
   if (e.key === "ArrowLeft") pos = Math.max(0, pos - 1); else if (e.key === "ArrowRight") pos = Math.min(current.positions.length - 1, pos + 1); else return;
   e.preventDefault(); showPos();
 });
+
+function jumpMistake(dir) {
+  const ps = [...new Set((current?.costly || []).map((m) => m.pos).filter((x) => x != null))].sort((x, y) => x - y);
+  if (!ps.length) return;
+  const nxt = dir > 0 ? ps.find((x) => x > pos) ?? ps[0] : [...ps].reverse().find((x) => x < pos) ?? ps[ps.length - 1];
+  pos = nxt; showPos();
+}
 
 async function route() {
   const h = location.hash || "#/";

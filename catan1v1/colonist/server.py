@@ -31,7 +31,7 @@ from .advisor import DEFAULT_MODEL, Advisor, Cancelled
 from .analyse import Library, attach, winner
 from .luck import Luck
 from .review import Review
-from .state import ColonistGame
+from .state import TS_OVER, ColonistGame
 from .svg import render
 from .twosheep import TwoSheepGame
 from .vinco import VincoGame
@@ -70,9 +70,9 @@ def create_app(model: str = DEFAULT_MODEL) -> FastAPI:
     dump = os.environ.get("CATAN_ADVISOR_DUMP")  # optional: save the game state when advice fails
     games_dir = os.environ.get("CATAN_ADVISOR_GAMES", games_folder())
     saved = {"id": None, "file": None}
-    live = {"t": 0.0}
-    if games_dir != "0":  # analysis waits while a game is being played (a message in the last 2 minutes)
-        lib = Library(games_dir, model, busy=lambda: time.monotonic() - live["t"] < 120)
+    live = {"t": 0.0, "over": True}
+    if games_dir != "0":  # analysis waits while a game is in progress (not over, and a message in the last 90 s)
+        lib = Library(games_dir, model, busy=lambda: not live["over"] and time.monotonic() - live["t"] < 90)
         attach(app, lib)
         atexit.register(lib.stop)
 
@@ -210,6 +210,7 @@ def create_app(model: str = DEFAULT_MODEL) -> FastAPI:
                     if m is not None:
                         live["t"] = time.monotonic()
                         changed |= game.feed(m)
+                        live["over"] = not game.ready or (game.gs.get("currentState") or {}).get("turnState") == TS_OVER
                         if game.ready:
                             save(m)
                 except Exception as e:
