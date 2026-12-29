@@ -326,7 +326,6 @@ class TwoSheepGame:
         st["turn"] = int(p.get("diceRollCount") or 0)
         st["nactions"] = 0
         st.update(_dice(p, seat))
-        notes.append("same-turn bank-trade limits aren't tracked yet")
         g = D.scratch_game()
         g.set_state(st)
         for q in (0, 1):

@@ -26,7 +26,7 @@ from .review import LOSS_SHOWN, Review, _dice, _signature, played_action
 from .state import DEV, DEV_NAME, RES_NAME, TS_OVER, ColonistGame, D, _seq
 from .svg import render
 
-VERSION = 9
+VERSION = 10
 # Each analysis version: the advisor release, what changed, and whether older results are worth redoing for it
 # (a new net, or a change to the win chances or move costs; not just extra information).
 CHANGES = [
@@ -46,6 +46,7 @@ CHANGES = [
      "what": "Robber moves judged against the advisor's listed move, not a tile it rules out as worse"},
     {"version": 9, "advisor": "0.6.11", "rescan": True,
      "what": "Card luck: cards your tiles paid against expected, in total and by tile"},
+    {"version": 10, "advisor": "0.6.13", "rescan": False, "what": "Each listed move's own win chance in the replay"},
 ]  # fmt: skip
 SIMS = 200
 LOW = 10  # win chance (%) below which a won game counts as a comeback
@@ -235,7 +236,7 @@ def analyse_game(path: str, adv, stop=lambda: False) -> dict:
             "turn": _turn(snap), "mine": bool(out.get("my_turn")), "win": int(out["win"]),
             "winning": bool(out.get("winning")), "dice": [d[1], d[2]] if d[0] else None,
             "roller": None if cur is None else int(cur) == game.me,
-            "moves": [{"text": x["text"], "p": x["p"]} for x in moves],
+            "moves": [{"text": x["text"], "p": x["p"], **({"win": x["win"]} if "win" in x else {})} for x in moves],
             "line": [x.get("text", "") for x in out.get("line") or []], "svg": svg,
             "hands": hands(snap, out.get("opp")),
         })  # fmt: skip

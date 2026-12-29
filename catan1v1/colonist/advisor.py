@@ -12,6 +12,7 @@ from ..bots.finish import after_roll_line, win_line
 from ..core import engine as E
 from ..rl.hexplus import HexPlus
 from ..rl.robber import drop_dominated_robber
+from .review import MIN_VISITS
 from .state import C2J, COSTS, RES_NAME, TILE_NAME, ColonistGame, D, Info, Unsupported
 
 DEFAULT_MODEL = os.path.join(os.path.dirname(__file__), "..", "..", "models", "net_a4.pt")
@@ -340,6 +341,8 @@ class Advisor:
                     break
                 j = int(a)
                 moves.append({"p": round(float(p[a]) * 100, 1), **self.describe(game, codec.encode(j), j)})
+                if q is not None and visits is not None and visits[a] >= MIN_VISITS:
+                    moves[-1]["win"] = _pct(float(q[a]) if me_decides else -float(q[a]))
                 if st["phase"] == D.P_SETUP_SETTLE and len(lines.get(j, [])) > 1:
                     moves[-1]["line"] = self._line(game, codec, lines[j])
             if wl and moves:

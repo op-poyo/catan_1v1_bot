@@ -28,7 +28,7 @@ from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from .advisor import DEFAULT_MODEL, Advisor, Cancelled
-from .analyse import Library, attach
+from .analyse import Library, attach, winner
 from .luck import Luck
 from .review import Review
 from .state import ColonistGame
@@ -135,6 +135,14 @@ def create_app(model: str = DEFAULT_MODEL) -> FastAPI:
                 out["luck"] = luck.update(snap, out)
             except Exception as e:  # the advice still stands without the luck report
                 out["luck_error"] = str(e)
+        if snap.ready and [m.get("text") for m in out.get("moves") or []] == ["Game over"]:
+            try:
+                w = winner(snap)
+                out["result"] = None if w is None else int(w == snap.me)
+            except Exception:  # noqa: BLE001  (the panel shows the game as over without a result)
+                pass
+            if saved["file"] and saved["id"] == snap.game_id:
+                out["game_file"] = os.path.basename(saved["file"])
         if snap.ready:
             try:
                 extra = [(b["i"], b, col) for key, col in (("options", snap.me), ("threats", snap.opp))

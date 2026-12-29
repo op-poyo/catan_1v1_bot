@@ -511,7 +511,6 @@ class ColonistGame:
         st["turn"] = max(0, int(gs["currentState"].get("completedTurns", 0)) - 4)
         st["nactions"] = 0
         st.update(self.dice().fields())
-        notes.append("same-turn bank-trade limits aren't tracked yet")
         g = D.scratch_game()
         g.set_state(st)
         for q in (0, 1):

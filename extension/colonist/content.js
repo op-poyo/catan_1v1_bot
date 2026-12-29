@@ -55,11 +55,31 @@
       .row .num{color:#90a4ae;width:12px}
       .w{color:#ffcc80;font-size:11px;margin-top:4px}.n{color:#90a4ae;font-size:11px}.err{color:#ef9a9a}
       svg{display:block;margin:6px auto 0}
-      .lv{display:flex;gap:4px;padding:0 10px 6px}.lv button{flex:1;background:#2a3040;color:#ccc;border:0;border-radius:4px;
-         padding:2px 0;cursor:pointer;font-size:11px}.lv button.on{background:#c6e26b;color:#111}</style>
-      <div class="p"><div class="h" title="Alt+H hide · Alt+B board ghost · Alt+1–4 or Alt+N pick a move"><span>Catan advisor</span><button title="hide">–</button></div>
-      <div class="lv" title="search strength: stronger is slower">${LEVELS.map(([n, v]) =>
-        `<button data-s="${v}">${n}</button>`).join("")}<button data-b="1" title="show the selected move on the Colonist board">on board</button></div>
+      .lv{display:flex;gap:8px;align-items:center;padding:0 10px 6px}
+      .seg{flex:1;display:flex;background:#2a3040;border-radius:6px;padding:2px}
+      .seg button{flex:1;background:none;color:#aab;border:0;border-radius:4px;padding:2px 0;cursor:pointer;font-size:11px}
+      .seg button.on{background:#c6e26b;color:#111;font-weight:600}
+      .sw{display:flex;align-items:center;gap:5px;background:none;border:0;color:#aab;cursor:pointer;font-size:11px;padding:0}
+      .sw i{width:24px;height:13px;border-radius:7px;background:#3a4256;position:relative;transition:background .2s}
+      .sw i:after{content:"";position:absolute;top:2px;left:2px;width:9px;height:9px;border-radius:50%;background:#ccc;transition:left .2s}
+      .sw.on{color:#eee}.sw.on i{background:#7f9a2e}.sw.on i:after{left:13px;background:#c6e26b}
+      .help{display:none;padding:0 10px 8px;font-size:11px;color:#b0bec5}.help.on{display:block}
+      .help kbd{background:#2a3040;border-radius:3px;padding:0 4px;font:11px system-ui;color:#eee}
+      .mh{display:flex;justify-content:space-between;color:#78909c;font-size:10px;margin:6px 2px -2px;text-transform:uppercase;letter-spacing:.04em}
+      .pct b{color:#eee;font-weight:700}.pct i{font-style:normal;color:#8a97a6;font-size:11px;margin-left:6px;display:inline-block;min-width:34px;text-align:right}
+      .best{font-size:9px;background:#c6e26b;color:#111;border-radius:6px;padding:0 5px;margin-left:5px;vertical-align:1px;font-weight:700}
+      .b.ob .map{display:none}
+      .over{margin:8px 0 4px;padding:10px;border-radius:8px;text-align:center;background:#232837}
+      .over.won{background:#2f3d17;border:1px solid #c6e26b}.over.lost{background:#3a2226;border:1px solid #ef9a9a}
+      .over .r{font-size:20px;font-weight:700}.over .r.won{color:#c6e26b}.over .r.lost{color:#ef9a9a}
+      .go{display:block;width:100%;margin-top:8px;background:#c6e26b;color:#111;border:0;border-radius:6px;padding:6px;font-weight:600;cursor:pointer;font-size:12px}
+      details.lk{margin-top:6px;font-size:11px;color:#b0bec5}details.lk summary{cursor:pointer}
+      .cap{color:#78909c;font-size:10px;margin:0 0 2px}
+      .good{color:#c6e26b}.bad{color:#ef9a9a}</style>
+      <div class="p"><div class="h"><span>Catan advisor</span><span><button class="q" title="keyboard shortcuts">?</button><button class="hide" title="hide (Alt+H)">–</button></span></div>
+      <div class="help"><kbd>Alt+H</kbd> hide · <kbd>Alt+B</kbd> ghost on board<br><kbd>Alt+1</kbd>–<kbd>4</kbd> show a move · <kbd>Alt+N</kbd> next move<br>Hover a move or a spot to see it on the board; click to keep it.</div>
+      <div class="lv"><span class="seg" title="search strength: stronger is slower">${LEVELS.map(([n, v]) =>
+        `<button data-s="${v}">${n}</button>`).join("")}</span><button class="sw" data-b="1" title="show the selected move on the Colonist board (Alt+B)"><i></i>on board</button></div>
       <div class="b"></div></div>`;
     panel = root.querySelector(".p");
     body = root.querySelector(".b");
@@ -69,7 +89,8 @@
       if (sideHost) sideHost.style.display = hidden || !side.innerHTML && !fold.side ? "none" : "";
       place();
     };
-    root.querySelector("button").onclick = toggleHide;
+    root.querySelector("button.hide").onclick = toggleHide;
+    root.querySelector("button.q").onclick = () => root.querySelector(".help").classList.toggle("on");
     const mark = () => lv.querySelectorAll("button").forEach((b) =>
       b.classList.toggle("on", b.dataset.b ? onBoard : +b.dataset.s === sims));
     lv.querySelectorAll("button[data-s]").forEach((b) => {
@@ -120,11 +141,13 @@
 
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
-  const RES = [["brick", "#c8552b"], ["lumber", "#2e7d32"], ["wool", "#9ccc65"], ["grain", "#f2c230"], ["ore", "#9e9e9e"]];
+  const RES = [["brick", "#c8552b", "#fff"], ["lumber", "#1f6b2a", "#fff"], ["wool", "#a5d66f", "#111"], ["grain", "#f2c230", "#111"],
+    ["ore", "#8d939c", "#fff"]];
 
   function oppHtml(o) {
     if (!o) return "";
-    const res = RES.map(([r, c]) => `<span style="background:${c}" title="${r}">${o.res[r]}</span>`).join("");
+    const res = RES.map(([r, c, t]) => `<span style="background:${c};color:${t}" title="${r}">` +
+      `<small style="font-weight:500;opacity:.8">${r[0].toUpperCase()}</small> ${o.res[r]}</span>`).join("");
     const hist = (o.hist || []).slice(-4).reverse().map((h) =>
       h.d.map(([r, n]) => `${n > 0 ? "+" : "−"}${Math.abs(n)} ${r}`).join(" ") + (h.why ? ` (${h.why})` : "")).join(" · ");
     const DEVCOL = { knight: "#7e57c2", vp: "#f9a825", "road building": "#8d6e63",
@@ -168,10 +191,19 @@
   }
 
   // One block per piece type: what it costs you now, then a row per spot with the win chance on the right.
+  // A road's two corners share the two tiles it runs between: "12 ore / 6 ore" instead of both corners in full.
+  function shortName(text) {
+    const t = text.replace(/^(Settlement|City|Road) (at |between )?/, "");
+    const ends = t.split(" and ");
+    if (!/^Road/.test(text) || ends.length !== 2) return t;
+    const a = ends[0].split(" / "), b = ends[1].split(" / "), both = a.filter((x) => b.includes(x));
+    return both.length ? `by ${both.join(" / ")}` : t;
+  }
+
   function optionsHtml(opts, title, tip, mine) {
     if (!opts || !opts.length) return "";
     const row = (b) => `<div class="row">` + (b.i === undefined ? `<span>${esc(b.text)}</span>` :
-      `<span class="opt" data-i="${b.i}">${esc(b.text.replace(/^(Settlement|City|Road) (at |between )?/, ""))}</span>`) +
+      `<span class="opt" data-i="${b.i}" title="${esc(b.text)}">${esc(shortName(b.text))}</span>`) +
       `<span class="x">${b.roads ? `${b.roads} road${b.roads > 1 ? "s" : ""} away` : ""}${b.contested ? " ⚔" : ""}</span>` +
       `<span class="pc">${mine ? b.win : 100 - b.win}%</span></div>`;
     return opts.map((o) => `<div class="grp"><div class="gh"><b>${o.kind}</b>` +
@@ -179,25 +211,29 @@
           `<span class="tag ok">can afford</span>`) + `</div>` +
         (o.need && o.trade ? `<div class="n">or trade ${esc(o.trade)}</div>` : "") +
         (o.none ? `<div class="n">${esc(o.none)}</div>` :
-          (o.target ? `<div class="n">not reachable yet; best targets:</div>` : "") + o.best.map(row).join("")) +
+          (o.target ? `<div class="n">not reachable yet; best targets:</div>` : "") + o.best.slice(0, 2).map(row).join("")) +
         "</div>").join("");
   }
 
   function luckHtml(l, over) {
     if (!l || !(l.you.rolls + l.them.rolls)) return "";
     const sg = (x) => (x > 0 ? "+" : "") + x;
-    let h = `<div class="n" title="Dice: win-chance points gained from rolls vs an average roll (yours minus theirs). ` +
-      `Cards: cards produced minus the average for your buildings.">Luck: dice ${sg(l.dice_win)} pts · cards you ` +
-      `${sg(l.you.cards_luck)}, them ${sg(l.them.cards_luck)}</div>`;
+    const cl = (x) => x.card_luck ?? x.cards_luck, blk = (x) => (x.blocked ? ` (${x.blocked} blocked)` : "");
+    let h = `<div class="n" title="Card luck: the cards your tiles' numbers paid, counting cards the robber blocked as paid, ` +
+      `minus the cards they were expected to pay at Colonist's dice odds. The robber's blocked cards are shown in brackets. ` +
+      `Dice: win-chance points gained from rolls against an average roll (yours minus theirs).">Card luck: you ` +
+      `<span class="${cl(l.you) >= 0 ? "good" : "bad"}">${sg(cl(l.you))}</span>${blk(l.you)}, them ${sg(cl(l.them))}${blk(l.them)}` +
+      ` · dice ${sg(l.dice_win)} pts</div>`;
     if (!over) return h;
-    const rows = [["Rolls (7s)", (s) => `${s.rolls} (${s.sevens})`], ["Dice luck, win pts", (s) => sg(s.win)],
-      ["Cards: got / average", (s) => `${s.got} / ${s.expected}`], ["Blocked by robber: cards (rolls)", (s) => `${s.blocked} (${s.blocked_rolls})`],
+    const rows = [["Card luck", (s) => sg(cl(s))], ["Cards: got / expected", (s) => `${s.got} / ${s.tile_expected ?? s.expected}`],
+      ["Blocked by robber: cards (rolls)", (s) => `${s.blocked} (${s.blocked_rolls})`],
+      ["Rolls (7s)", (s) => `${s.rolls} (${s.sevens})`], ["Dice luck, win pts", (s) => sg(s.win)],
       ["Discarded on own 7s", (s) => s.discard_own7], ["Discarded on their 7s", (s) => s.discard_their7],
       ["Cards stolen from", (s) => s.stolen], ["Robber blocks placed", (s) => s.blocks],
       ["Robbed back next turn", (s) => s.quick_replies]];
-    h += `<div class="opp"><div>Luck report${l.partial ? " (counts from before the reload are partial)" : ""}</div>` +
+    h += `<details class="lk"><summary>Luck details${l.partial ? " (partial: the game was reloaded)" : ""}</summary>` +
       `<table style="width:100%;font-size:11px"><tr><td></td><td>You</td><td>Them</td></tr>` +
-      rows.map(([k, f]) => `<tr><td>${k}</td><td>${f(l.you)}</td><td>${f(l.them)}</td></tr>`).join("") + "</table></div>";
+      rows.map(([k, f]) => `<tr><td>${k}</td><td>${f(l.you)}</td><td>${f(l.them)}</td></tr>`).join("") + "</table></details>";
     return h;
   }
 
@@ -280,13 +316,21 @@
     if (key !== selKey) { sel = 0; selKey = key; }
     const over = a.moves.length === 1 && a.moves[0].text === "Game over";
     const who = over ? "" : a.my_turn ? "Your move" : "Opponent to move (their likely move)";
-    body.innerHTML =
+    const res = a.result === 1 ? "won" : a.result === 0 ? "lost" : "";
+    const overHtml = !over ? "" : `<div class="over ${res}"><div class="r ${res}">${res ? "You " + res : "Game over"}</div>` +
+      (a.game_file ? `<button class="go" data-file="${esc(a.game_file)}">Open the analysis</button>` +
+        `<div class="n" style="margin-top:4px">ready a few minutes after the game</div>` : "") + `</div>`;
+    const anyWin = a.moves.some((m) => m.win != null);
+    body.innerHTML = overHtml +
       `<div>${a.win == null ? "" : `<span class="win">${shownWin == null ? a.win : Math.round(shownWin)}%</span> win chance`}</div><div class="n">${who}</div>` +
       (a.pending ? `<div class="prog"><i></i></div><div class="n prog-t">Net's instant pick; searching…</div>` :
         a.ready ? `<div class="n">Searched ahead while you waited</div>` : "") +
       reviewHtml(a.review, over) + luckHtml(a.luck, over) +
-      a.moves.map((m, i) => `<div class="mv${i === 0 ? " top" : ""}" data-i="${i}" title="click to show it on the map">` +
-        `${esc(m.text)}<span class="pct">${m.p}%</span>` +
+      (over ? "" : `<div class="mh"><span>Move</span><span title="win: your win chance after the move · ` +
+        `search: share of the search spent on it">${anyWin ? "win · " : ""}search</span></div>`) +
+      (over ? [] : a.moves).map((m, i) => `<div class="mv${i === 0 ? " top" : ""}" data-i="${i}" title="click to keep it on the board">` +
+        `${esc(m.text)}${i === 0 && a.moves.length > 1 ? `<span class="best">BEST</span>` : ""}` +
+        `<span class="pct">${m.win != null ? `<b>${m.win}%</b>` : ""}<i>${m.p}%</i></span>` +
         ((m.line || []).slice(1).some((x) => x.kind === "build_settlement") ? `<div class="n">pairs with ` +
           m.line.slice(1).filter((x) => x.kind === "build_settlement").map((x) => esc(x.text.replace(/^Settlement at /, ""))).join(" · ") +
           `</div>` : "") +
@@ -295,18 +339,21 @@
         `<div class="opp" style="border:1px solid ${t.delta >= 0 ? "#c6e26b" : "#ef9a9a"}">${esc(t.text)}<br>` +
         `<b>${t.delta >= 0 ? "Accept" : "Decline"}</b>: ${t.accept}% if accepted vs ${t.decline}% now ` +
         `(${t.delta >= 0 ? "+" : ""}${t.delta})</div>`).join("") +
-      (a.svg || "") +
+      (a.svg ? `<div class="map">${a.svg}</div>` : "") +
       oppHtml(a.opp) +
       (a.warnings || []).map((w) => `<div class="w">⚠ ${esc(w)}</div>`).join("") +
       (a.legal_mismatch || []).map((w) => `<div class="w">⚠ ${esc(w)}</div>`).join("") +
       (a.notes || []).map((w) => `<div class="n">${esc(w)}</div>`).join("");
     tweenWin(a.win);
+    body.classList.toggle("ob", onBoard && !!document.getElementById("game-canvas") && !vinco && !sheep);
+    const go = body.querySelector(".go");
+    if (go) go.onclick = () => window.open("http://127.0.0.1:8765/analysis#/game/" + encodeURIComponent(go.dataset.file), "_blank");
     const plan = a.line && a.line.length ? a.line.map((m, i) =>
       `<div class="row"><span class="num">${i + 1}</span><span>${esc(m.text)}</span></div>`).join("") : "";
     side.innerHTML = fold.side ? "" :
       sec("plan", a.winning ? "Win this turn" : "Our plan", a.winning ? "Play these in order to win now" : "The builds the search expects you to make with its top move", plan && `<div class="grp${a.winning ? " winl" : ""}">${plan}</div>`) +
-      sec("options", "Build options", "Best spots if you had the cards now, with your win chance after building there (compare with your win chance above). Hover or click a spot to see it on the board.", optionsHtml(a.options, "", "", true)) +
-      sec("threats", "Their threats", "The opponent's best spots if they had the cards, with your win chance after they build there (net only). ⚔ = also one of your best spots.", optionsHtml(a.threats, "", "", false));
+      sec("options", "Build options", "Best spots if you had the cards now, with your win chance after building there (compare with your win chance above). Hover or click a spot to see it on the board.", a.options && a.options.length && `<div class="cap">your win chance after you build · hover to see it on the board</div>` + optionsHtml(a.options, "", "", true)) +
+      sec("threats", "Their threats", "The opponent's best spots if they had the cards, with your win chance after they build there (net only). ⚔ = also one of your best spots.", a.threats && a.threats.length && `<div class="cap">your win chance if they build it · ⚔ also one of your best spots</div>` + optionsHtml(a.threats, "", "", false));
     sideHost.style.display = !hidden && (side.innerHTML || fold.side) ? "" : "none";
     side.querySelectorAll(".st").forEach((t) => { t.onclick = () => fold_(t.dataset.k); });
     [...body.querySelectorAll(".mv"), ...side.querySelectorAll(".opt")].forEach((r) => {
