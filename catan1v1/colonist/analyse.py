@@ -26,7 +26,7 @@ from .review import LOSS_SHOWN, Review, _dice, _signature, played_action
 from .state import DEV, DEV_NAME, RES_NAME, TS_OVER, ColonistGame, D, _seq
 from .svg import render
 
-VERSION = 10
+VERSION = 11
 # Each analysis version: the advisor release, what changed, and whether older results are worth redoing for it
 # (a new net, or a change to the win chances or move costs; not just extra information).
 CHANGES = [
@@ -47,6 +47,8 @@ CHANGES = [
     {"version": 9, "advisor": "0.6.11", "rescan": True,
      "what": "Card luck: cards your tiles paid against expected, in total and by tile"},
     {"version": 10, "advisor": "0.6.13", "rescan": False, "what": "Each listed move's own win chance in the replay"},
+    {"version": 11, "advisor": "0.6.16", "rescan": False,
+     "what": "Opening review: pips, resources and port of each of your settlements"},
 ]  # fmt: skip
 SIMS = 200
 LOW = 10  # win chance (%) below which a won game counts as a comeback
@@ -54,6 +56,21 @@ LOG_WINNER = 45
 VP_WEIGHT = {"0": 1, "1": 2, "2": 1, "3": 2, "4": 2}  # settlements, cities, VP cards, longest road, largest army
 PAGE = os.path.join(os.path.dirname(__file__), "analysis.html")
 SETUP = (D.P_SETUP_SETTLE, D.P_SETUP_ROAD)
+BANDS = ((10, "blunder"), (5, "mistake"), (2, "inaccuracy"))  # win-chance points a move cost; less is "best"
+PHASES = ("Setup", "Early", "Mid", "Late")
+
+
+def band(loss: float) -> str:
+    return next((b for top, b in BANDS if loss >= top), "best")
+
+
+def game_phase(m: dict, turns: int) -> str:
+    """Setup, or which third of the game a judged move came in."""
+    if m.get("type") == "Setup" or m.get("phase") in SETUP:
+        return "Setup"
+    return PHASES[1 + min(2, int(3 * (m.get("turn") or 0) / max(1, turns)))]
+
+
 GRADES = ((2, "A"), (5, "B"), (10, "C"), (20, "D"))  # opening grade by win-chance points lost in setup; else E
 DEEP = 1600  # sims per move when rechecking a costly move
 RECHECK = 10  # the costliest moves of a game that get the deeper recheck
@@ -289,6 +306,12 @@ def _compare(adv, rec: dict, i: int, snap: ColonistGame, line: list | None, nxt:
     rec["type"] = move_type(rec["phase"], *(codec.encode(rec[k])["kind"] for k in ("action", "best_action")))
     if rec["action"] != rec["best_action"] and (w := why(snap, codec, rec)) is not None:
         rec["why"] = w
+    if rec["phase"] == D.P_SETUP_SETTLE:
+        try:
+            rec["spot"] = spot(snap, codec.encode(rec["action"])["args"][0])
+            rec["best_spot"] = spot(snap, codec.encode(rec["best_action"])["args"][0])
+        except (KeyError, IndexError, StopIteration):
+            pass
     if rec["loss"] <= 0 and rec["phase"] not in SETUP:
         return
     best, mine = (adv.describe(snap, codec.encode(rec[k]), rec[k]) for k in ("best_action", "action"))
@@ -313,11 +336,29 @@ def summary(a: dict) -> dict:
         "luck": (a.get("luck") or {}).get("dice_win"), "costly": len(a.get("costly") or []),
         "cards": ((a.get("luck") or {}).get("you") or {}).get("card_luck"),
         "decisions": a.get("decisions"), "opening": {k: a["opening"][k] for k in ("lost", "grade")} if a.get("opening")
-        else None, "judged": len(a.get("judged") or []), "types": types(a),
+        else None, "judged": len(a.get("judged") or []), "types": types(a), "bands": bands(a), "phases": phases(a),
         "worst": [{k: m.get(k) for k in ("pos", "turn", "loss", "played", "best", "type")}
                   for m in sorted(a.get("judged") or [], key=lambda m: -m["loss"])
                   if m.get("type") and m["loss"] >= LOSS_SHOWN][:6],
     }  # fmt: skip
+
+
+def bands(a: dict) -> dict:
+    """How many of your judged moves were best, inaccuracies, mistakes and blunders."""
+    out = dict.fromkeys(["best"] + [b for _, b in BANDS], 0)
+    for m in a.get("judged") or []:
+        out[band(m["loss"])] += 1
+    return out
+
+
+def phases(a: dict) -> dict:
+    """Points lost and moves judged in setup and in each third of the game."""
+    out = {k: {"moves": 0, "lost": 0} for k in PHASES}
+    for m in a.get("judged") or []:
+        x = out[game_phase(m, a.get("turns") or 0)]
+        x["moves"] += 1
+        x["lost"] += max(0, m["loss"])
+    return out
 
 
 def types(a: dict) -> dict | None:
@@ -497,6 +538,15 @@ def attach(app, lib: Library) -> None:
         if a is None:
             raise HTTPException(404, "not analysed yet")
         return a | {"worth": worth(a), "queued": name in lib.queued}
+
+    @app.get("/analysis/position/{name}/{i}")
+    def position(name: str, i: int):
+        """One position and the judged move made from it, for practice."""
+        a = lib.load(name)
+        if a is None or not 0 <= i < len(a["positions"]):
+            raise HTTPException(404, "no such position")
+        j = next((m for m in a.get("judged") or [] if m.get("pos") == i), None)
+        return {"file": name, "pos": i, "position": a["positions"][i], "judged": j, "turns": a.get("turns")}
 
     @app.post("/analysis/rescan")
     def rescan(files: list[str] = Body(..., embed=True)):
