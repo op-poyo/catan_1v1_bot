@@ -146,6 +146,8 @@ class Luck:
             out["tiles"] = [{"tile": t, "name": n, "expected": round(e, 1), "got": round(g, 1), "blocked": round(b, 1),
                              "luck": round(g + b - e, 1)}
                             for t, (n, e, g, b) in sorted(self.tiles[q].items(), key=lambda x: -x[1][1])]  # fmt: skip
+            out["tile_expected"] = round(sum(r[1] for r in self.tiles[q].values()), 1)
+            out["card_luck"] = round(s["got"] + s["blocked"] - out["tile_expected"], 1)
             return out
 
         me = game.seat(game.me)

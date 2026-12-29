@@ -109,6 +109,7 @@ def test_luck_report_counts_the_log():
         assert s["tiles"] and abs(sum(t["got"] for t in s["tiles"]) - s["got"]) < 0.5
         assert abs(sum(t["blocked"] for t in s["tiles"]) - s["blocked"]) < 0.5
         assert sum(t["expected"] for t in s["tiles"]) >= s["expected"] - 0.5
+        assert abs(s["card_luck"] - sum(t["luck"] for t in s["tiles"])) < 0.5
 
 
 def test_build_options_on_your_turn():

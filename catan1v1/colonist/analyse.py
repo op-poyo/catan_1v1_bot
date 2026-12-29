@@ -44,7 +44,8 @@ CHANGES = [
      "what": "Costly moves rechecked with a deeper search; move types; why the advisor's spot is better"},
     {"version": 8, "advisor": "0.6.9", "rescan": True,
      "what": "Robber moves judged against the advisor's listed move, not a tile it rules out as worse"},
-    {"version": 9, "advisor": "0.6.11", "rescan": False, "what": "Luck: cards each tile paid against its expected"},
+    {"version": 9, "advisor": "0.6.11", "rescan": False,
+     "what": "Card luck: cards your tiles paid against expected, in total and by tile"},
 ]  # fmt: skip
 SIMS = 200
 LOW = 10  # win chance (%) below which a won game counts as a comeback
@@ -309,6 +310,7 @@ def summary(a: dict) -> dict:
     return {k: a[k] for k in ("file", "result", "turns", "low", "missed")} | {
         "spark": [p["win"] for p in a["positions"][::step]], "points": pts,
         "luck": (a.get("luck") or {}).get("dice_win"), "costly": len(a.get("costly") or []),
+        "cards": ((a.get("luck") or {}).get("you") or {}).get("card_luck"),
         "decisions": a.get("decisions"), "opening": {k: a["opening"][k] for k in ("lost", "grade")} if a.get("opening")
         else None, "judged": len(a.get("judged") or []), "types": types(a),
         "worst": [{k: m.get(k) for k in ("pos", "turn", "loss", "played", "best", "type")}
