@@ -44,7 +44,7 @@ CHANGES = [
      "what": "Costly moves rechecked with a deeper search; move types; why the advisor's spot is better"},
     {"version": 8, "advisor": "0.6.9", "rescan": True,
      "what": "Robber moves judged against the advisor's listed move, not a tile it rules out as worse"},
-    {"version": 9, "advisor": "0.6.11", "rescan": False,
+    {"version": 9, "advisor": "0.6.11", "rescan": True,
      "what": "Card luck: cards your tiles paid against expected, in total and by tile"},
 ]  # fmt: skip
 SIMS = 200

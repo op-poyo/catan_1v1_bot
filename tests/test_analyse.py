@@ -54,7 +54,7 @@ def test_saved_games_are_analysed_and_served(tmp_path):
     with open(lib._cached(name), "w") as f:
         json.dump(old, f)
     rows = client.get("/analysis/games").json()["games"]
-    assert not rows[0].get("pending") and rows[0]["worth"] == [2, 3, 7, 8] and lib.todo() == []
+    assert not rows[0].get("pending") and rows[0]["worth"] == [2, 3, 7, 8, 9] and lib.todo() == []
     assert client.get("/analysis/game/" + name).json()["worth"]
     assert client.post("/analysis/rescan", json={"files": [name, "../x.jsonl"]}).json()["queued"] == [name]
     lib._thread.join()
