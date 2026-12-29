@@ -77,3 +77,26 @@ def test_move_types():
     assert move_type(3, "end_turn", "build_city") == "Ending the turn"
     assert move_type(2, "roll", "play_knight") == "Dev cards"
     assert move_type(3, "bank_trade", "end_turn") == "Bank trades"
+
+
+def test_browser_opens_only_once_the_page_answers(monkeypatch):
+    import http.server
+    import socket
+    import threading
+    import time
+
+    from catan1v1.colonist import analyse as A
+
+    opened = []
+    monkeypatch.setattr(A.webbrowser, "open", lambda url: opened.append((url, time.time())))
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+    t = A.open_when_ready(f"http://127.0.0.1:{port}/", wait=30)
+    time.sleep(2)
+    assert not opened
+    srv = http.server.HTTPServer(("127.0.0.1", port), http.server.SimpleHTTPRequestHandler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    t.join(10)
+    srv.shutdown()
+    assert [u for u, _ in opened] == [f"http://127.0.0.1:{port}/"]

@@ -500,6 +500,27 @@ def attach(app, lib: Library) -> None:
         return {"queued": sorted(lib.queued)}
 
 
+def open_when_ready(url: str, probe: str | None = None, wait: float = 300.0) -> threading.Thread:
+    """Opens ``url`` in the browser, in the background, once ``probe`` (default ``url``) answers: opening it
+    while the model still loads shows a connection error until reloaded."""
+
+    def run():
+        import urllib.request
+
+        end = time.time() + wait
+        while time.time() < end:
+            try:
+                urllib.request.urlopen(probe or url, timeout=2).close()
+                break
+            except OSError:
+                time.sleep(0.5)
+        webbrowser.open(url)
+
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    return t
+
+
 def main(argv=None) -> None:
     import uvicorn
     from fastapi import FastAPI
@@ -520,7 +541,7 @@ def main(argv=None) -> None:
     url = f"http://127.0.0.1:{a.port}/analysis"
     print(f"game analysis for {os.path.abspath(a.folder)}: {url}")
     if not a.no_browser:
-        threading.Timer(1.0, webbrowser.open, (url,)).start()
+        open_when_ready(url)
     try:
         uvicorn.run(app, host="127.0.0.1", port=a.port, log_level="warning", access_log=False)
     finally:

@@ -43,16 +43,17 @@ def main() -> None:
     port = 8765
     page = f"http://127.0.0.1:{port}/analysis"
     if "--analyse" in sys.argv:
-        import threading
         import urllib.request
         import webbrowser
+
+        from catan1v1.colonist.analyse import open_when_ready
 
         try:  # the helper is already running: just open its analysis page
             urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=1)
             webbrowser.open(page)
             return
         except OSError:
-            threading.Timer(1.0, webbrowser.open, (page,)).start()
+            open_when_ready(page, f"http://127.0.0.1:{port}/health")
     print("Catan 1v1 advisor for Colonist.io")
     print(f"Loading the model... (helper on http://127.0.0.1:{port})")
     app = create_app(model)

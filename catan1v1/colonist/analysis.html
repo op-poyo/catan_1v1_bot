@@ -13,7 +13,7 @@
   main { max-width:1200px; margin:0 auto; padding:20px 24px; }
   .cards { display:flex; gap:12px; flex-wrap:wrap; margin-bottom:16px; }
   .card { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:12px 16px; }
-  .stat b { display:block; font-size:22px; } .stat span { color:var(--mute); font-size:12px; }
+  .stat b { display:block; font-size:22px; } .stat > span { color:var(--mute); font-size:12px; }
   h2 { font-size:15px; margin:20px 0 8px; }
   table { border-collapse:collapse; width:100%; background:var(--card); border:1px solid var(--line); }
   th, td { padding:6px 10px; border-bottom:1px solid var(--line); text-align:left; vertical-align:middle; }
@@ -49,14 +49,11 @@
   .gv:fullscreen #board svg { max-height:calc(100vh - 290px); }
   .gv.replay:fullscreen #board svg { max-height:calc(100vh - 150px); }
   .roll { display:flex; align-items:center; gap:8px; margin:0 0 8px; padding:6px 8px; border-radius:8px; border:2px solid var(--line); }
-  .roll.new { border-color:#f9a825; background:#fff8e1; animation:rollin .5s ease-out; }
+  .roll.new { border-color:#f9a825; background:#fff8e1; }
   .roll .sum { font-size:26px; font-weight:700; min-width:34px; text-align:center; } .roll .sum.seven { color:var(--bad); }
   .roll .who { font-size:13px; color:var(--mute); } .roll.new .who { color:var(--ink); font-weight:600; }
   .die { width:34px; height:34px; }
-  @keyframes rollin { from { transform:scale(.85); opacity:.3; } to { transform:none; opacity:1; } }
   #board .rolled { fill:#ffeb3b; stroke:#f57f17; stroke-width:2.5; }
-  #board .rolled.new { animation:pulse 1.2s ease-in-out 2; }
-  @keyframes pulse { 50% { stroke-width:6; } }
   .gv.replay .grid { grid-template-columns: 240px minmax(0, 1fr) 330px; }
   .gv.analysis .tlcol { display:none; }
   #tlog { position:relative; max-height:calc(100vh - 160px); overflow:auto; padding:6px 8px; font-size:12.5px; }
