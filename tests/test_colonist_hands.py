@@ -105,6 +105,10 @@ def test_luck_report_counts_the_log():
     discarded = sum(len(t["cardEnums"]) for t in log if t.get("type") == LOG_DISCARD)
     assert sum(s["discard_own7"] + s["discard_their7"] for s in (you, them)) == discarded
     assert you["expected"] > 0 and them["expected"] > 0 and r["dice_win"] == 0 and not r["partial"]
+    for s in (you, them):
+        assert s["tiles"] and abs(sum(t["got"] for t in s["tiles"]) - s["got"]) < 0.5
+        assert abs(sum(t["blocked"] for t in s["tiles"]) - s["blocked"]) < 0.5
+        assert sum(t["expected"] for t in s["tiles"]) >= s["expected"] - 0.5
 
 
 def test_build_options_on_your_turn():

@@ -26,7 +26,7 @@ from .review import LOSS_SHOWN, Review, _dice, _signature, played_action
 from .state import DEV, DEV_NAME, RES_NAME, TS_OVER, ColonistGame, D, _seq
 from .svg import render
 
-VERSION = 8
+VERSION = 9
 # Each analysis version: the advisor release, what changed, and whether older results are worth redoing for it
 # (a new net, or a change to the win chances or move costs; not just extra information).
 CHANGES = [
@@ -44,6 +44,7 @@ CHANGES = [
      "what": "Costly moves rechecked with a deeper search; move types; why the advisor's spot is better"},
     {"version": 8, "advisor": "0.6.9", "rescan": True,
      "what": "Robber moves judged against the advisor's listed move, not a tile it rules out as worse"},
+    {"version": 9, "advisor": "0.6.11", "rescan": False, "what": "Luck: cards each tile paid against its expected"},
 ]  # fmt: skip
 SIMS = 200
 LOW = 10  # win chance (%) below which a won game counts as a comeback

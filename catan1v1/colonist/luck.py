@@ -11,7 +11,7 @@ from __future__ import annotations
 import numpy as np
 
 from . import board as D
-from .state import LOG_DISCARD, LOG_ROLL, LOG_STOLE_THIEF, LOG_STOLE_VICTIM, ColonistGame, _seq
+from .state import LOG_DISCARD, LOG_ROLL, LOG_STOLE_THIEF, LOG_STOLE_VICTIM, RES_NAME, ColonistGame, _seq
 
 LOG_ROBBER = 11
 FIELDS = ("rolls", "sevens", "win", "got", "expected", "blocked", "blocked_rolls", "discard_own7", "discard_their7",
@@ -31,6 +31,22 @@ def production(st: dict, seat: int) -> tuple[np.ndarray, np.ndarray]:
     return got, blocked
 
 
+def tile_cards(st: dict, seat: int, fair: np.ndarray, total: int) -> dict[int, tuple[str, float, float, float]]:
+    """Per tile ``seat`` builds on: (name, cards expected from this roll at the fair odds, got, blocked)."""
+    rings = D.topology().tile_nodes
+    out = {}
+    for t, (res, num) in enumerate(zip(st["tile_res"], st["tile_num"])):
+        if res == D.DESERT or not 2 <= num <= 12:
+            continue
+        mine = rings[t][np.asarray(st["node_owner"])[rings[t]] == seat]
+        n = float(np.asarray(st["node_level"])[mine].sum())
+        if n:
+            hit = n if num == total else 0.0
+            got, blocked = (0.0, hit) if t == int(st["robber"]) else (hit, 0.0)
+            out[t] = (f"{RES_NAME[res]} {num}", float(fair[num - 2]) * n, got, blocked)
+    return out
+
+
 def touches(st: dict, tile: int, seat: int) -> bool:
     return bool((np.asarray(st["node_owner"])[D.topology().tile_nodes[tile]] == seat).any())
 
@@ -43,6 +59,7 @@ class Luck:
     def reset(self):
         self.seen = 0
         self.stats = {s: dict.fromkeys(FIELDS, 0.0) for s in (0, 1)}
+        self.tiles: dict[int, dict[int, list]] = {0: {}, 1: {}}  # tile: [name, expected, got, blocked]
         self.roll_odds: dict | None = None  # the advisor's values of each total before the coming roll
         self.last_seven: int | None = None
         self.last_robber: tuple[int, int] | None = None  # (mover, rolls so far)
@@ -98,6 +115,11 @@ class Luck:
                     self.stats[q]["expected"] += float(fair @ got)
                     self.stats[q]["blocked"] += blocked[total - 2]
                     self.stats[q]["blocked_rolls"] += float(blocked.any())
+                    for t, (name, e, g, b) in tile_cards(st, q, fair, total).items():
+                        row = self.tiles[q].setdefault(t, [name, 0.0, 0.0, 0.0])
+                        row[1] += e
+                        row[2] += g
+                        row[3] += b
         elif k == LOG_DISCARD and t.get("areResourceCards", True):
             who = game.seat(col)
             key = "discard_own7" if self.last_seven == who else "discard_their7"
@@ -120,6 +142,10 @@ class Luck:
             s = self.stats[q]
             out = {k: round(v, 1) for k, v in s.items()}
             out["cards_luck"] = round(s["got"] - s["expected"], 1)
+            # dice luck per tile: cards its number paid (robber or not) against the fair-odds average
+            out["tiles"] = [{"tile": t, "name": n, "expected": round(e, 1), "got": round(g, 1), "blocked": round(b, 1),
+                             "luck": round(g + b - e, 1)}
+                            for t, (n, e, g, b) in sorted(self.tiles[q].items(), key=lambda x: -x[1][1])]  # fmt: skip
             return out
 
         me = game.seat(game.me)

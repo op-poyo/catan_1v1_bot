@@ -268,7 +268,15 @@ function luckTable(l) {
   if (!l) return "";
   const rows = [["Rolls (7s)", (s) => `${s.rolls} (${s.sevens})`], ["Dice luck, win pts", (s) => sg(s.win)], ["Cards: got / average", (s) => `${s.got} / ${s.expected}`],
     ["Blocked by robber", (s) => s.blocked], ["Discarded", (s) => s.discard_own7 + s.discard_their7], ["Cards stolen from", (s) => s.stolen]];
-  return `<table><tr><th></th><th>You</th><th>Them</th></tr>` + rows.map(([k, f]) => `<tr><td>${k}</td><td>${f(l.you)}</td><td>${f(l.them)}</td></tr>`).join("") + `</table>`;
+  return `<table><tr><th></th><th>You</th><th>Them</th></tr>` + rows.map(([k, f]) => `<tr><td>${k}</td><td>${f(l.you)}</td><td>${f(l.them)}</td></tr>`).join("") + `</table>` + tileTable(l);
+}
+
+function tileTable(l) {
+  if (!l.you.tiles) return `<p class="note">Rescan this game to add cards by tile.</p>`;
+  const side = (who, s) => s.tiles.map((t) => `<tr><td>${who}</td><td>${esc(t.name)}</td><td>${t.expected}</td><td>${t.got}</td><td>${t.blocked || ""}</td><td class="${t.luck >= 0.5 ? "won" : t.luck <= -0.5 ? "lost" : "mute"}">${sg(t.luck) || "0"}</td></tr>`).join("");
+  if (!l.you.tiles.length && !l.them.tiles.length) return "";
+  return `<h3>Cards by tile</h3><table><tr><th></th><th>Tile</th><th>Expected</th><th>Got</th><th>Robber blocked</th><th>Luck</th></tr>${side("You", l.you)}${side("Them", l.them)}</table>` +
+    `<p class="note">Expected: the cards the tile's number would pay your buildings on it at Colonist's balanced-dice odds, summed over each roll. Luck: cards its number actually paid (got + blocked) minus expected; the robber's share shows separately.</p>`;
 }
 
 const gradeHtml = (o) => (o ? `<span class="grade ${o.grade}" title="${o.lost} win-chance points lost in setup">${o.grade}</span>` : "");
