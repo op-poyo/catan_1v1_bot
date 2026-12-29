@@ -75,9 +75,11 @@ def parse_mix(mix: str) -> dict[str, float]:
     return {k: float(v) for k, v in (x.split("=") for x in mix.split(",") if x)}
 
 
-def opponents(jv, league: list[str], mix: str, jv_search: SearchOpp | None = None) -> tuple[list, np.ndarray]:
-    """[(name, net, scripted-bot id or SearchOpp)] and their sampling weights, from
-    --opp-mix 'jv=..,jvs=..,league=..,bots=..'."""
+def opponents(
+    jv, league: list[str], mix: str, jv_search: SearchOpp | None = None, qatan=None
+) -> tuple[list, np.ndarray]:
+    """[(name, net, scripted-bot id, SearchOpp or QatanSide)] and their sampling weights, from
+    --opp-mix 'jv=..,jvs=..,league=..,bots=..,qatan=..'."""
     w = parse_mix(mix)
     if not league:
         w["jv"] = w.get("jv", 0.0) + w.pop("league", 0.0)
@@ -87,7 +89,8 @@ def opponents(jv, league: list[str], mix: str, jv_search: SearchOpp | None = Non
             continue
         group = {"jv": [("jv", jv)], "jvs": [("jvsearch", jv_search)],
                  "league": [(f"league:{os.path.basename(p)}", H.load(p).eval()) for p in league],
-                 "bots": [(f"bot:{b}", b) for b in ("greedy", "devrush", "city", "road")]}[name]  # fmt: skip
+                 "bots": [(f"bot:{b}", b) for b in ("greedy", "devrush", "city", "road")],
+                 "qatan": [("qatan", qatan)]}[name]  # fmt: skip
         opps += group
         wt += [share / len(group)] * len(group)
     wt = np.asarray(wt, np.float64)
@@ -95,6 +98,17 @@ def opponents(jv, league: list[str], mix: str, jv_search: SearchOpp | None = Non
 
 
 _CRIT = [E.glob_index(k) for k in ("vp_me", "vp_pub_op", "vp_to_win", "dev_hidden_op")]
+
+
+def qatan_side(spec: str, seed: int = 0):
+    """QATAN as an opponent, from --qatan 'preset=v53_fast,search=0,...' (as ``qatanmatch`` takes it)."""
+    from .qatanmatch import side
+
+    return side(f"qatan:{spec}", None, 0, 1, seed)
+
+
+def _is_qatan(o) -> bool:
+    return type(o).__name__ == "QatanSide"
 
 
 def critical(obs: np.ndarray, gap: int) -> np.ndarray:
@@ -161,7 +175,9 @@ def gen_shard(
     ``settle2_plain``: second settlements take the net's top move, unsearched and unrecorded (search picks worse
     ones there: 54.0% per board pair for the net's move vs 256-sim search's)."""
     rng = np.random.default_rng(seed)
-    env = E.VecEnv(n, seed=seed, threads=threads, config=E.Config(auto_forced=0) if luck else None, priv=True)
+    q_ids = [k for k, (_, o) in enumerate(opps) if _is_qatan(o)]
+    cfg = E.Config(auto_forced=0) if luck or q_ids else None  # QATAN's mirror must see every move
+    env = E.VecEnv(n, seed=seed, threads=threads, config=cfg, priv=True)
     tracker = LK.LuckTracker(ev, env) if luck else None
     timer = DB.VecDevTimer(n) if dev_belief and DB.HAS_DEV_BELIEF else None
     fulls = list(full) if adapt else [full]
@@ -180,6 +196,18 @@ def gen_shard(
     has_opp = rng.random(n) < opp_frac
     opp_seat = np.where(has_opp, rng.integers(0, 2, n), -1)
     opp_id = np.where(has_opp, rng.choice(len(opps), n, p=opp_w), -1)
+    qg, mirrors = np.flatnonzero(np.isin(opp_id, q_ids)), [None] * n
+    if len(qg):
+        # QATAN's games get their ports moved to cppanatron's fixed slots, and a mirror in its simulator
+        from ..external import qatan as Q
+
+        boards = [Q.layout(E.decode_state(st)) for st in env.get_flat_states(qg)]
+        env.set_states(qg, np.stack([E.encode_state(b[0]) for b in boards]),
+                       rng.integers(1, 2**63, len(qg), dtype=np.uint64))  # fmt: skip
+        for i, (_, land, ports) in zip(qg, boards):
+            mirrors[i] = Q.Mirror(land, ports, seed=seed + int(i))
+        for k in q_ids:
+            opps[k][1].mirrors, opps[k][1].capped = mirrors, set()
     live, winner, ply = np.ones(n, bool), np.full(n, -1), np.zeros(n, np.int32)
     finals = np.zeros((n, E.FINAL_DIM), np.int32)
     rec = {k: [] for k in KEYS + ("upgraded", "cl") + VKEYS + ("v_cl",)}
@@ -194,11 +222,18 @@ def gen_shard(
             o = opps[k][1]
             if isinstance(o, SearchOpp):
                 o.act(env, idx, m, acts)
+            elif _is_qatan(o):
+                o.player = player
+                acts[idx] = o(env, obs, mask, idx)
             elif isinstance(o, str):  # one of jvstokes's scripted bots, run by his engine
                 bots = bots or ScriptedBots()
                 acts[idx] = bots.actions(env.get_flat_states(idx), o)
             else:
                 acts[idx] = H.act(o, obs[idx], m[idx], greedy=True)[0]
+        for k in q_ids:
+            for i in opps[k][1].capped:
+                if live[i]:  # past QATAN's 400-turn limit: a draw under its rules
+                    live[i], by_opp[i], finals[i] = False, False, env.final[i]
         free = live & ~by_opp & (m.sum(1) >= 2)
         upgraded = np.zeros(n, bool)
         fi = np.flatnonzero(free)
@@ -273,7 +308,12 @@ def gen_shard(
             timer.observe(player, acts, np.flatnonzero(live))
         if tracker is not None:
             tracker.before(acts, np.flatnonzero(live))
+        ql = qg[live[qg]]
+        mover = player.copy()
+        pre = {int(i): env.get_state(int(i)) for i in ql if E.A_ROBBER <= acts[i] <= E.A_BUYDEV}
         obs, mask, player, done, info = env.step(acts)
+        for i in ql[done[ql] == 0]:
+            mirrors[i].apply(int(acts[i]), int(mover[i]), pre.get(int(i)), env.get_state(int(i)))
         if tracker is not None:
             cl += np.where(live, tracker.after(done), 0.0)
         ply[live] += 1
@@ -301,6 +341,9 @@ def gen_shard(
         g = np.flatnonzero((opp_id == k) & (winner >= 0))
         if len(g):
             vs[name] = [len(g), round(float(np.mean(winner[g] != opp_seat[g])), 3)]
+    if q_ids:
+        vs["qatan_bridge"] = dict(opps[q_ids[0]][1].stats)
+        opps[q_ids[0]][1].stats.clear()
     info_d = {"games": n, "moves": n_moves, "full": n_full, "disagree": n_dis, "upgraded": n_up,
               "skipped": n_skip, "critical": n_crit, "rows": len(out["z"]), "value_rows": len(out.get("v_z", ())),
               "settle2_plain": n_s2, "luck": tracker.summary() if tracker is not None else None,
@@ -312,7 +355,8 @@ def gen(a) -> None:
     os.makedirs(a.out, exist_ok=True)
     net, jv = H.load(a.model).eval(), H._JVNet().eval()
     jv_search = SearchOpp(jv, a.envs, a.opp_sims, a.threads) if parse_mix(a.opp_mix).get("jvs", 0) > 0 else None
-    opps, opp_w = opponents(jv, [p for p in a.league.split(",") if p], a.opp_mix, jv_search)
+    qatan = qatan_side(a.qatan, a.seed) if parse_mix(a.opp_mix).get("qatan", 0) > 0 else None
+    opps, opp_w = opponents(jv, [p for p in a.league.split(",") if p], a.opp_mix, jv_search, qatan)
     ev = TorchEvaluator(net)
     fast = S.SearchPool(a.envs, search_config(f"sims={a.fast}", threads=a.threads))
     if a.adapt:
@@ -539,6 +583,14 @@ def loop(a) -> None:
                       "--search", str(search), "--out", out], log)  # fmt: skip
         return json.load(open(out))["rate"]
 
+    def qscore(model: str, tag: str) -> float:
+        out = os.path.join(a.dir, f"eval_q{tag}.json")
+        if not os.path.exists(out):
+            run(py[:-1] + ["catan1v1.rl.qatanmatch", "--model", model, "--a", a.qatan_a, "--b", f"qatan:{a.qatan_b}",
+                           "--pairs", str(a.qatan_pairs), "--threads", str(a.threads), "--seed", "71",
+                           "--out", out], log)  # fmt: skip
+        return json.load(open(out))["rate"]
+
     init = a.init
     if a.student:
         d, blocks = map(int, a.student.split(","))
@@ -559,6 +611,10 @@ def loop(a) -> None:
         st["search0"] = score(init, "r0", a.search_sims)
         save_state()
         print(f"start {init}: {100 * st['search0']:.1f}% vs jv, both {a.search_sims}-sim search", flush=True)
+    if a.qatan_pairs and "qatan0" not in st:
+        st["qatan0"] = qscore(init, "r0")
+        save_state()
+        print(f"start {init}: {100 * st['qatan0']:.1f}% per pair vs qatan:{a.qatan_b} ({a.qatan_a})", flush=True)
     for r in range(1, a.rounds + 1):
         key = str(r)
         if key in st["rounds"]:
@@ -570,6 +626,7 @@ def loop(a) -> None:
         run(py + ["gen", "--model", cur, "--out", data, "--games", str(a.games), "--envs", str(a.envs),
                   "--sims", str(a.sims), "--fast", str(a.fast), "--p-full", str(a.p_full),
                   "--opp-frac", str(a.opp_frac), "--opp-mix", a.opp_mix, "--opp-sims", str(a.opp_sims),
+                  "--qatan", a.qatan,
                   "--league", ",".join(league),
                   "--p-disagree", str(a.p_disagree), "--seed", str(1000003 * r),
                   "--sure", str(a.sure), "--p-sure", str(a.p_sure), "--skip-fast", str(a.skip_fast),
@@ -599,6 +656,9 @@ def loop(a) -> None:
         if a.search_every and r % a.search_every == 0:
             st["rounds"][key]["search_rate"] = score(out, f"r{r}", a.search_sims)
             srate = f"; {100 * st['rounds'][key]['search_rate']:.1f}% with {a.search_sims}-sim search on both sides"
+        if a.qatan_pairs and a.qatan_every and r % a.qatan_every == 0:
+            st["rounds"][key]["qatan_rate"] = qscore(out, f"r{r}")
+            srate += f"; {100 * st['rounds'][key]['qatan_rate']:.1f}% per pair vs qatan:{a.qatan_b}"
         save_state()
         print(f"round {r}: {100 * rate:.1f}% vs jv, best {100 * st['best_rate']:.1f}%"
               f"{'' if kept else ' (rolled back)'}{srate}", flush=True)  # fmt: skip
@@ -621,8 +681,9 @@ def main(argv=None) -> None:
             "--opp-mix",
             default="jv=0.4,league=0.4,bots=0.2",
             help="opponent shares: jvstokes's raw net (jv), jvstokes's net with --opp-sims search (jvs), "
-            "our earlier checkpoints (league), jvstokes's scripted bots (bots)",
+            "our earlier checkpoints (league), jvstokes's scripted bots (bots), QATAN (qatan, see --qatan)",
         )
+        p.add_argument("--qatan", default="preset=v53_fast,search=0", help="the qatan opponent, as qatanmatch takes it")
         p.add_argument("--opp-sims", type=int, default=64, help="search size of the jvs opponent")
         p.add_argument(
             "--p-disagree",
@@ -666,6 +727,10 @@ def main(argv=None) -> None:
     l_.add_argument("--search-sims", type=int, default=256)
     l_.add_argument("--search-every", type=int, default=2, help="every N rounds also score with search on both sides")
     l_.add_argument("--search-games", type=int, default=1000)
+    l_.add_argument("--qatan-pairs", type=int, default=0, help="board pairs of each round's QATAN check (0: off)")
+    l_.add_argument("--qatan-every", type=int, default=1, help="QATAN check every N rounds")
+    l_.add_argument("--qatan-a", default="plain", help="our side in the QATAN check")
+    l_.add_argument("--qatan-b", default="preset=v53_fast,search=0,opening=0", help="QATAN in the check")
     gen_args(l_, model=False)
     l_.add_argument("--eval-games", type=int, default=2000)
     l_.add_argument("--rollback", type=float, default=0.03, help="discard a round scoring this far below the best")

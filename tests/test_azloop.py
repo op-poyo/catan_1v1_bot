@@ -126,3 +126,15 @@ def test_aux_targets_and_train(tmp_path):
     net = H.load(str(out))
     assert net.has_aux
     assert len(net(torch.zeros(2, A.E.OBS_DIM, device=H.DEV))) == 2
+
+
+def test_qatan_opponent():
+    pytest.importorskip("cppanatron")
+    torch.manual_seed(0)
+    net = H.make(d=16, dg=32, hid=16, blocks=2).to(H.DEV).eval()
+    pools = [S.SearchPool(4, search_config(f"sims={s}", threads=1)) for s in (4, 8)]
+    opps = [("qatan", A.qatan_side("preset=v53_fast,search=0,opening=0"))]
+    d, info = A.gen_shard(net, opps, np.ones(1), *pools, TorchEvaluator(net), 4, 0, 0.25, 1.0, threads=1)
+    bridge = info["vs"]["qatan_bridge"]
+    assert bridge["moves"] > 100 and bridge.get("turn_desync", 0) == 0 and bridge.get("desync", 0) == 0
+    assert len(d["z"]) > 0 and (d["opp"] == 0).all()
