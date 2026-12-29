@@ -35,6 +35,11 @@ ROAD_VISITS = 128  # a settlement's road search is reused once it has this many 
 LINE_KINDS = ("build_road", "build_settlement", "build_city")
 
 
+def steps(moves) -> list[dict]:
+    """A winning line as the steps to play, one per action (discards on the way through a 7 can't be named)."""
+    return [{"kind": d["kind"], "text": d["text"]} for d in moves if d["kind"] != "discard"]
+
+
 def plain_settle2(st: dict) -> bool:
     return SETTLE2 == "plain" and st["phase"] == D.P_SETUP_SETTLE and int(st["setup_step"]) >= 2
 
@@ -306,6 +311,7 @@ class Advisor:
             p[wl[0]] = 1.0
             out["line"] = self._line(game, codec, wl)
             out["winning"] = True
+            out["steps"] = steps(self.describe(game, codec.encode(int(x)), int(x)) for x in wl)
         elif (hit := self._ready.get((g.obs(dec, version=OBS_VERSION).tobytes(), self.sims))) is not None:
             p = hit["p"] / hit["p"].sum()  # searched ahead of time: no need to wait for it again
             v = v if hit["v"] is None else hit["v"]
@@ -346,8 +352,7 @@ class Advisor:
                 if st["phase"] == D.P_SETUP_SETTLE and len(lines.get(j, [])) > 1:
                     moves[-1]["line"] = self._line(game, codec, lines[j])
             if wl and moves:
-                steps = [self.describe(game, codec.encode(a), a)["text"] for a in wl]
-                moves[0]["text"] = "Wins this turn: " + ", then ".join(steps)
+                moves[0]["wins"] = True
         out["moves"] = moves
         if st["phase"] == D.P_PRE_ROLL:
             out["roll"] = self._roll_values(g, dec)
@@ -698,6 +703,7 @@ class Advisor:
             p[wl[0]] = 1.0
             out["line"] = [d for d in (describe(st, a) for a in wl) if d["kind"] in LINE_KINDS]
             out["winning"] = True
+            out["steps"] = steps(describe(st, a) for a in wl)
         elif self.sims > 0 and st["phase"] != D.P_DISCARD and jm.sum() > 1 and not plain_settle2(st):
             sr = self._search(g, dec, None, self.budget(float(p.max())))
             p, v = sr["p"], sr["v"]
@@ -713,7 +719,7 @@ class Advisor:
                     break
                 moves.append({"p": round(float(p[a]) * 100, 1), "action": int(a), **describe(st, int(a))})
             if out.get("winning") and moves:
-                moves[0]["text"] = "Wins this turn: " + ", then ".join(describe(st, a)["text"] for a in wl)
+                moves[0]["wins"] = True
         out["moves"] = moves
         out["legal_mismatch"] = []
         out["ok"] = True
@@ -750,6 +756,7 @@ class Advisor:
             p[wl[0]] = 1.0
             out["line"] = [d for d in (describe(st, a) for a in wl) if d["kind"] in LINE_KINDS]
             out["winning"] = True
+            out["steps"] = steps(describe(st, a) for a in wl)
         elif self.sims > 0 and st["phase"] != D.P_DISCARD and jm.sum() > 1 and not plain_settle2(st):
             sr = self._search(g, dec, ad.vp_belief(g) if out["my_turn"] else None, self.budget(float(p.max())))
             p, v = sr["p"], sr["v"]
@@ -765,7 +772,7 @@ class Advisor:
                     break
                 moves.append({"p": round(float(p[a]) * 100, 1), "action": int(a), **describe(st, int(a))})
             if out.get("winning") and moves:
-                moves[0]["text"] = "Wins this turn: " + ", then ".join(describe(st, a)["text"] for a in wl)
+                moves[0]["wins"] = True
         out["moves"] = moves
         out.setdefault("legal_mismatch", [])
         out["ok"] = True

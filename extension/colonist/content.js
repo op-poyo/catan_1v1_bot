@@ -47,6 +47,14 @@
       .res{display:flex;gap:4px;margin:3px 0}.res span{flex:1;text-align:center;border-radius:4px;padding:1px 0;color:#111;font-weight:600}
       .grp{margin-top:4px;padding:5px 7px;border-radius:6px;background:#232837;font-size:12px}
       .grp.winl{background:#3b4a1f;border:1px solid #c6e26b}
+      .wsteps{margin:6px 0;padding:6px 8px;border-radius:8px;background:#3b4a1f;border:1px solid #c6e26b}
+      .wsteps .h{font-weight:700;color:#c6e26b;margin-bottom:4px}
+      .wstep{display:flex;gap:8px;align-items:flex-start;padding:5px 0;border-top:1px solid #56692c}
+      .wstep:first-of-type{border-top:0}
+      .wstep .k{flex:none;width:20px;height:20px;border-radius:50%;background:#c6e26b;color:#1b2030;font-weight:700;
+        display:flex;align-items:center;justify-content:center;font-size:12px}
+      .wstep b{display:block;font-size:13px}.wstep .d{color:#cfd8dc;font-size:11px}
+      .wins{margin-left:6px;padding:0 5px;border-radius:4px;background:#c6e26b;color:#1b2030;font-size:10px;font-weight:700}
       .gh{display:flex;justify-content:space-between;align-items:center;margin-bottom:2px}
       .tag{font-size:10px;padding:1px 6px;border-radius:8px}.tag.ok{background:#3b4a1f;color:#c6e26b}
       .tag.need{background:#3a2f22;color:#ffcc80}
@@ -237,6 +245,22 @@
     return h;
   }
 
+  // A winning line, one numbered step per line: what to do in bold, where or which cards below it.
+  const STEP = [[/^Settlement at (.*)/, "Build a settlement"], [/^City at (.*)/, "Build a city"],
+    [/^Road between (.*) and (.*)/, "Build a road"], [/^Bank trade: (.*)/, "Bank trade"],
+    [/^Year of Plenty: (.*)/, "Play Year of Plenty"], [/^Monopoly on (.*)/, "Play Monopoly"]];
+  const stepHtml = (s, i) => {
+    let what = s.text, where = "";
+    for (const [re, name] of STEP) {
+      const m = s.text.match(re);
+      if (m) { what = name; where = m.slice(1).join(" ↔ "); if (name === "Play Monopoly") where = "on " + where; break; }
+    }
+    return `<div class="wstep"><span class="k">${i + 1}</span><span><b>${esc(what)}</b>` +
+      (where ? `<span class="d">${esc(where)}</span>` : "") + `</span></div>`;
+  };
+  const stepsHtml = (steps) => !steps || !steps.length ? "" :
+    `<div class="wsteps"><div class="h">You can win this turn: play these in order</div>${steps.map(stepHtml).join("")}</div>`;
+
   function place() {
     const c = document.getElementById("game-canvas");
     if (!ov) {
@@ -325,11 +349,12 @@
       `<div>${a.win == null ? "" : `<span class="win">${shownWin == null ? a.win : Math.round(shownWin)}%</span> win chance`}</div><div class="n">${who}</div>` +
       (a.pending ? `<div class="prog"><i></i></div><div class="n prog-t">Net's instant pick; searching…</div>` :
         a.ready ? `<div class="n">Searched ahead while you waited</div>` : "") +
+      (a.winning && !over ? stepsHtml(a.steps) : "") +
       reviewHtml(a.review, over) + luckHtml(a.luck, over) +
       (over ? "" : `<div class="mh"><span>Move</span><span title="win: your win chance after the move · ` +
         `search: share of the search spent on it">${anyWin ? "win · " : ""}search</span></div>`) +
       (over ? [] : a.moves).map((m, i) => `<div class="mv${i === 0 ? " top" : ""}" data-i="${i}" title="click to keep it on the board">` +
-        `${esc(m.text)}${i === 0 && a.moves.length > 1 ? `<span class="best">BEST</span>` : ""}` +
+        `${esc(m.text)}${m.wins ? `<span class="wins">WINS</span>` : i === 0 && a.moves.length > 1 ? `<span class="best">BEST</span>` : ""}` +
         `<span class="pct">${m.win != null ? `<b>${m.win}%</b>` : ""}<i>${m.p}%</i></span>` +
         ((m.line || []).slice(1).some((x) => x.kind === "build_settlement") ? `<div class="n">pairs with ` +
           m.line.slice(1).filter((x) => x.kind === "build_settlement").map((x) => esc(x.text.replace(/^Settlement at /, ""))).join(" · ") +
@@ -348,7 +373,7 @@
     body.classList.toggle("ob", onBoard && !!document.getElementById("game-canvas") && !vinco && !sheep);
     const go = body.querySelector(".go");
     if (go) go.onclick = () => window.open("http://127.0.0.1:8765/analysis#/game/" + encodeURIComponent(go.dataset.file), "_blank");
-    const plan = a.line && a.line.length ? a.line.map((m, i) =>
+    const plan = a.winning && a.steps ? "" : a.line && a.line.length ? a.line.map((m, i) =>
       `<div class="row"><span class="num">${i + 1}</span><span>${esc(m.text)}</span></div>`).join("") : "";
     side.innerHTML = fold.side ? "" :
       sec("plan", a.winning ? "Win this turn" : "Our plan", a.winning ? "Play these in order to win now" : "The builds the search expects you to make with its top move", plan && `<div class="grp${a.winning ? " winl" : ""}">${plan}</div>`) +
