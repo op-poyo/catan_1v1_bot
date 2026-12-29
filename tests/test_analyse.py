@@ -9,7 +9,7 @@ from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from catan1v1.colonist.advisor import DEFAULT_MODEL, Advisor  # noqa: E402
-from catan1v1.colonist.analyse import Library, attach, calibration, move_type, summary  # noqa: E402
+from catan1v1.colonist.analyse import VERSION, Library, attach, calibration, move_type, summary  # noqa: E402
 from catan1v1.colonist.analyse import types as rows_types  # noqa: E402
 
 FIXTURE = os.path.join(os.path.dirname(__file__), "data", "colonist_hidden_bank.json.gz")
@@ -54,12 +54,12 @@ def test_saved_games_are_analysed_and_served(tmp_path):
     with open(lib._cached(name), "w") as f:
         json.dump(old, f)
     rows = client.get("/analysis/games").json()["games"]
-    assert not rows[0].get("pending") and rows[0]["worth"] == [2, 3, 7] and lib.todo() == []
+    assert not rows[0].get("pending") and rows[0]["worth"] == [2, 3, 7, 8] and lib.todo() == []
     assert client.get("/analysis/game/" + name).json()["worth"]
     assert client.post("/analysis/rescan", json={"files": [name, "../x.jsonl"]}).json()["queued"] == [name]
     lib._thread.join()
     a = client.get("/analysis/game/" + name).json()
-    assert a["version"] == 7 and a["worth"] == [] and not lib.queued and "hands" in a["positions"][0]
+    assert a["version"] == VERSION and a["worth"] == [] and not lib.queued and "hands" in a["positions"][0]
 
 
 def test_calibration_counts_your_positions_in_finished_games():

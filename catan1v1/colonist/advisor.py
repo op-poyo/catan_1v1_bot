@@ -323,11 +323,11 @@ class Advisor:
             lines = sr["lines"]
             if st["phase"] == D.P_SETUP_SETTLE:
                 self._keep_roads(g, dec, sr["trees"], len(p))
+        if st["phase"] == D.P_ROBBER:
+            p = drop_dominated_robber(p, g.state(), dec)
         if not self.quick:
             self._last = {"g": g, "me": game.seat(game.me), "p": p, "belief": self._belief, "phase": st["phase"],
                           "q": q, "visits": visits}  # fmt: skip
-        if st["phase"] == D.P_ROBBER:
-            p = drop_dominated_robber(p, g.state(), dec)
         me_decides = out["my_turn"]
         out["win"] = _pct(v if me_decides else -v)
         if st["phase"] == D.P_DISCARD:
