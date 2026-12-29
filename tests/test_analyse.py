@@ -9,7 +9,8 @@ from fastapi import FastAPI  # noqa: E402
 from fastapi.testclient import TestClient  # noqa: E402
 
 from catan1v1.colonist.advisor import DEFAULT_MODEL, Advisor  # noqa: E402
-from catan1v1.colonist.analyse import Library, attach, calibration, summary  # noqa: E402
+from catan1v1.colonist.analyse import Library, attach, calibration, move_type, summary  # noqa: E402
+from catan1v1.colonist.analyse import types as rows_types  # noqa: E402
 
 FIXTURE = os.path.join(os.path.dirname(__file__), "data", "colonist_hidden_bank.json.gz")
 pytestmark = pytest.mark.skipif(not os.path.exists(DEFAULT_MODEL), reason="no advisor net")
@@ -42,6 +43,7 @@ def test_saved_games_are_analysed_and_served(tmp_path):
     assert a["judged"] and all(0 <= m["pos"] < len(a["positions"]) for m in a["judged"])
     assert all(m["svg"].count('class="played"') == 1 for m in a["judged"] if m["loss"] > 0 and "svg" in m)
     assert a["decisions"] == sum(max(0, m["loss"]) for m in a["judged"])
+    assert all(m.get("type") for m in a["judged"]) and rows_types(a)
     assert a["shown"] == {"3": 40} and a["result"] is None and a["low"]["win"] == min(p["win"] for p in a["positions"])
     rows = client.get("/analysis/games").json()["games"]
     assert len(rows) == 1 and not rows[0].get("pending") and rows[0]["file"] == "20261227-120000-1.jsonl"
@@ -52,12 +54,12 @@ def test_saved_games_are_analysed_and_served(tmp_path):
     with open(lib._cached(name), "w") as f:
         json.dump(old, f)
     rows = client.get("/analysis/games").json()["games"]
-    assert not rows[0].get("pending") and rows[0]["worth"] == [2, 3] and lib.todo() == []
+    assert not rows[0].get("pending") and rows[0]["worth"] == [2, 3, 7] and lib.todo() == []
     assert client.get("/analysis/game/" + name).json()["worth"]
     assert client.post("/analysis/rescan", json={"files": [name, "../x.jsonl"]}).json()["queued"] == [name]
     lib._thread.join()
     a = client.get("/analysis/game/" + name).json()
-    assert a["version"] == 6 and a["worth"] == [] and not lib.queued and "hands" in a["positions"][0]
+    assert a["version"] == 7 and a["worth"] == [] and not lib.queued and "hands" in a["positions"][0]
 
 
 def test_calibration_counts_your_positions_in_finished_games():
@@ -68,3 +70,10 @@ def test_calibration_counts_your_positions_in_finished_games():
     rows = calibration([summary(a), summary(b)])
     assert rows[0] == {"band": 0, "positions": 1, "games": 1, "won": 100.0}
     assert rows[9]["positions"] == 2 and sum(r["positions"] for r in rows) == 3
+
+
+def test_move_types():
+    assert move_type(0, "build_settlement", "build_settlement") == "Setup"
+    assert move_type(3, "end_turn", "build_city") == "Ending the turn"
+    assert move_type(2, "roll", "play_knight") == "Dev cards"
+    assert move_type(3, "bank_trade", "end_turn") == "Bank trades"

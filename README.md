@@ -142,6 +142,10 @@ Keep the whole `games` folder, `.analysis` included, when moving to a new downlo
   and plan at each position, the biggest swings (dice, your move or theirs), costly moves, the opening and luck.
   Replay focus adds a turn log beside the board (each turn's roll, every move and the change in win chance).
   Where your move differs from the advisor's, the board shows both: the advisor's ringed in yellow, yours in red.
+  The costliest 10 moves of each game are rechecked with a deeper search (1,600 sims per move), and settlement,
+  city and robber choices come with the plain facts: dots of production, new resources, ports, dots blocked.
+- **Progress**: trends over your finished games (points your moves cost, opening points lost, win rate, dice
+  luck, each as a 10-game average) and where you lose points by move type, with your costliest examples.
 - **Missed wins**: positions where a win this turn needed no luck but the game went on.
 
 **TwoSheep.io** 1v1 games work too, with the same extension and helper: open a 1v1 game on

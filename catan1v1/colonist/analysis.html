@@ -72,13 +72,18 @@
   .ring { display:inline-block; width:11px; height:11px; border-radius:50%; border:3px solid; vertical-align:-2px; }
   .grade { display:inline-block; min-width:22px; padding:0 6px; border-radius:5px; color:#fff; font-weight:700; text-align:center; }
   .grade.A { background:#2e7d32; } .grade.B { background:#7cb342; } .grade.C { background:#f9a825; } .grade.D { background:#ef6c00; } .grade.E { background:#c62828; }
+  .why { margin-top:6px; padding-top:6px; border-top:1px dashed #e0a9a4; font-size:12.5px; }
+  .why b.more { color:var(--good); } .why b.less { color:var(--bad); }
+  .charts { display:grid; grid-template-columns:repeat(auto-fit, minmax(420px, 1fr)); gap:12px; }
+  .charts h3 { font-size:13px; margin:0 0 4px; }
+  .bar { display:inline-block; height:9px; background:var(--bad); border-radius:2px; vertical-align:middle; opacity:.75; }
   svg.chart { background:var(--card); border:1px solid var(--line); border-radius:8px; display:block; width:100%; }
 </style>
 </head>
 <body>
 <header>
   <h1>Game analysis</h1>
-  <a href="#/" id="nav-home">Games</a><a href="#/missed" id="nav-missed">Missed wins</a>
+  <a href="#/" id="nav-home">Games</a><a href="#/progress" id="nav-progress">Progress</a><a href="#/missed" id="nav-missed">Missed wins</a>
   <span class="status" id="status"></span>
 </header>
 <main id="app">Loading…</main>
@@ -180,6 +185,75 @@ function missedPage() {
   document.querySelectorAll("tr.row").forEach((r) => (r.onclick = () => (location.hash = `#/game/${encodeURIComponent(r.dataset.file)}/${r.dataset.pos}`)));
 }
 
+const TYPES = ["Setup", "Building", "Bank trades", "Dev cards", "Robber", "Ending the turn", "Other"];
+function sumTypes(lists) {
+  const t = {};
+  for (const js of lists) for (const m of js) {
+    if (!m.type) continue;
+    const x = (t[m.type] ??= { moves: 0, lost: 0, costly: 0 });
+    x.moves++; x.lost += Math.max(0, m.loss); x.costly += m.loss >= 5;
+  }
+  return t;
+}
+function typesTable(t, extra) {
+  const total = Object.values(t).reduce((n, x) => n + x.lost, 0) || 1, top = Math.max(1, ...Object.values(t).map((x) => x.lost));
+  const rows = TYPES.filter((k) => t[k]).sort((a, b) => t[b].lost - t[a].lost);
+  return `<table><tr><th>Move type</th><th>Points lost</th><th>Share</th><th>Moves</th><th>Costly (5+)</th>${extra ? extra.head : ""}</tr>` +
+    rows.map((k) => `<tr><td>${k}</td><td><span class="bar" style="width:${(60 * t[k].lost) / top}px"></span> −${t[k].lost}</td><td>${Math.round((100 * t[k].lost) / total)}%</td><td>${t[k].moves}</td><td>${t[k].costly}</td>${extra ? extra.row(k) : ""}</tr>`).join("") + "</table>";
+}
+function rolling(v, k = 10) {
+  return v.map((_, i) => { const w = v.slice(Math.max(0, i - k + 1), i + 1).filter((x) => x != null); return w.length ? w.reduce((a, b) => a + b, 0) / w.length : null; });
+}
+function trendChart(title, vals, files, opt = {}) {
+  const w = 460, h = 170, pad = 30, n = vals.length, ok = vals.filter((x) => x != null);
+  if (ok.length < 2) return `<div class="card"><h3>${title}</h3><p class="note">Needs at least 2 games${opt.rescan ? " analysed with 0.6.8 or later (rescan older ones)" : ""}.</p></div>`;
+  const avg = rolling(vals), lo = Math.min(opt.min ?? Infinity, ...ok), hi = Math.max(opt.max ?? -Infinity, ...ok, lo + 1);
+  const sx = (i) => pad + ((w - 2 * pad) * i) / Math.max(1, n - 1), sy = (v) => h - pad - ((h - 2 * pad) * (v - lo)) / (hi - lo);
+  let s = `<svg class="chart" viewBox="0 0 ${w} ${h}">`;
+  for (const t of [lo, (lo + hi) / 2, hi]) s += `<line x1="${pad}" x2="${w - pad}" y1="${sy(t)}" y2="${sy(t)}" stroke="#eee"/><text x="${pad - 4}" y="${sy(t) + 3}" font-size="10" text-anchor="end" fill="#777">${Math.round(t)}</text>`;
+  if (lo < 0 && hi > 0) s += `<line x1="${pad}" x2="${w - pad}" y1="${sy(0)}" y2="${sy(0)}" stroke="#bbb"/>`;
+  vals.forEach((v, i) => { if (v != null) s += `<circle cx="${sx(i)}" cy="${sy(v)}" r="3.5" fill="#999" opacity=".6" class="clickable" data-file="${esc(files[i])}"><title>${fileDate(files[i])}: ${Math.round(v)}</title></circle>`; });
+  const d = avg.map((v, i) => (v == null ? null : `${sx(i).toFixed(1)},${sy(v).toFixed(1)}`)).filter(Boolean).join(" ");
+  s += `<polyline fill="none" stroke="${opt.color || "#1e63d6"}" stroke-width="2.5" points="${d}"/>`;
+  s += `<text x="${w / 2}" y="${h - 8}" font-size="10" text-anchor="middle" fill="#777">oldest → newest game · ${opt.better || ""}</text></svg>`;
+  return `<div class="card"><h3>${title}</h3>${s}</div>`;
+}
+function progressPage() {
+  const gs = lib.games.filter((g) => !g.pending && g.result != null).sort((a, b) => (a.file < b.file ? -1 : 1));
+  const files = gs.map((g) => g.file), recent = gs.slice(-10), earlier = gs.slice(0, -10);
+  const mean = (xs) => { const v = xs.filter((x) => x != null); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
+  const fmt = (x, d = 0) => (x == null ? "–" : x.toFixed(d));
+  const card = (label, f, d = 0, unit = "") => `<div class="card stat"><b>${fmt(mean(recent.map(f)), d)}${unit}</b><span>${label}, last ${recent.length} games${earlier.length >= 3 ? ` (before: ${fmt(mean(earlier.map(f)), d)}${unit})` : ""}</span></div>`;
+  let h = `<h2>Progress over ${gs.length} finished game${gs.length === 1 ? "" : "s"}</h2>`;
+  h += `<div class="cards">${card("win rate", (g) => 100 * g.result, 0, "%")}${card("points your moves cost per game", (g) => g.decisions)}${card("opening points lost", (g) => g.opening?.lost)}${card("dice luck per game", (g) => g.luck)}</div>`;
+  h += `<div class="charts">${trendChart("Points your moves cost per game", gs.map((g) => g.decisions ?? null), files, { min: 0, color: "#c62828", better: "lower is better" })}
+    ${trendChart("Opening: points lost in setup", gs.map((g) => g.opening?.lost ?? null), files, { min: 0, color: "#ef6c00", better: "lower is better" })}
+    ${trendChart("Win rate (%)", gs.map((g) => 100 * g.result), files, { min: 0, max: 100, color: "#2e7d32", better: "higher is better" })}
+    ${trendChart("Dice luck per game", gs.map((g) => g.luck ?? null), files, { color: "#777", better: "luck, not skill" })}</div>`;
+  h += `<p class="note">Dots are single games, lines the average of the last 10. Points your moves cost depend on game length and on the costliest few moves, so watch the line, not single games. Compare dice luck to see whether a run of wins or losses was the dice.</p>`;
+  const typed = gs.filter((g) => g.types), all = {}, rec = {}, old = {};
+  const add = (t, g) => { for (const [k, x] of Object.entries(g.types)) { const y = (t[k] ??= { moves: 0, lost: 0, costly: 0, games: 0 }); y.moves += x.moves; y.lost += x.lost; y.costly += x.costly; } };
+  typed.forEach((g, i) => { add(all, g); add(i >= typed.length - 10 ? rec : old, g); });
+  const nr = Math.min(10, typed.length), no = typed.length - nr;
+  h += `<h2>Where you lose points</h2>`;
+  if (!typed.length) h += `<p class="note">No games analysed with 0.6.8 or later yet. Rescan your games to sort their moves by type.</p>`;
+  else {
+    const per = (t, k, n) => (n ? (t[k]?.lost ?? 0) / n : null);
+    h += typesTable(all, no >= 3 ? { head: `<th>Per game, last ${nr}</th><th>Per game, before</th>`, row: (k) => { const r = per(rec, k, nr), o = per(old, k, no); return `<td class="${r < o - 1 ? "won" : r > o + 1 ? "lost" : ""}">${fmt(r, 1)}</td><td>${fmt(o, 1)}</td>`; } } : { head: "<th>Per game</th>", row: (k) => `<td>${fmt(per(all, k, typed.length), 1)}</td>` });
+    h += `<p class="note">Over ${typed.length} game${typed.length === 1 ? "" : "s"} analysed with 0.6.8 or later. "Ending the turn" means you ended it when the advisor would still have done something.</p>`;
+    const ex = typed.flatMap((g) => (g.worst || []).map((m) => ({ ...m, file: g.file })));
+    const tops = TYPES.filter((k) => all[k]?.lost).sort((a, b) => all[b].lost - all[a].lost).slice(0, 3);
+    for (const k of tops) {
+      const xs = ex.filter((m) => m.type === k).sort((a, b) => b.loss - a.loss).slice(0, 3);
+      if (!xs.length) continue;
+      h += `<h3 style="font-size:13px;margin:14px 0 4px">${k}: your costliest</h3><table>${xs.map((m) => `<tr class="row" data-go="#/game/${encodeURIComponent(m.file)}/${m.pos}"><td>${fileDate(m.file)}</td><td>turn ${m.turn}</td><td class="lost">−${m.loss}</td><td>${esc(m.played)}</td><td class="mute">advisor: ${esc(m.best)}</td></tr>`).join("")}</table>`;
+    }
+  }
+  $("#app").innerHTML = h;
+  document.querySelectorAll("[data-go]").forEach((r) => (r.onclick = () => (location.hash = r.dataset.go)));
+  document.querySelectorAll("circle[data-file]").forEach((c) => (c.onclick = () => (location.hash = "#/game/" + encodeURIComponent(c.dataset.file))));
+}
+
 function winChart(a, w = 900, h = 180) {
   const P = a.positions, n = P.length, pad = 26, sx = (i) => pad + ((w - 2 * pad) * i) / Math.max(1, n - 1), sy = (v) => h - pad - ((h - 2 * pad) * v) / 100;
   let s = `<svg class="chart" id="wc" viewBox="0 0 ${w} ${h}">`;
@@ -232,13 +306,38 @@ function markLog() {
   box.querySelectorAll("li").forEach((l) => l.classList.toggle("cur", +l.dataset.pos === pos));
   if (cur && (cur.offsetTop < box.scrollTop || cur.offsetTop + cur.offsetHeight > box.scrollTop + box.clientHeight)) box.scrollTop = cur.offsetTop - box.clientHeight / 3;
 }
+const n1 = (x, one, many) => `${x} ${x === 1 ? one : many}`;
+function spotLine(s) {
+  return `${n1(s.pips, "dot", "dots")}${s.robbed ? " (robber on one)" : ""}: ${s.tiles.map(esc).join(", ") || "no tiles"}${s.new.length ? ` · new for you: ${s.new.join(", ")}` : ""}${s.port ? ` · ${s.port} port` : ""}`;
+}
+function whyHtml(w) {
+  if (!w) return "";
+  if (w.what === "robber") {
+    const line = (s) => `${esc(s.tile)}: blocks ${n1(s.them, "dot", "dots")} of theirs, ${s.you} of yours`;
+    const d = (w.best.them - w.best.you) - (w.you.them - w.you.you);
+    return `<div class="why"><div><span class="ring" style="border-color:#e53935"></span> ${line(w.you)}</div><div><span class="ring" style="border-color:#f9a825"></span> ${line(w.best)}</div>
+      <div>${d > 0 ? `The advisor's tile costs them <b class="more">${n1(d, "dot", "dots")}</b> more, net of your own.` : d < 0 ? `Yours blocks more dots; the advisor's choice is about who they hold or what they'll build next.` : `Both block the same; the difference is in what they're likely to need next.`}</div>
+      <div class="note">Dots: a number's rolls out of 36 (6 and 8 have 5). A city counts twice.</div></div>`;
+  }
+  const y = w.you, b = w.best, d = b.pips - y.pips, notes = [];
+  if (d) notes.push(`<b class="${d > 0 ? "more" : "less"}">${n1(Math.abs(d), "dot", "dots")} ${d > 0 ? "more" : "fewer"}</b> production`);
+  const add = b.new.filter((r) => !y.new.includes(r)), lose = y.new.filter((r) => !b.new.includes(r));
+  if (add.length) notes.push(`adds ${add.join(", ")} you don't produce yet`);
+  if (lose.length) notes.push(`but not ${lose.join(", ")}`);
+  if (b.port && b.port !== y.port) notes.push(`a ${b.port} port`);
+  return `<div class="why"><div><span class="ring" style="border-color:#e53935"></span> ${spotLine(y)}</div><div><span class="ring" style="border-color:#f9a825"></span> ${spotLine(b)}</div>
+    <div>${notes.length ? `The advisor's spot: ${notes.join(", ")}.` : "Same production and resources: the difference is in what comes later, such as room to expand, roads or blocking."}${d < 0 ? " It gives up dots for that." : ""}</div>
+    <div class="note">Dots: a number's rolls out of 36 (6 and 8 have 5).</div></div>`;
+}
 function compareHtml(j) {
   if (!j) return "";
+  const deep = j.how === "deep" ? `<div class="note">Rechecked with a deeper search (${current.deep || 1600} sims per move); the first pass said −${j.quick}.</div>` : "";
+  if (j.loss <= 0 && j.how === "deep") return `<div class="cmp ok">Your move: ${esc(j.played)}. The first pass said it cost ${j.quick} points; a deeper search rates it at least as good as the advisor's ${esc(j.best)}.</div>`;
   if (j.loss <= 0) return `<div class="cmp ok">Your move: ${esc(j.played)}, the advisor's choice too.</div>`;
   const plan = j.plan_after?.length ? `<div class="note">After your move, the advisor's plan: ${j.plan_after.map(esc).join(", then ")}</div>` : "";
   return `<div class="cmp"><div><span class="ring" style="border-color:#e53935"></span> <b>You:</b> ${esc(j.played)} · <b>${j.after}%</b></div>
     <div><span class="ring" style="border-color:#f9a825"></span> <b>Advisor:</b> ${esc(j.best)} · <b>${j.before}%</b></div>
-    <div>Cost: <b class="lost">${j.loss} points</b>${j.loss < 5 ? " (under 5 is mostly noise)" : ""}</div>${plan}</div>`;
+    <div>Cost: <b class="lost">${n1(j.loss, "point", "points")}</b>${j.loss < 5 ? " (under 5 is mostly noise)" : ""}${j.how === "deep" && j.loss >= 5 ? " · confirmed" : ""}</div>${deep}${plan}${whyHtml(j.why)}</div>`;
 }
 
 const RES = ["brick", "lumber", "wool", "grain", "ore"];
@@ -326,6 +425,7 @@ async function gamePage(name, start) {
   h += `<h2>Biggest swings</h2><table><tr><th>Turn</th><th>Change</th><th>After</th></tr>${a.swings.map((s) => `<tr><td>${jump(s.pos, s.turn)}</td><td class="${s.delta > 0 ? "won" : "lost"}">${sg(s.delta)}</td><td>${s.cause}</td></tr>`).join("")}</table>`;
   h += `<h2>Moves that cost win chance</h2>` + (a.costly.length ? `<table><tr><th>Turn</th><th>Cost</th><th>You played</th><th>Advisor's move</th></tr>${a.costly.map((m) => `<tr><td>${jump(m.pos ?? findTurn(m.turn), m.turn)}</td><td class="lost">−${m.loss}</td><td>${esc(m.played)}</td><td>${esc(m.best)}</td></tr>`).join("")}</table>` : `<p class="note">None of 5+ points.</p>`) + `<p class="note">${a.agreed ?? "?"} of ${a.moves_judged} judged moves were the advisor's or within 5 points of it. A move's cost is the advisor's value of its own move minus yours, from the same search.</p>`;
   if (op) h += `<h2>Opening: ${gradeHtml(op)} · ${op.lost} points lost</h2><table><tr><th>Placement</th><th>You played</th><th>Advisor's move</th><th>Cost</th></tr>${op.moves.map((m, k) => `<tr><td>${jump(m.pos, k + 1)}</td><td>${esc(m.played)}</td><td>${esc(m.best)}</td><td class="${m.loss >= 1 ? "lost" : "mute"}">${m.loss >= 1 ? "−" + m.loss : "0"}</td></tr>`).join("")}</table><p class="note">${GRADE_NOTE} Click a placement to see both on the board.</p>`;
+  if ((a.judged || []).some((m) => m.type)) h += `<h2>Where this game's points went</h2>` + typesTable(sumTypes([a.judged])) ;
   if (a.missed.length) h += `<h2>Sure wins not taken</h2><table>${a.missed.map((m) => `<tr><td>${jump(m.pos, "Turn " + m.turn)}</td><td>${esc(m.line)}</td></tr>`).join("")}</table>`;
   h += `<h2>Luck</h2>${luckTable(a.luck)}</div></div></div></div>`;
   $("#app").innerHTML = h;
@@ -355,15 +455,16 @@ document.addEventListener("keydown", (e) => {
 
 async function route() {
   const h = location.hash || "#/";
-  $("#nav-home").className = h === "#/" ? "on" : ""; $("#nav-missed").className = h === "#/missed" ? "on" : "";
+  $("#nav-home").className = h === "#/" ? "on" : ""; $("#nav-missed").className = h === "#/missed" ? "on" : ""; $("#nav-progress").className = h === "#/progress" ? "on" : "";
   await loadLib();
   const m = h.match(/^#\/game\/([^/]+)(?:\/(\d+))?/);
   if (m) { await gamePage(decodeURIComponent(m[1]), m[2] == null ? undefined : +m[2]); return; }
   current = null;
-  if (h === "#/missed") missedPage(); else overview();
+  listPage()();
 }
+const listPage = () => ({ "#/missed": missedPage, "#/progress": progressPage })[location.hash] || overview;
 window.addEventListener("hashchange", route);
-setInterval(async () => { if (current) return; const was = lib && lib.status.done; await loadLib(); if (lib.status.done !== was && !current) (location.hash === "#/missed" ? missedPage : overview)(); }, 3000);
+setInterval(async () => { if (current) return; const was = lib && lib.status.done; await loadLib(); if (lib.status.done !== was && !current) listPage()(); }, 3000);
 route();
 </script>
 </body>

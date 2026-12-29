@@ -26,7 +26,7 @@ from .review import LOSS_SHOWN, Review, _dice, _signature, played_action
 from .state import DEV, DEV_NAME, RES_NAME, TS_OVER, ColonistGame, D, _seq
 from .svg import render
 
-VERSION = 6
+VERSION = 7
 # Each analysis version: the advisor release, what changed, and whether older results are worth redoing for it
 # (a new net, or a change to the win chances or move costs; not just extra information).
 CHANGES = [
@@ -40,6 +40,8 @@ CHANGES = [
     {"version": 5, "advisor": "0.6.6", "rescan": False, "what": "The replay shows who rolled"},
     {"version": 6, "advisor": "0.6.7", "rescan": False,
      "what": "Turn log of every move; your move and the advisor's on the board; game score; opening grade"},
+    {"version": 7, "advisor": "0.6.8", "rescan": True,
+     "what": "Costly moves rechecked with a deeper search; move types; why the advisor's spot is better"},
 ]  # fmt: skip
 SIMS = 200
 LOW = 10  # win chance (%) below which a won game counts as a comeback
@@ -48,10 +50,80 @@ VP_WEIGHT = {"0": 1, "1": 2, "2": 1, "3": 2, "4": 2}  # settlements, cities, VP 
 PAGE = os.path.join(os.path.dirname(__file__), "analysis.html")
 SETUP = (D.P_SETUP_SETTLE, D.P_SETUP_ROAD)
 GRADES = ((2, "A"), (5, "B"), (10, "C"), (20, "D"))  # opening grade by win-chance points lost in setup; else E
+DEEP = 1600  # sims per move when rechecking a costly move
+RECHECK = 10  # the costliest moves of a game that get the deeper recheck
+PIP = {n: 6 - abs(7 - n) for n in range(2, 13)}  # dots on a number token: its rolls out of 36
+KINDS = {"bank_trade": "Bank trades", "build_settlement": "Building", "build_city": "Building",
+         "build_road": "Building", "buy_dev": "Dev cards", "play_knight": "Dev cards",
+         "play_road_building": "Dev cards", "play_year_of_plenty": "Dev cards", "play_monopoly": "Dev cards",
+         "move_robber": "Robber"}  # fmt: skip
 
 
 def grade(lost: int) -> str:
     return next((g for top, g in GRADES if lost <= top), "E")
+
+
+def move_type(phase: int, played: str, best: str) -> str:
+    """Which kind of decision a move was, for "where you lose points"."""
+    if phase in SETUP:
+        return "Setup"
+    if phase == D.P_ROBBER:
+        return "Robber"
+    if played == "end_turn":
+        return "Ending the turn"
+    return KINDS.get(best if played == "roll" else played, "Other")
+
+
+def spot(game: ColonistGame, corner: int) -> dict:
+    """A building spot in plain terms: dots of production, its tiles, what it adds to your resources, its port."""
+    b = game.board()
+    tiles = [i for i, ns in enumerate(b["hex_nodes"]) if corner in ns and b["resources"][i] is not None]
+    have = {b["resources"][i] for c, o in enumerate(b["buildings"]) if o == game.me
+            for i, ns in enumerate(b["hex_nodes"]) if c in ns and b["resources"][i] is not None}  # fmt: skip
+    port = next((p for p in b["ports"] if corner in p["nodes"]), None)
+    return {
+        "pips": sum(PIP[b["numbers"][i]] for i in tiles if i != b["robber"]),
+        "tiles": [f"{b['numbers'][i]} {RES_NAME[b['resources'][i]]}" for i in tiles],
+        "new": sorted({RES_NAME[b["resources"][i]] for i in tiles} - {RES_NAME[r] for r in have}),
+        "port": None if port is None else "3:1" if port["resource"] is None else f"2:1 {RES_NAME[port['resource']]}",
+        "robbed": b["robber"] in tiles,
+    }
+
+
+def robber_spot(game: ColonistGame, tile: int) -> dict:
+    """What the robber on ``tile`` blocks: dots of production of theirs and of yours (a city counts twice)."""
+    b = game.board()
+    n, r = b["numbers"][tile], b["resources"][tile]
+    blocked = {"them": 0, "you": 0}
+    for c in b["hex_nodes"][tile]:
+        if b["buildings"][c] is not None and n is not None:
+            blocked["you" if b["buildings"][c] == game.me else "them"] += PIP[n] * b["levels"][c]
+    return {"tile": "desert" if r is None else f"{n} {RES_NAME[r]}", **blocked}
+
+
+def why(game: ColonistGame, codec, rec: dict) -> dict | None:
+    """The plain facts behind two different placements or robber moves, for comparing them."""
+    acts = [codec.encode(rec[k]) for k in ("action", "best_action")]
+    kinds = {a["kind"] for a in acts}
+    try:
+        if kinds <= {"build_settlement", "build_city"}:
+            return {"what": "spot", "you": spot(game, acts[0]["args"][0]), "best": spot(game, acts[1]["args"][0])}
+        if kinds == {"move_robber"}:
+            return {"what": "robber", "you": robber_spot(game, acts[0]["args"][0]),
+                    "best": robber_spot(game, acts[1]["args"][0])}  # fmt: skip
+    except (KeyError, IndexError, StopIteration):
+        return None
+    return None
+
+
+def recheck(adv, moves: list[dict], stop=lambda: False) -> None:
+    """Search each of the costliest moves and the advisor's best again, deeper; their costs become those."""
+    worst = sorted((m for m in moves if m["loss"] >= LOSS_SHOWN and "_g" in m), key=lambda m: -m["loss"])
+    for rec in worst[:RECHECK]:
+        if stop():
+            raise InterruptedError
+        vb, va = adv.after_values(rec["_g"], [rec["best_action"], rec["action"]], DEEP)
+        rec.update(quick=rec["loss"], loss=vb - va, before=vb, after=va, how="deep")
 
 
 def read_game(path: str) -> list[dict]:
@@ -137,6 +209,7 @@ def analyse_game(path: str, adv, stop=lambda: False) -> dict:
         review.update(snap, out, last)
         if len(review.moves) > judged and pend is not None:
             _compare(adv, review.moves[-1], *pend[1:], out)
+            review.moves[-1]["_g"] = pend[0]["g"]
         if review._pending is not None and (pend is None or review._pending is not pend[0]):
             pend = (review._pending, len(positions), snap, out.get("line"))
         last_luck = luck.update(snap, out)
@@ -179,9 +252,10 @@ def analyse_game(path: str, adv, stop=lambda: False) -> dict:
         cause = "dice" if b["dice"] and a["dice"] != b["dice"] else ("your move" if a["mine"] else "their move")
         swings.append({"pos": i, "turn": b["turn"], "delta": b["win"] - a["win"], "cause": cause})
     swings = sorted(swings, key=lambda s: -abs(s["delta"]))[:10]
+    recheck(adv, review.moves, stop)
     costly = [mv for mv in review.moves if mv["loss"] >= LOSS_SHOWN]
     keep = {id(m) for m in sorted(costly, key=lambda m: -m["loss"])[:15]}
-    judged = [{k: v for k, v in mv.items() if k not in ("action", "best_action") and (k != "svg" or id(mv) in keep
+    judged = [{k: v for k, v in mv.items() if k not in ("action", "best_action", "_g") and (k != "svg" or id(mv) in keep
                                                                                       or mv["phase"] in SETUP)}
               for mv in review.moves]  # fmt: skip
     opening = [mv for mv in judged if mv["phase"] in SETUP]
@@ -193,6 +267,7 @@ def analyse_game(path: str, adv, stop=lambda: False) -> dict:
         "moves_judged": len(review.moves), "judged": judged,
         "decisions": sum(max(0, mv["loss"]) for mv in review.moves),
         "opening": {"moves": opening, "lost": lost, "grade": grade(lost)} if opening else None,
+        "deep": DEEP,
         "agreed": sum(m["loss"] < LOSS_SHOWN for m in review.moves),
         "luck": last_luck, "shown": shown,
         "low": None if low is None else {"pos": low, "turn": positions[low]["turn"], "win": positions[low]["win"]},
@@ -205,9 +280,12 @@ def _compare(adv, rec: dict, i: int, snap: ColonistGame, line: list | None, nxt:
     rec["pos"] = i
     if nxt.get("my_turn") and nxt.get("moves"):
         rec["plan_after"] = [nxt["moves"][0]["text"]] + [x.get("text", "") for x in nxt.get("line") or []][1:]
+    codec = D.ActionCodec(snap.bmap)
+    rec["type"] = move_type(rec["phase"], *(codec.encode(rec[k])["kind"] for k in ("action", "best_action")))
+    if rec["action"] != rec["best_action"] and (w := why(snap, codec, rec)) is not None:
+        rec["why"] = w
     if rec["loss"] <= 0 and rec["phase"] not in SETUP:
         return
-    codec = D.ActionCodec(snap.bmap)
     best, mine = (adv.describe(snap, codec.encode(rec[k]), rec[k]) for k in ("best_action", "action"))
     try:
         rec["svg"] = render(snap, [best], line, played=None if rec["loss"] == 0 else mine)
@@ -229,8 +307,25 @@ def summary(a: dict) -> dict:
         "spark": [p["win"] for p in a["positions"][::step]], "points": pts,
         "luck": (a.get("luck") or {}).get("dice_win"), "costly": len(a.get("costly") or []),
         "decisions": a.get("decisions"), "opening": {k: a["opening"][k] for k in ("lost", "grade")} if a.get("opening")
-        else None,
+        else None, "judged": len(a.get("judged") or []), "types": types(a),
+        "worst": [{k: m.get(k) for k in ("pos", "turn", "loss", "played", "best", "type")}
+                  for m in sorted(a.get("judged") or [], key=lambda m: -m["loss"])
+                  if m.get("type") and m["loss"] >= LOSS_SHOWN][:6],
     }  # fmt: skip
+
+
+def types(a: dict) -> dict | None:
+    """Points lost, moves and costly moves by move type (None for analyses from before move types)."""
+    js = a.get("judged") or []
+    if not any("type" in m for m in js):
+        return None
+    out: dict[str, dict] = {}
+    for m in js:
+        t = out.setdefault(m.get("type") or "Other", {"moves": 0, "lost": 0, "costly": 0})
+        t["moves"] += 1
+        t["lost"] += max(0, m["loss"])
+        t["costly"] += m["loss"] >= LOSS_SHOWN
+    return out
 
 
 def calibration(games: list[dict]) -> list[dict]:
