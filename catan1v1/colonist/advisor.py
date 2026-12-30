@@ -19,7 +19,6 @@ DEFAULT_MODEL = os.path.join(os.path.dirname(__file__), "..", "..", "models", "n
 OBS_VERSION = 2
 # root values over their true range, not min-max over the moves tried (qatanmatch: 1,024 sims 57.2% vs 256 sims
 # without it, 200 pairs; 51.2% without it at both)
-Q_SPAN = dict(q_span=2.0, c_scale=0.3)
 DEFAULT_SIMS = int(os.environ.get("CATAN_ADVISOR_SIMS", "200"))
 # (lowest top-move confidence, share of the sims) as in rl.jvsearch.ADAPT: +3.6 points at equal average sims
 ADAPT = ((0.0, 2.0), (0.5, 1.0), (0.99, 0.25), (0.999, 0.125))
@@ -227,12 +226,12 @@ class Advisor:
             if self._ev is None:
                 self._ev = evaluator(self.net)
             self._pool = S.SearchPool(
-                1, S.SearchConfig(sims=self.sims, threads=1, gumbel_scale=0.0, obs_version=OBS_VERSION, **Q_SPAN)
+                1, S.SearchConfig(sims=self.sims, threads=1, gumbel_scale=0.0, obs_version=OBS_VERSION)
             )
         pool = self._pool
         sims = sims or self.sims
         if pool.config.sims != sims:
-            pool.configure(S.SearchConfig(sims=sims, threads=1, gumbel_scale=0.0, obs_version=OBS_VERSION, **Q_SPAN))
+            pool.configure(S.SearchConfig(sims=sims, threads=1, gumbel_scale=0.0, obs_version=OBS_VERSION))
         pool.set_vp_belief(0, vp_belief)
         pool.set_root(0, g, player)
         self.status = {"done": 0, "of": sims, "stage": "move"}
