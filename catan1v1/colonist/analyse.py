@@ -375,6 +375,12 @@ def worth(a: dict, net: str = "") -> list[dict]:
     return out + [NET_CHANGE] if net and a.get("net") and a["net"] != net else out
 
 
+def net_cards(luck: dict | None) -> float | None:
+    """Card luck: cards your tiles over-produced against expected minus theirs (robber-blocked cards count as paid)."""
+    you, them = ((luck or {}).get(k, {}).get("card_luck") for k in ("you", "them"))
+    return None if you is None or them is None else round(you - them, 1)
+
+
 def summary(a: dict) -> dict:
     """What the game list needs (not the positions)."""
     pts = [p["win"] for p in a["positions"] if p["mine"]]
@@ -382,7 +388,7 @@ def summary(a: dict) -> dict:
     return {k: a[k] for k in ("file", "result", "turns", "low", "missed")} | {
         "spark": [p["win"] for p in a["positions"][::step]], "points": pts,
         "luck": (a.get("luck") or {}).get("dice_win"), "costly": len(a.get("costly") or []),
-        "cards": ((a.get("luck") or {}).get("you") or {}).get("card_luck"),
+        "cards": net_cards(a.get("luck")),
         "decisions": a.get("decisions"), "opening": {k: a["opening"][k] for k in ("lost", "grade")} if a.get("opening")
         else None, "judged": len(a.get("judged") or []), "types": types(a), "bands": bands(a), "phases": phases(a),
         "worst": [{k: m.get(k) for k in ("pos", "turn", "loss", "played", "best", "type")}

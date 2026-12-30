@@ -59,7 +59,7 @@
   .rv.fit .ctl { margin:2px 0; } .rv.fit .legend { margin:0; } .mcard .bd { white-space:nowrap; } .rv.fit .mcard { overflow-x:hidden; }
   main:has(.rv.fit) { max-width:min(1720px, 100%); } .rv.fit { grid-template-columns:clamp(260px, 18vw, 340px) minmax(0, 1fr) clamp(330px, 22vw, 420px); }
   .rv.fit #posinfo { flex:1 1 auto; overflow:auto; min-height:0; } .rv.fit #hands { flex:0 0 auto; }
-  .rv.fit .wcard { margin:6px 0 0; } .rv.fit .wcard svg.chart { width:100%; height:auto; max-height:120px; }
+  .rv.fit .wcard { margin:6px 0 0; } .rv.fit .wcard svg.chart { width:100%; height:auto; }
   .drill svg { max-height:calc(100vh - 200px); width:100%; } .drill .spot { fill:#fff; fill-opacity:.7; stroke:#555; stroke-width:.8; cursor:pointer; r:3.5; } .drill .spot:hover { fill:var(--lime); fill-opacity:1; r:5.5; stroke-width:1.2; }
   .drill .spot.chosen { fill:#e53935; fill-opacity:1; r:5.5; } .filters .sep { display:inline-block; width:1px; height:20px; background:var(--line); margin:0 8px; vertical-align:middle; }
   table.mini { border:0; font-size:12.5px; } table.mini td { border:0; padding:2px 8px 2px 0; } table.mini td.num { text-align:right; font-variant-numeric:tabular-nums; }
@@ -246,7 +246,7 @@ function overview() {
   h += `</div><br>`;
   const queue = lib.games.filter((g) => g.pending && !g.error).map((g) => g.file).sort(), now = lib.status.current;
   const qpos = (f) => (f === now ? 0 : queue.filter((x) => x !== now).indexOf(f) + 1);
-  h += `<div class="tw"><table><tr><th class="sort" data-k="file">Date</th><th>Result</th><th class="sort" data-k="opp">Opponent</th><th class="sort" data-k="turns">Turns</th><th class="sort" data-k="low">Lowest win chance</th><th>Win chance over the game</th><th class="sort" data-k="cards" title="Cards your tiles paid, robber's share included, minus their expected">Card luck</th><th class="sort" data-k="luck">Dice luck</th><th class="sort" data-k="decisions" title="Win-chance points your moves cost, against the advisor's, over the game">Your moves</th><th class="sort" data-k="opening">Opening</th><th>Flags</th><th></th></tr>`;
+  h += `<div class="tw"><table><tr><th class="sort" data-k="file">Date</th><th>Result</th><th class="sort" data-k="opp">Opponent</th><th class="sort" data-k="turns">Turns</th><th class="sort" data-k="low">Lowest win chance</th><th>Win chance over the game</th><th class="sort" data-k="cards" title="Cards your tiles over-produced against expected, minus theirs (robber-blocked cards count as paid)">Card luck</th><th class="sort" data-k="luck">Dice luck</th><th class="sort" data-k="decisions" title="Win-chance points your moves cost, against the advisor's, over the game">Your moves</th><th class="sort" data-k="opening">Opening</th><th>Flags</th><th></th></tr>`;
   for (const g of shown) {
     if (g.pending) { h += `<tr><td>${fileDate(g.file)}</td><td colspan="11" class="mute">${g.error ? "Couldn't analyse: " + esc(g.error) : qpos(g.file) === 0 ? "Analysing now…" : `In the queue, ${qpos(g.file) === 1 ? "next" : "number " + qpos(g.file)} · ready in about ${4 * (qpos(g.file) + 1)} min`}</td></tr>`; continue; }
     const stale = g.queued ? `<span class="flag queued">rescan queued</span>` : g.worth?.length ? `<span class="flag stale" title="${esc(worthText(byVer(g.worth)))}">older analysis</span>` : "";
@@ -332,7 +332,7 @@ function focusHtml(done) {
 function verdict(cost, dice, result, cards) {
   if (cost == null) return "";
   const c = Math.round(cost), d = dice == null ? null : Math.round(dice);
-  const cd = cards == null || Math.abs(cards) < 1 ? "" : ` Your tiles paid ${Math.abs(cards).toFixed(1)} cards ${cards < 0 ? "fewer" : "more"} than expected.`;
+  const cd = cards == null || Math.abs(cards) < 1 ? "" : ` Against expected, your tiles paid ${Math.abs(cards).toFixed(1)} cards ${cards < 0 ? "fewer" : "more"} than theirs.`;
   const x = (a, b) => (b < 5 ? "far more than" : `about ${(a / b).toFixed(1)}× what`);
   if (d != null && d <= -10 && -d > c) return `Mostly the dice: the rolls cost you ${x(-d, c)} your moves did.${cd}`;
   if (d != null && d >= 10 && d > c && result === 1) return `The dice helped: the rolls gave you ${x(d, c)} your moves cost.${cd}`;
@@ -500,7 +500,7 @@ function progressPage() {
   h += few ? `<div class="card empty">Trend charts appear once 2 or more finished games are analysed.</div>` : `<div class="charts">${trendChart("Points your moves cost per game", gs.map((g) => g.decisions ?? null), files, { min: 0, color: "#c62828", better: "lower is better" })}
     ${trendChart("Opening: points lost in setup", gs.map((g) => g.opening?.lost ?? null), files, { min: 0, color: "#ef6c00", better: "lower is better" })}
     ${trendChart("Win rate (%)", gs.map((g) => 100 * g.result), files, { min: 0, max: 100, color: "#2e7d32", better: "higher is better" })}
-    ${trendChart("Card luck per game: cards your tiles paid minus expected", gs.map((g) => g.cards ?? null), files, { color: "#777", zero: true, better: "above 0 = lucky · luck, not skill" })}
+    ${trendChart("Card luck per game: your over-production minus theirs", gs.map((g) => g.cards ?? null), files, { color: "#777", zero: true, better: "above 0 = lucky · luck, not skill" })}
     ${trendChart("Dice luck per game (win-chance points)", gs.map((g) => g.luck ?? null), files, { color: "#777", zero: true, better: "above 0 = lucky · luck, not skill" })}</div>`;
   h += `<p class="note">Dots are single games, lines the average of the last 10. Points your moves cost depend on game length and on the costliest few moves, so watch the line, not single games. Compare card and dice luck to see whether a run of wins or losses was the dice.</p>`;
   h += `<details style="margin-top:20px"><summary class="note">Advisor check: are its win chances right?</summary><div class="grid" style="grid-template-columns:380px 1fr;margin-top:8px"><div>${calChart(lib.calibration)}</div><div><table><tr><th>Advisor said</th><th>Positions</th><th>Games</th><th>You won</th></tr>` +
@@ -532,8 +532,8 @@ function winChart(a, w = 1150, h = 170) {
 
 function luckTable(l) {
   if (!l) return "";
-  const rows = [...(l.you.card_luck == null ? [["Cards: got / average", (s) => `${s.got} / ${s.expected}`]] : [["Card luck: got + blocked − expected", (s) => `<b>${sg(s.card_luck) || "0"}</b>`], ["Cards: got / expected", (s) => `${s.got} / ${s.tile_expected}`]]), ["Rolls (7s)", (s) => `${s.rolls} (${s.sevens})`], ["Dice luck, win pts", (s) => sg(s.win)],
-    ["Blocked by robber (counted in card luck)", (s) => s.blocked], ["Discarded", (s) => s.discard_own7 + s.discard_their7], ["Cards stolen from", (s) => s.stolen]];
+  const rows = [...(l.you.card_luck == null ? [["Cards: got / average", (s) => `${s.got} / ${s.expected}`]] : [["Over expected: got + blocked − expected", (s) => `<b>${sg(s.card_luck) || "0"}</b>`], ["Cards: got / expected", (s) => `${s.got} / ${s.tile_expected}`]]), ["Rolls (7s)", (s) => `${s.rolls} (${s.sevens})`], ["Dice luck, win pts", (s) => sg(s.win)],
+    ["Blocked by robber (counted as paid)", (s) => s.blocked], ["Discarded", (s) => s.discard_own7 + s.discard_their7], ["Cards stolen from", (s) => s.stolen]];
   return `<table><tr><th></th><th>You</th><th>Them</th></tr>` + rows.map(([k, f]) => `<tr><td>${k}</td><td>${f(l.you)}</td><td>${f(l.them)}</td></tr>`).join("") + `</table>` + tileTable(l);
 }
 
@@ -704,12 +704,19 @@ const SKEL = `<div class="skel" style="height:22px;width:420px;margin:8px 0 14px
   <div class="rv"><div class="card skel" style="height:520px"></div><div class="card skel" style="height:520px"></div><div class="card skel" style="height:300px"></div></div>`;
 // Cards each side's tiles paid: expected at the balanced-dice odds, got, blocked by the robber, and luck
 // (got + blocked − expected: a blocked card counts as paid, since the robber isn't luck).
+const netCards = (L) => (L?.you?.card_luck == null || L?.them?.card_luck == null ? null : Math.round(10 * (L.you.card_luck - L.them.card_luck)) / 10);
+const NET_NOTE = "Card luck: the cards your tiles over-produced against expected, minus theirs. Robber-blocked cards count as paid.";
 function cardTable(L) {
   const r1 = (x) => (x == null ? "–" : (Math.round(10 * x) / 10).toString()), row = (who, s) => {
     const exp = s.tile_expected ?? s.expected, luck = s.card_luck ?? s.cards_luck;
     return `<tr><td>${who}</td><td class="num">${r1(exp)}</td><td class="num">${r1(s.got)}</td><td class="num">${r1(s.blocked)}</td><td class="num ${luck >= 1 ? "won" : luck <= -1 ? "lost" : ""}">${luck == null ? "–" : sg(luck) || "0"}</td></tr>`;
   };
-  return `<table class="mini ctab"><tr><th></th><th class="num" title="Cards their tiles' numbers would pay at Colonist's balanced-dice odds">Expected</th><th class="num" title="Cards actually received from rolls">Got</th><th class="num" title="Cards the robber stopped them getting">Blocked</th><th class="num" title="Got + blocked − expected: a blocked card counts as paid">Card luck</th></tr>${row("You", L.you)}${row("Them", L.them)}</table>`;
+  return `<table class="mini ctab"><tr><th></th><th class="num" title="Cards their tiles' numbers would pay at Colonist's balanced-dice odds">Expected</th><th class="num" title="Cards actually received from rolls">Got</th><th class="num" title="Cards the robber stopped them getting">Blocked</th><th class="num" title="Got + blocked − expected: a blocked card counts as paid">Over expected</th></tr>${row("You", L.you)}${row("Them", L.them)}</table>`;
+}
+// The middle column's inner width, so the win-chance graph is drawn at 1:1 and fills it (mirrors .rv.fit's columns).
+function chartWidth() {
+  const W = document.documentElement.clientWidth, vw = W / 100, clamp = (lo, x, hi) => Math.min(hi, Math.max(lo, x));
+  return Math.max(360, Math.round(Math.min(1720, W) - 48 - clamp(260, 18 * vw, 340) - clamp(330, 22 * vw, 420) - 28 - 34));
 }
 function fitRv() {
   const r = document.querySelector(".rv.fit");
@@ -728,7 +735,7 @@ async function gamePage(name, start) {
   const a = current;
   a._judged = new Map((a.judged || a.costly || []).filter((m) => m.pos != null).map((m) => [m.pos, m]));
   pos = Math.min(Math.max(0, start ?? a.low?.pos ?? 0), a.positions.length - 1);
-  const ch = winChart(a, 480, 112); a._chart = ch;
+  const ch = winChart(a, chartWidth(), 112); a._chart = ch;
   const jump = (i, text) => `<span class="clickable" data-pos="${i}">${text}</span>`;
   const findTurn = (t) => Math.max(0, a.positions.findIndex((p) => p.turn >= t));
   let h = `<div id="gv" class="gv"><div class="ctl"><a href="#/">← All games</a><span style="flex:1"></span>${a.queued || a.worth?.length ? "" : `<button class="rescan" id="rescanOne" title="Analyse this game again with the current version">Rescan</button>`}<button id="full" title="F">Full screen</button></div>`;
@@ -745,12 +752,12 @@ async function gamePage(name, start) {
   if (turnPt && turnPt.delta <= -15) pts.push(`<b>Turning point:</b> ${jump(turnPt.pos, `turn ${swTurn(turnPt)}`)}, ${what(turnPt)} (${turnPt.delta} points).`);
   if (a.missed.length) pts.push(`<b>Sure win missed:</b> ${a.missed.map((m) => jump(m.pos, `turn ${m.turn}`)).join(", ")}.`);
   if (op && op.lost >= 5) pts.push(`<b>Opening:</b> ${gradeHtml(op)} lost ${op.lost} points in setup. See the Opening tab.`);
-  h += `<div class="card take"><div><div class="head">${verdict(a.decisions, L?.dice_win, a.result, L?.you.card_luck) || "No judged moves in this analysis."}</div>${pts.length ? `<ul>${pts.map((x) => `<li>${x}</li>`).join("")}</ul>` : ""}
+  h += `<div class="card take"><div><div class="head">${verdict(a.decisions, L?.dice_win, a.result, netCards(L)) || "No judged moves in this analysis."}</div>${pts.length ? `<ul>${pts.map((x) => `<li>${x}</li>`).join("")}</ul>` : ""}
     <div class="bands">${["blunder", "mistake", "inaccuracy", "best"].map((b) => `<span>${badge(b === "best" ? 0 : b === "inaccuracy" ? 2 : b === "mistake" ? 5 : 10, true)} ${cnt[b]}</span>`).join("")}<span title="${BAND_NOTE}">· ${J.length} of your moves judged</span></div></div>
     <div class="facts"><span title="Win-chance points your moves cost against the advisor's, added up over the game">Your moves cost</span><b class="${a.decisions >= 5 ? "lost" : ""}">${a.decisions == null ? "–" : neg(a.decisions)}</b>
     <span title="Win-chance points the dice gave you minus what they gave them, added up over every roll (so it can pass 100)">Dice luck</span><b class="${tone(L?.dice_win, 5) === "good" ? "won" : tone(L?.dice_win, 5) === "bad" ? "lost" : ""}">${L ? sg(L.dice_win) : "–"}${L && L.you.rolls + L.them.rolls ? `<span class="note" style="font-weight:400"> · ${sg(Math.round((10 * L.dice_win) / (L.you.rolls + L.them.rolls)) / 10)} a roll</span>` : ""}</b>
     <span title="${GRADE_NOTE}">Opening</span><b>${op ? gradeHtml(op) : "–"}</b>
-    <span title="Cards your tiles' numbers paid (robber-blocked cards count as paid) minus expected">Card luck</span><b class="${L?.you.card_luck >= 1 ? "won" : L?.you.card_luck <= -1 ? "lost" : ""}">${L?.you.card_luck == null ? "–" : sg(L.you.card_luck) || "0"}</b></div>${L ? `<div class="cwrap">${cardTable(L)}</div>` : ""}</div>`;
+    <span title="${NET_NOTE}">Card luck</span><b class="${netCards(L) >= 1 ? "won" : netCards(L) <= -1 ? "lost" : ""}">${netCards(L) == null ? "–" : sg(netCards(L)) || "0"}</b></div>${L ? `<div class="cwrap">${cardTable(L)}</div>` : ""}</div>`;
   const mist = J.filter((m) => m.loss >= 2).sort((x, y) => y.loss - x.loss);
   const mCard = `<div class="card mcard"><div class="mh" title="${BAND_NOTE} A move's cost is the advisor's value of its own move minus yours, from the same search.">Mistakes (${mist.length}) <span class="note" style="font-weight:400">· hover for the advisor's move</span></div>${mist.length ? `<table class="mini">${mist.map((m) => `<tr class="row" data-pos="${m.pos}" title="The advisor played ${esc(m.best)}"><td class="num">${m.turn}</td><td>${badge(m.loss, true)}</td><td class="num lost">−${m.loss}</td><td>${esc(m.played)}</td></tr>`).join("")}</table>` : `<p class="note">Every judged move was within 2 points of the advisor's.</p>`}</div>`;
   h += `<div class="rv fit"><div class="col"><div class="card" id="tlog">${turnLog(a)}</div>${mCard}</div>
@@ -762,7 +769,7 @@ async function gamePage(name, start) {
     (a.missed.length ? `<h3>Sure wins not taken</h3><table>${a.missed.map((m) => `<tr class="row" data-pos="${m.pos}"><td>Turn ${m.turn}</td><td>${esc(m.line)}</td></tr>`).join("")}</table>` : "");
   const sp = (x) => (x ? `<div class="note">${spotLine(x)}</div>` : "");
   const tOpen = op ? `<p>${gradeHtml(op)} · ${op.lost >= 0.5 ? op.lost : 0} points lost over your setup.</p><table><tr><th>#</th><th>You played</th><th>Advisor's move</th><th class="num">Cost</th></tr>${op.moves.map((m, k) => `<tr class="row" data-pos="${m.pos}"><td>${k + 1}</td><td>${esc(m.played)}${sp(m.spot)}</td><td>${m.played === m.best ? '<span class="mute">same</span>' : esc(m.best) + sp(m.best_spot)}</td><td class="num ${m.loss >= 1 ? "lost" : "mute"}">${m.loss >= 1 ? "−" + m.loss : "0"}</td></tr>`).join("")}</table><p class="note">${GRADE_NOTE} Dots: a number's rolls out of 36 (6 and 8 have 5).${op.moves.some((m) => m.spot) ? "" : " Rescan this game to add each spot's dots, resources and port."}</p>` : `<p class="note">No setup in this analysis.</p>`;
-  const tLuck = L ? `<div class="two"><div><p>Over the game your moves cost <b class="lost">${neg(a.decisions)}</b> win-chance points, and the dice ${L.dice_win < 0 ? "cost" : "gave"} you <b>${Math.abs(L.dice_win).toFixed(1)}</b> more than them. Your tiles paid <b>${sg(L.you.card_luck) || "0"}</b> cards against expected, counting cards the robber blocked as paid (them ${sg(L.them.card_luck) || "0"}).</p><p class="note">Both point figures add up every move's or roll's change in win chance over the whole game, so they can pass 100: compare them with each other, not with 100. When the dice figure is the bigger one, the dice decided the game more than your moves did.</p></div><div>${luckTable(L)}</div></div>` : `<p class="note">No luck report.</p>`;
+  const tLuck = L ? `<div class="two"><div><p>Over the game your moves cost <b class="lost">${neg(a.decisions)}</b> win-chance points, and the dice ${L.dice_win < 0 ? "cost" : "gave"} you <b>${Math.abs(L.dice_win).toFixed(1)}</b> more than them. Your tiles paid <b>${sg(L.you.card_luck) || "0"}</b> cards against expected, counting cards the robber blocked as paid. Theirs paid ${sg(L.them.card_luck) || "0"}, so your card luck is <b>${sg(netCards(L)) || "0"}</b>.</p><p class="note">Both point figures add up every move's or roll's change in win chance over the whole game, so they can pass 100: compare them with each other, not with 100. When the dice figure is the bigger one, the dice decided the game more than your moves did.</p></div><div>${luckTable(L)}</div></div>` : `<p class="note">No luck report.</p>`;
   const ph = { Setup: [0, 0], Early: [0, 0], Mid: [0, 0], Late: [0, 0] };
   J.forEach((m) => { const k = m.type === "Setup" ? "Setup" : ["Early", "Mid", "Late"][Math.min(2, Math.floor((3 * m.turn) / Math.max(1, a.turns)))]; ph[k][0]++; ph[k][1] += Math.max(0, m.loss); });
   const fin = a.positions[a.positions.length - 1]?.hands, kn = (who) => fin?.[who]?.played?.knight ?? 0, hi = Math.max(...a.positions.filter((p) => p.mine).map((p) => p.win), 0);
