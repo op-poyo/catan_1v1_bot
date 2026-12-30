@@ -164,11 +164,28 @@ def winner(game: ColonistGame) -> int | None:
         if t.get("type") == LOG_WINNER and t.get("playerColor") is not None:
             return int(t["playerColor"])
 
-    def vp(c: int) -> int:
-        s = gs["playerStates"][str(c)].get("victoryPointsState") or {}
-        return sum(VP_WEIGHT.get(k, 0) * int(v) for k, v in s.items())
+    return max(game.order, key=lambda c: vp(gs, c))
 
-    return max(game.order, key=vp)
+
+def vp(gs: dict, c: int) -> int:
+    s = (gs.get("playerStates") or {}).get(str(c), {}).get("victoryPointsState") or {}
+    return sum(VP_WEIGHT.get(k, 0) * int(v) for k, v in s.items())
+
+
+def meta(path: str) -> dict:
+    """The opponent's name and both sides' points at the end of a saved game ({} if the file has no game)."""
+    game, users = ColonistGame(), {}
+    for m in read_game(path):
+        p = (m.get("data") or {}).get("payload") if isinstance(m, dict) else None
+        if isinstance(p, dict) and "playerUserStates" in p:
+            users = {u.get("selectedColor"): u.get("username") or "" for u in p["playerUserStates"] or []}
+        game.feed(m)
+    if game.gs is None or game.me is None or len(game.order) != 2:
+        return {}
+    pts = {c: vp(game.gs, c) for c in (game.me, game.opp)}
+    if (w := winner(game)) in pts:  # the winner's hidden VP cards aren't in the final state
+        pts[w] = max(pts[w], game.rules()["victory_points"])
+    return {"opp": users.get(game.opp, ""), "vp": [pts[game.me], pts[game.opp]]}
 
 
 def _turn(game: ColonistGame) -> int:
@@ -201,7 +218,20 @@ def hands(game: ColonistGame, opp: dict | None) -> dict | None:
     return side
 
 
-def analyse_game(path: str, adv, stop=lambda: False) -> dict:
+def preview(path: str) -> dict:
+    """What a saved game shows before its analysis is done: its length and final board ({} if it has none)."""
+    game = ColonistGame()
+    for m in read_game(path):
+        game.feed(m)
+    if game.gs is None or game.me is None or not game.gs.get("mapState"):
+        return {}
+    try:
+        return {"turns": _turn(game), "svg": render(game, None), "over": winner(game) is not None}
+    except Exception:  # noqa: BLE001  (a board that can't be drawn: the page shows the rest)
+        return {"turns": _turn(game)}
+
+
+def analyse_game(path: str, adv, stop=lambda: False, progress=None) -> dict:
     """Replay one saved game through ``adv`` (an ``Advisor``); the per-position record the page shows."""
     review = Review(adv.move_text, lambda g, acts: adv.after_values(g, acts, adv.sims))
     game, luck = ColonistGame(), Luck()
@@ -210,9 +240,12 @@ def analyse_game(path: str, adv, stop=lambda: False) -> dict:
     sig, last_luck = None, None
     pend = None  # the position whose move the review is waiting to judge: (review's record, index, snapshot, plan)
     prev = None  # the last position's (advisor search record, snapshot), to name the move made from it
-    for m in read_game(path):
+    msgs = read_game(path)
+    for k, m in enumerate(msgs):
         if stop():
             raise InterruptedError
+        if progress and k % 25 == 0:
+            progress(k / len(msgs))
         if "advice" in m:
             a = m["advice"]
             if a.get("my_turn") and a.get("win") is not None:
@@ -355,6 +388,9 @@ def summary(a: dict) -> dict:
         "worst": [{k: m.get(k) for k in ("pos", "turn", "loss", "played", "best", "type")}
                   for m in sorted(a.get("judged") or [], key=lambda m: -m["loss"])
                   if m.get("type") and m["loss"] >= LOSS_SHOWN][:6],
+        "setup": [{k: m.get(k) for k in ("pos", "turn", "loss", "played", "best")}
+                  for m in (a.get("opening") or {}).get("moves") or []
+                  if m.get("phase") == SETUP[0] and m.get("pos") is not None],
     }  # fmt: skip
 
 
@@ -413,6 +449,7 @@ class Library:
     def __init__(self, folder: str, model: str, sims: int = SIMS, advisor=None, busy=lambda: False):
         self.folder, self.model, self.sims, self.busy = folder, model, sims, busy
         self.net = net_id(model)
+        self._meta: dict[str, tuple[int, dict]] = {}
         self.cache = os.path.join(folder, ".analysis")
         self._adv = advisor
         self._lock = threading.Lock()
@@ -439,6 +476,17 @@ class Library:
             return None
         return a if a.get("size") == os.path.getsize(src) else None
 
+    def meta(self, name: str) -> dict:
+        """``meta`` of a saved game, kept until its file changes."""
+        src = os.path.join(self.folder, name)
+        size = os.path.getsize(src) if os.path.exists(src) else -1
+        if self._meta.get(name, (None,))[0] != size:
+            try:
+                self._meta[name] = (size, meta(src))
+            except Exception:  # noqa: BLE001  (a file that can't be read just has no name or points)
+                self._meta[name] = (size, {})
+        return self._meta[name][1]
+
     def games(self) -> dict:
         rows, waiting = [], []
         for name in self.files():
@@ -448,7 +496,11 @@ class Library:
                 rows.append({"file": name, "pending": True, "error": self.status["errors"].get(name)})
             else:
                 w = [c["version"] for c in worth(a, self.net)]
-                rows.append(summary(a) | {"version": a.get("version"), "worth": w, "queued": name in self.queued})
+                rows.append(
+                    summary(a)
+                    | self.meta(name)
+                    | {"version": a.get("version"), "worth": w, "queued": name in self.queued}
+                )
         done = [r for r in rows if not r.get("pending")]
         return {"folder": os.path.abspath(self.folder), "games": rows, "calibration": calibration(done),
                 "status": dict(self.status), "waiting": len(waiting), "low": LOW, "sims": self.sims,
@@ -509,11 +561,11 @@ class Library:
                 self.status["total"] = max(self.status["total"], self.status["done"] + len(todo) + 1)
                 if self._stop.is_set():
                     break
-                self.status["current"] = name
+                self.status.update(current=name, frac=0.0)
                 src = os.path.join(self.folder, name)
                 try:
                     size = os.path.getsize(src)
-                    a = analyse_game(src, self._advisor(), self._halt)
+                    a = analyse_game(src, self._advisor(), self._halt, lambda x: self.status.update(frac=round(x, 3)))
                     a["net"] = self.net
                     a.update(size=size, sims=self.sims, made=time.strftime("%Y-%m-%d %H:%M"))
                     os.makedirs(self.cache, exist_ok=True)
@@ -554,7 +606,46 @@ def attach(app, lib: Library) -> None:
         a = lib.load(name)
         if a is None:
             raise HTTPException(404, "not analysed yet")
-        return a | {"worth": worth(a, lib.net), "queued": name in lib.queued}
+        return a | lib.meta(name) | {"worth": worth(a, lib.net), "queued": name in lib.queued}
+
+    from .drill import Drills
+
+    def _drill_advisor():
+        from .advisor import Advisor
+
+        return Advisor(lib.model, sims=lib.sims)
+
+    drills = Drills(_drill_advisor)
+
+    @app.post("/analysis/drill/new")
+    def drill_new(first: bool | None = Body(None, embed=True)):
+        """A fresh board for opening practice, at your first settlement."""
+        return drills.new(first)
+
+    @app.post("/analysis/drill/{key}/pick")
+    def drill_pick(key: str, corner: int = Body(..., embed=True)):
+        """Rate your settlement on a drill board, then play on to your next one."""
+        try:
+            return drills.pick(key, corner)
+        except KeyError:
+            raise HTTPException(404, "that board has expired: deal a new one") from None
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from None
+
+    @app.get("/analysis/preview/{name}")
+    def preview_(name: str, board: bool = True):
+        """A game still waiting for its analysis: who and what it was, and how far the analysis has got."""
+        if name not in lib.files():
+            raise HTTPException(404, "no such game")
+        st, todo = lib.status, lib.todo()
+        now = st.get("current") == name
+        rest = [n for n in todo if n != st.get("current")]
+        out = lib.meta(name) | {
+            "file": name, "error": st["errors"].get(name), "now": now, "frac": st.get("frac", 0) if now else 0,
+            "queue": rest.index(name) + 1 if name in rest else None, "paused": bool(st.get("paused")),
+            "ready": name not in todo and lib.load(name) is not None,
+        }  # fmt: skip
+        return out | preview(os.path.join(lib.folder, name)) if board else out
 
     @app.get("/analysis/position/{name}/{i}")
     def position(name: str, i: int):

@@ -32,7 +32,9 @@ KEY_SIMS = int(os.environ.get("CATAN_ADVISOR_KEY_SIMS", "8"))
 MAX_SIMS = 2000
 OPTION_SIMS = int(os.environ.get("CATAN_ADVISOR_OPTION_SIMS", "48"))  # re-scoring build options
 ROAD_VISITS = 128  # a settlement's road search is reused once it has this many visits
-LINE_KINDS = ("build_road", "build_settlement", "build_city")
+# What a plan shows: builds, and the trades, dev-card buys and plays (and robber moves) on the way to them.
+LINE_KINDS = ("build_road", "build_settlement", "build_city", "bank_trade", "buy_dev", "play_knight", "move_robber",
+              "play_monopoly", "play_year_of_plenty", "play_road_building")  # fmt: skip
 
 
 def steps(moves) -> list[dict]:
@@ -58,7 +60,7 @@ class _Evaluator:
         return lg.float().numpy(), v.float().numpy()
 
 
-def main_line(tree: dict, player: int, first: int, max_len: int = 8, min_visits: int = 4) -> list[int]:
+def main_line(tree: dict, player: int, first: int, max_len: int = 12, min_visits: int = 4) -> list[int]:
     """``player``'s own moves along the most-visited path of one search tree that starts with ``first``
     (dice nodes follow the likeliest roll)."""
     par, act, kind, who, vis = (tree[k] for k in ("parent", "action", "kind", "player", "visits"))

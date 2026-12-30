@@ -8,7 +8,7 @@
   let panel, body, hidden = false, side, sideHost;
   // Collapsed sections of the side panel (plan, build options, threats), kept between games.
   const fold = JSON.parse(localStorage.getItem("catanAdvisorFold") || '{"side":true}');  // starts as a small tab
-  let sel = 0, selKey = "", shownId = 0, pending = false, lastA = null, toggleHide, toggleBoard;
+  let sel = 0, selKey = "", shownId = 0, pending = false, lastA = null, sideKeep = null, toggleHide, toggleBoard;
   const LEVELS = [["fast", 50], ["normal", 200], ["strong", 800]];
   let sims = +localStorage.getItem("catanAdvisorSims") || 200, simsSent = 0;
   let onBoard = localStorage.getItem("catanAdvisorBoard") !== "0", ov;
@@ -83,6 +83,7 @@
       .go{display:block;width:100%;margin-top:8px;background:#c6e26b;color:#111;border:0;border-radius:6px;padding:6px;font-weight:600;cursor:pointer;font-size:12px}
       details.lk{margin-top:6px;font-size:11px;color:#b0bec5}details.lk summary{cursor:pointer}
       .cap{color:#78909c;font-size:10px;margin:0 0 2px}
+      .kept{opacity:.65}
       .good{color:#c6e26b}.bad{color:#ef9a9a}</style>
       <div class="p"><div class="h"><span>Catan advisor</span><span><button class="q" title="keyboard shortcuts">?</button><button class="hide" title="hide (Alt+H)">–</button></span></div>
       <div class="help"><kbd>Alt+H</kbd> hide · <kbd>Alt+B</kbd> ghost on board<br><kbd>Alt+1</kbd>–<kbd>4</kbd> show a move · <kbd>Alt+N</kbd> next move<br>Hover a move or a spot to see it on the board; click to keep it.</div>
@@ -374,13 +375,20 @@
     if (go) go.onclick = () => window.open("http://127.0.0.1:8765/analysis#/game/" + encodeURIComponent(go.dataset.file), "_blank");
     const plan = a.winning && a.steps ? "" : a.line && a.line.length ? a.line.map((m, i) =>
       `<div class="row"><span class="num">${i + 1}</span><span>${esc(m.text)}</span></div>`).join("") : "";
+    // Build options and threats are only worked out on your own turn: between turns (and in robber, discard or
+    // forced positions) keep showing the last ones, marked as such, rather than letting the panel vanish.
+    const fresh = (a.options && a.options.length) || (a.threats && a.threats.length);
+    if (over) sideKeep = null;
+    else if (fresh) sideKeep = { options: a.options, threats: a.threats };
+    const kept = !fresh && sideKeep;
+    const keptCap = `<div class="cap">from your last turn · updates on your next turn</div>`;
     side.innerHTML = fold.side ? "" :
       sec("plan", a.winning ? "Win this turn" : "Our plan", a.winning ? "Play these in order to win now" : "The builds the search expects you to make with its top move", plan && `<div class="grp${a.winning ? " winl" : ""}">${plan}</div>`) +
-      sec("options", "Build options", "Best spots if you had the cards now, with your win chance after building there (compare with your win chance above). Hover or click a spot to see it on the board.", a.options && a.options.length && `<div class="cap">your win chance after you build · hover to see it on the board</div>` + optionsHtml(a.options, "", "", true)) +
-      sec("threats", "Their threats", "The opponent's best spots if they had the cards, with your win chance after they build there (net only). ⚔ = also one of your best spots.", a.threats && a.threats.length && `<div class="cap">your win chance if they build it · ⚔ also one of your best spots</div>` + optionsHtml(a.threats, "", "", false));
+      sec("options", "Build options", "Best spots if you had the cards now, with your win chance after building there (compare with your win chance above). Hover or click a spot to see it on the board.", ((kept ? kept.options : a.options) || []).length && (kept ? `<div class="kept">${keptCap}${optionsHtml(kept.options || [], "", "", true)}</div>` : `<div class="cap">your win chance after you build · hover to see it on the board</div>` + optionsHtml(a.options, "", "", true))) +
+      sec("threats", "Their threats", "The opponent's best spots if they had the cards, with your win chance after they build there (net only). ⚔ = also one of your best spots.", ((kept ? kept.threats : a.threats) || []).length && (kept ? `<div class="kept">${keptCap}${optionsHtml(kept.threats, "", "", false)}</div>` : `<div class="cap">your win chance if they build it · ⚔ also one of your best spots</div>` + optionsHtml(a.threats, "", "", false)));
     sideHost.style.display = !hidden && (side.innerHTML || fold.side) ? "" : "none";
     side.querySelectorAll(".st").forEach((t) => { t.onclick = () => fold_(t.dataset.k); });
-    [...body.querySelectorAll(".mv"), ...side.querySelectorAll(".opt")].forEach((r) => {
+    [...body.querySelectorAll(".mv"), ...side.querySelectorAll(".opt:not(.kept .opt)")].forEach((r) => {
       const i = +r.dataset.i;
       r.onclick = () => { sel = i; show(a); };
       r.onmouseenter = () => ghost(i);

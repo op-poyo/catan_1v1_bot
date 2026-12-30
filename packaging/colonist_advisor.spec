@@ -11,6 +11,7 @@ datas = [
     (os.path.join(SPECPATH, "..", "models", "net_a4.pt"), "models"),
     (os.path.join(SPECPATH, "..", "catan1v1", "core", lib), "catan1v1/core"),
     (os.path.join(SPECPATH, "..", "catan1v1", "colonist", "analysis.html"), "catan1v1/colonist"),
+    (os.path.join(SPECPATH, "..", "catan1v1", "colonist", "setup_board.json"), "catan1v1/colonist"),
 ]
 
 a = Analysis(

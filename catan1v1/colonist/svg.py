@@ -73,11 +73,13 @@ def render(
     line: list[dict] | None = None,
     extra: list[tuple[int, dict, int]] | None = None,
     played: dict | None = None,
+    spots: list[int] | None = None,
 ) -> str:
     """The board, with each suggested move as a ghost in its own ``<g class="ghost" data-i=…>``: the first
     is shown, the panel shows the others when their row is clicked. ``line`` (the first move's plan) is
     drawn in the first group. ``extra``: more hidden ghosts as (index, move, player colour), e.g. build options.
-    ``played``: the move actually made, always shown, ringed in red (to compare with the first suggestion)."""
+    ``played``: the move actually made, always shown, ringed in red (to compare with the first suggestion).
+    ``spots``: corners drawn as clickable dots."""
     if isinstance(moves, dict):
         moves = [moves]
     moves = moves or []
@@ -123,5 +125,8 @@ def render(
     for i, m, c in extra or []:
         g = _ghost(board, corners, tiles, m, PLAYER.get(c, "#fff"))
         out.append(f'<g class="ghost" data-i="{i}" style="display:none">' + "".join(g) + "</g>")
+    for c in spots or []:  # corners to pick from (opening drills)
+        x, y = _corner_xy(corners[str(c)])
+        out.append(f'<circle class="spot" data-c="{c}" cx="{x:.1f}" cy="{y:.1f}" r="5"/>')
     return ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="-130 -125 260 250" width="260" height="250">'
             + "".join(out) + "</svg>")  # fmt: skip
