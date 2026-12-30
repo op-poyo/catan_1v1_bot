@@ -50,6 +50,12 @@
   .gv.simple .take .facts, .gv.simple .take .cwrap, .gv.simple .bands, .gv.simple #hands, .gv.simple .legend, .gv.simple .rv.fit .col > .note, .gv.simple .tabs, .gv.simple .pane { display:none !important; }
   .gv.simple .card.take { grid-template-columns:1fr; } .gv.simple .card.take .head { font-size:16px; }
   main:has(.tw) { max-width:1480px; } .tw td { white-space:nowrap; } .tw td:nth-last-child(2) { white-space:normal; }
+  .pmodes { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin:6px 0 12px; }
+  .pmode { text-align:left; border:2px solid var(--line); background:var(--card); border-radius:10px; padding:14px 18px; cursor:pointer; color:var(--ink); }
+  .pmode b { display:flex; align-items:center; gap:8px; font-size:18px; margin-bottom:4px; } .pmode > span { color:var(--mute); font-size:13px; }
+  .pmode.on { border-color:var(--navy); background:var(--navy); color:#fff; } .pmode.on b { color:var(--lime); } .pmode.on > span { color:#cfd6e4; }
+  .pc { font-size:12px; font-weight:700; background:var(--soft); color:var(--ink); border-radius:9px; padding:1px 8px; } .pmode.on .pc { background:var(--lime); color:var(--navy); }
+  .psub { margin:-2px 0 12px; }
   #simple { margin-right:6px; } #simple.on { background:var(--navy); color:var(--lime); border-color:var(--navy); }
   .card.take { grid-template-columns:1fr auto auto; gap:0; margin:4px 0 10px; padding:10px 0; align-items:stretch; }
   .card.take > div { padding:0 18px; } .card.take > div + div { border-left:1px solid var(--line); }
@@ -65,6 +71,8 @@
   .rv.fit #posinfo { flex:1 1 auto; overflow:auto; min-height:0; } .rv.fit #hands { flex:0 0 auto; }
   .rv.fit .wcard { margin:6px 0 0; } .rv.fit .wcard svg.chart { width:100%; height:auto; }
   .drill svg { max-height:calc(100vh - 200px); width:100%; } .drill .spot { fill:#fff; fill-opacity:.7; stroke:#555; stroke-width:.8; cursor:pointer; r:3.5; } .drill .spot:hover { fill:var(--lime); fill-opacity:1; r:5.5; stroke-width:1.2; }
+  .dtip { position:fixed; z-index:20; transform:translate(-50%, -100%); background:var(--navy); color:#fff; font-size:13px; padding:4px 9px; border-radius:6px; white-space:nowrap; pointer-events:none; } .dtip b { color:var(--lime); }
+  .drill .espot { stroke:#fff; stroke-opacity:.55; stroke-width:4; stroke-linecap:round; cursor:pointer; } .drill .espot:hover { stroke:var(--lime); stroke-opacity:1; stroke-width:5.5; } .drill .espot.chosen { stroke:#e53935; stroke-opacity:1; stroke-width:5; }
   .drill .spot.chosen { fill:#e53935; fill-opacity:1; r:5.5; } .filters .sep { display:inline-block; width:1px; height:20px; background:var(--line); margin:0 8px; vertical-align:middle; }
   table.mini { border:0; font-size:12.5px; } table.mini td { border:0; padding:2px 8px 2px 0; } table.mini td.num { text-align:right; font-variant-numeric:tabular-nums; }
   .card.pending { border-left:4px solid var(--lime); } .pbar { height:6px; background:var(--soft); border-radius:3px; overflow:hidden; margin:10px 0 4px; }
@@ -159,6 +167,7 @@
   .cmp.ok { border-color:var(--good); background:var(--soft); }
   .ring { display:inline-block; width:11px; height:11px; border-radius:50%; border:3px solid; vertical-align:-2px; }
   .grade { display:inline-block; min-width:22px; padding:0 6px; border-radius:5px; color:#fff; font-weight:700; text-align:center; }
+  .grade.big { font-size:18px; min-width:32px; padding:2px 8px; margin-right:10px; vertical-align:middle; border-radius:7px; } .bgrade { display:flex; align-items:center; }
   .grade.A { background:#1f5fbf; } .grade.B { background:#4f86d6; } .grade.C { background:#8a939e; } .grade.D { background:#d9792e; } .grade.E { background:#c4510a; }
   .why { margin-top:6px; padding-top:6px; border-top:1px dashed #e0a9a4; font-size:12.5px; }
   .why b.more { color:var(--good); } .why b.less { color:var(--bad); }
@@ -378,7 +387,7 @@ async function practicePage() {
   const optHtml = (o, i) => `<span><kbd>${i + 1}</kbd> ${esc(o.text)}</span>`;
   $("#app").innerHTML = head(` · ${prac.k + 1} of ${all.length}`) + `<div class="rv" style="grid-template-columns:minmax(0,1fr) 380px"><div class="card prac" id="board">${p.svg}</div>
     <div><div class="card"><div class="head" style="font-weight:600;font-size:15px">${ask}</div>
-    <p class="note">${from} Your win chance here: ${p.win}%. ${mode === "mistakes" ? esc(m.type || "") : ""} Hover an option to see it on the board.</p>
+    <p class="note">${from} Your win chance here: ${p.win}%. ${mode === "mistakes" && m.type ? `Move type: ${esc(m.type)}.` : ""} Hover an option to see it on the board.</p>
     <div id="opts">${opts.map((o, i) => `<button class="opt" data-i="${i}">${optHtml(o, i)}</button>`).join("")}</div><div id="reveal"></div></div>
     ${handsHtml(p.hands) ? `<div class="card" style="margin-top:12px">${handsHtml(p.hands)}</div>` : ""}</div></div>`;
   bind();
@@ -389,7 +398,7 @@ async function practicePage() {
     document.querySelectorAll("button.opt").forEach((x, i) => { const y = opts[i]; x.classList.add("done", y.text === best ? "good" : i === k ? "bad" : "dim"); x.innerHTML = `${optHtml(y, i)}<span class="w">${y.win != null ? y.win + "%" : ""}${y.text === best ? " · advisor" : ""}${j && y.text === j.played ? " · you played" : ""}</span>`; });
     const lost = o.win != null && bw != null ? bw - o.win : null;
     const plan = p.line?.length > 1 ? `<p class="note">The advisor's plan (dashed on the board): ${p.line.map(esc).join(", then ")}</p>` : "";
-    $("#reveal").innerHTML = `<p>${o.text === best ? "<b class='won'>That's the advisor's move.</b>" : lost != null && lost < 2 ? `<b class="won">About as good as the advisor's ${esc(best)}</b>: within 2 points, which is search noise.` : `<b class="lost">The advisor played ${esc(best)}</b>${lost != null ? `: yours is ${lost} points worse (${BAND_NAME[band(lost)]})` : ""}.`}</p>${plan}${j?.why ? whyHtml(j.why) : ""}
+    $("#reveal").innerHTML = `<p>${bigGrade(o.text === best ? 0 : lost)}${o.text === best ? "<b class='won'>That's the advisor's move.</b>" : lost != null && lost < 2 ? `<b class="won">About as good as the advisor's ${esc(best)}</b>: within 2 points, which is search noise.` : `<b class="lost">The advisor played ${esc(best)}</b>${lost != null ? `: yours is ${lost} points worse (${BAND_NAME[band(lost)]})` : ""}.`}</p>${plan}${j?.why ? whyHtml(j.why) : ""}
       <p><button id="pnext" title="Enter">Next position →</button> <a href="#/game/${encodeURIComponent(m.file)}/${m.pos}">open in the game</a></p>`;
     ghosts(o.g >= 0 && o.g !== bi ? [bi, o.g] : [bi]);
     $("#pnext").onclick = next;
@@ -404,11 +413,13 @@ async function practicePage() {
 }
 function pracHead(x, n = {}) {
   const mode = pracMode(), src = openSrc();
-  return `<h2>Practice${x}</h2><div class="filters">${[["mistakes", "Your mistakes"], ["openings", "Openings"]].map(([k, t]) => `<button data-m="${k}" class="${k === mode ? "on" : ""}" title="O switches">${t}${n[k] != null && !(k === "openings" && src === "new") ? ` (${n[k]})` : ""}</button>`).join("")}` +
-    (mode === "openings" ? `<span class="sep"></span>${[["new", "New boards"], ["games", "From your games"]].map(([k, t]) => `<button data-o="${k}" class="${k === src ? "on" : ""}">${t}</button>`).join("")}` : "") + `</div>`;
+  const M = [["mistakes", "Your mistakes", "Positions from your games where a move cost you 5+ points. Find the better move.", n.mistakes],
+    ["openings", "Openings", "Place setup settlements and see how each spot rates against the advisor's.", src === "new" ? null : n.openings]];
+  return `<h2>Practice${x}</h2><div class="pmodes">${M.map(([k, t, d, c]) => `<button class="pmode${k === mode ? " on" : ""}" data-m="${k}" title="O switches"><b>${t}${c != null ? `<span class="pc">${c}</span>` : ""}</b><span>${d}</span></button>`).join("")}</div>` +
+    (mode === "openings" ? `<div class="filters psub">${[["new", "New boards"], ["games", "From your games"]].map(([k, t]) => `<button data-o="${k}" class="${k === src ? "on" : ""}">${t}</button>`).join("")}</div>` : "");
 }
 function pracBind() {
-  document.querySelectorAll(".filters button[data-m]").forEach((b) => (b.onclick = () => { localStorage.setItem("pracMode", b.dataset.m); practicePage(); }));
+  document.querySelectorAll("button[data-m]").forEach((b) => (b.onclick = () => { localStorage.setItem("pracMode", b.dataset.m); practicePage(); }));
   document.querySelectorAll(".filters button[data-o]").forEach((b) => (b.onclick = () => { localStorage.setItem("openSrc", b.dataset.o); practicePage(); }));
 }
 // Opening drill on a fresh board: you place 1st and 4th, or 2nd and 3rd after the advisor's 1st. Click a dot to
@@ -425,28 +436,44 @@ async function drillPage(first) {
   };
   const ask = (v) => {
     drill = { ...v, busy: false };
+    if (v.stage === "road") {
+      page(v.svg, `<div class="head" style="font-weight:600;font-size:15px">${role(v)} Now the road for your ${v.mine ? "second" : "first"} settlement.</div>
+        <p class="note">Click a road next to it. It's rated against the advisor's road with a deep search.</p>`);
+      document.querySelectorAll("#board .espot").forEach((e) => (e.onclick = () => pick(+e.dataset.e, true)));
+      return;
+    }
     page(v.svg, `<div class="head" style="font-weight:600;font-size:15px">${role(v)} Where does your ${v.mine ? "second" : "first"} settlement go?</div>
-      <p class="note">This is the ${ordinal(v.k)} placement of the draft. Click a dot on the board. The advisor picks your road for it, and rates your spot against its own with a deep search.</p>
+      <p class="note">This is the ${ordinal(v.k)} placement of the draft. Hover a dot for its dot count, then click to settle. Your spot is rated against the advisor's with a deep search, and then you place its road.</p>
       <p class="note">${v.results?.length ? `First settlement: ${v.results[0].loss < 2 ? "as good as the advisor's" : `${v.results[0].loss} points worse than the advisor's`}.` : ""}</p>`);
-    document.querySelectorAll("#board .spot").forEach((c) => (c.onclick = () => pick(+c.dataset.c)));
+    const board = $("#board"), tip = document.createElement("div");
+    tip.className = "dtip"; tip.hidden = true; board.append(tip);
+    document.querySelectorAll("#board .spot").forEach((c) => {
+      c.onclick = () => pick(+c.dataset.c);
+      c.onmouseenter = () => {
+        const r = c.getBoundingClientRect();
+        tip.innerHTML = `<b>${c.dataset.p} dot${c.dataset.p === "1" ? "" : "s"}</b>${c.dataset.t ? ` · ${esc(c.dataset.t)}` : ""}`;
+        tip.style.left = `${r.left + r.width / 2}px`; tip.style.top = `${r.top - 8}px`; tip.hidden = false;
+      };
+      c.onmouseleave = () => (tip.hidden = true);
+    });
   };
   const reveal = (v) => {
-    const r = v.result, ok = r.loss < 2;
+    const r = v.result, ok = r.loss < 2, same = r.same ?? r.you.text === r.best.text, total = v.results.reduce((t, x) => t + x.loss, 0), what = r.kind === "road" ? "road" : "spot";
     drill = { ...v, next: v.done ? () => drillPage() : () => ask(v) };
-    page(r.svg, `<div class="head" style="font-weight:600;font-size:15px">${ok ? "<b class='won'>As good as the advisor's spot</b>" : `<b class="lost">${r.loss} points worse</b> than the advisor's spot ${badge(r.loss, true)}`}</div>
+    page(r.svg, `<div class="head" style="font-weight:600;font-size:15px">${bigGrade(r.loss)}${same ? `<b class='won'>You found the advisor's ${what}</b>` : ok ? `<b class='won'>As good as the advisor's ${what}</b> (within 2 points, which is search noise)` : `<b class="lost">${r.loss} points worse</b> than the advisor's ${what} ${badge(r.loss, true)}`}</div>
       <p><span class="lg ring you"></span><b>You:</b> ${esc(r.you.text)} · <b>${r.you.win}%</b><br><span class="lg ring adv"></span><b>Advisor:</b> ${esc(r.best.text)} · <b>${r.best.win}%</b></p>
-      <p class="note">Win chances after each settlement, from a deep search. The advisor's road and plan are dashed on the board.</p>
+      <p class="note">Win chances after each ${r.kind === "road" ? "road" : "settlement"}, from a deep search. The advisor's plan is dashed on the board.</p>
       <table class="mini">${r.top.map((m) => `<tr><td>${esc(m.text)}</td><td class="num">${m.win != null ? m.win + "%" : ""}</td><td class="num mute">${m.p}%</td></tr>`).join("")}</table>
-      <p class="note">The advisor's top spots: win chance, then its share of the search.</p>
-      ${v.done ? `<p><b>This board:</b> ${v.results.reduce((t, x) => t + x.loss, 0)} points lost over your two settlements.</p>` : ""}
-      <p><button id="dnext" title="Enter">${v.done ? "New board →" : "Your next settlement →"}</button></p>`);
+      <p class="note">The advisor's top ${what}s: win chance, then its share of the search.</p>
+      ${v.done ? `<p class="bgrade">${bigGrade(total, false)}<span><b>This board:</b> ${total} points lost over your two settlements and roads (${v.results.map((x) => gradeOf(x.loss)).join(" ")}).</span></p>` : ""}
+      <p><button id="dnext" title="Enter">${v.done ? "New board →" : v.stage === "road" ? "Place its road →" : "Your next settlement →"}</button></p>`);
     $("#dnext").onclick = drill.next;
   };
-  const pick = async (c) => {
+  const pick = async (c, road = false) => {
     if (drill.busy) return; drill.busy = true;
-    document.querySelectorAll("#board .spot").forEach((x) => x.classList.toggle("chosen", +x.dataset.c === c));
-    side(`<div class="head" style="font-weight:600">Rating your spot…</div><p class="note">A deep search on your spot and the advisor's, then the advisor plays on to your next placement. This takes a few seconds.</p><div class="skel" style="height:120px"></div>`);
-    try { reveal(await post(`/analysis/drill/${drill.id}/pick`, { corner: c })); }
+    document.querySelectorAll(road ? "#board .espot" : "#board .spot").forEach((x) => x.classList.toggle("chosen", +(road ? x.dataset.e : x.dataset.c) === c));
+    side(`<div class="head" style="font-weight:600">Rating your ${road ? "road" : "spot"}…</div><p class="note">A deep search on your ${road ? "road" : "spot"} and the advisor's${road ? ", then the advisor plays on to your next placement" : ""}. This takes a few seconds.</p><div class="skel" style="height:120px"></div>`);
+    try { reveal(await post(`/analysis/drill/${drill.id}/pick`, road ? { edge: c } : { corner: c })); }
     catch (e) { drill.busy = false; side(`<p class="lost">Couldn't rate that spot: ${esc(String(e))}</p><p><button id="dagain">New board</button></p>`); $("#dagain").onclick = () => drillPage(); }
   };
   page('<div class="skel" style="height:520px"></div>', `<div class="head" style="font-weight:600">Dealing a new board…</div><p class="note">The advisor places first on half the boards.</p>`);
@@ -550,6 +577,9 @@ function tileTable(l) {
 }
 
 const gradeHtml = (o) => (o ? `<span class="grade ${o.grade}" title="${o.lost} win-chance points lost in setup">${o.grade}</span>` : "");
+// One move: the same bands as the move badges (A best, B inaccuracy, C mistake, D/E blunder). A whole setup: GRADE_NOTE.
+const gradeOf = (lost, one = true) => (one ? (lost < 2 ? "A" : lost < 5 ? "B" : lost < 10 ? "C" : lost < 20 ? "D" : "E") : lost <= 2 ? "A" : lost <= 5 ? "B" : lost <= 10 ? "C" : lost <= 20 ? "D" : "E");
+const bigGrade = (lost, one = true) => { const g = gradeOf(Math.max(0, lost ?? 0), one); return `<span class="grade big ${g}" title="${one ? "A: under 2 points lost (best), B: under 5 (inaccuracy), C: under 10 (mistake), D: under 20, E: 20 or more" : GRADE_NOTE}">${g}</span>`; };
 const GRADE_NOTE = "A: 2 points or less lost over your setup, B: 5 or less, C: 10, D: 20, E: more. About 2 points per placement is search noise.";
 
 function turnLog(a) {

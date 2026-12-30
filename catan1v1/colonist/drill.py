@@ -1,6 +1,6 @@
 """Opening drills on fresh boards: you place 1st and 4th, or 2nd and 3rd after the advisor's 1st. Each of your
-settlements is rated against the advisor's choice from the same spot in the draft; the advisor places the roads
-(its best road for each settlement) and the opponent's settlements."""
+settlements and roads is rated against the advisor's choice from the same spot in the draft; the advisor places the
+opponent's settlements and roads."""
 
 from __future__ import annotations
 
@@ -70,6 +70,7 @@ class Drill:
         a, b = self.game.order
         self.seq, self.k, self.hand = [a, b, b, a], 0, {a: [], b: []}
         self.results: list[dict] = []
+        self.stage = "settle"  # your settlement, then its road
         self._auto()
 
     @property
@@ -130,6 +131,7 @@ class Drill:
             "k": self.k,
             "done": self.done,
             "mine": sum(c == self.game.me for c in self.seq[: self.k]),
+            "stage": self.stage,
         }
         if self.done:
             out["svg"] = render(self.game, None)
@@ -137,35 +139,48 @@ class Drill:
         g = self._engine()
         codec = D.ActionCodec(self.game.bmap)
         legal = g.legal()
-        out["svg"] = render(
-            self.game, None, spots=[codec.encode(a)["args"][0] for a in range(E.A_SETTLE, E.A_CITY) if legal[a]]
-        )
+        lo, hi = (E.A_SETTLE, E.A_CITY) if self.stage == "settle" else (E.A_ROAD, E.A_ROBBER)
+        picks = [codec.encode(a)["args"][0] for a in range(lo, hi) if legal[a]]
+        out["svg"] = render(self.game, None, **({"spots": picks} if self.stage == "settle" else {"edges": picks}))
         return out
 
-    def pick(self, corner: int) -> dict:
-        """Rate ``corner`` against the advisor's settlement here, then place it (with the advisor's road for it)
-        and the opponent's settlements until it's your turn again."""
-        if self.done or self.seq[self.k] != self.game.me:
-            raise ValueError("not your placement")
+    def _rate(self, lo: int, hi: int, pick: int, kind: str) -> dict:
+        """Rate your ``pick`` (a corner or edge) against the advisor's move here, both from a deep search."""
+        if self.done or self.seq[self.k] != self.game.me or self.stage != kind:
+            raise ValueError(f"not your {kind}")
         g, codec = self._engine(), D.ActionCodec(self.game.bmap)
-        acts = {codec.encode(a)["args"][0]: a for a in range(E.A_SETTLE, E.A_CITY) if g.legal()[a]}
-        if corner not in acts:
-            raise ValueError("you can't settle there")
+        acts = {codec.encode(a)["args"][0]: a for a in range(lo, hi) if g.legal()[a]}
+        if pick not in acts:
+            raise ValueError(f"you can't place a {kind} there")
         out = self.adv.advise(self.game)
         best = out["moves"][0]
-        a, b = acts[corner], int(best["action"])
+        a, b = acts[pick], int(best["action"])
         sims = self.adv.budget(1.0, key=True)
         vals = self.adv.after_values(g, [b, a] if a != b else [b], sims)
         vb, va = vals[0], vals[-1]
         mine = self.adv.describe(self.game, codec.encode(a), a)
         top = [{"text": m["text"], "win": m.get("win"), "p": m["p"]} for m in out["moves"][:5]]
         res = {
-            "n": self.k, "you": {"text": mine["text"], "win": va}, "best": {"text": best["text"], "win": vb},
-            "loss": max(0, vb - va), "top": top, "svg": render(self.game, [best], played=None if a == b else mine),
+            "n": self.k, "kind": kind, "same": a == b, "you": {"text": mine["text"], "win": va},
+            "best": {"text": best["text"], "win": vb}, "loss": max(0, vb - va), "top": top,
+            "svg": render(self.game, [best], played=None if a == b else mine),
         }  # fmt: skip
         self.results.append(res)
+        return res
+
+    def pick(self, corner: int) -> dict:
+        """Rate ``corner`` against the advisor's settlement here, then place it; its road comes next."""
+        res = self._rate(E.A_SETTLE, E.A_CITY, corner, "settle")
         self._settle(self.game.me, corner)
-        self._road(self.game.me, self._best()["edge"])
+        self.stage = "road"
+        return res
+
+    def road(self, edge: int) -> dict:
+        """Rate ``edge`` against the advisor's road here, then place it and the opponent's pieces until it's your
+        turn again."""
+        res = self._rate(E.A_ROAD, E.A_ROBBER, edge, "road")
+        self._road(self.game.me, edge)
+        self.stage = "settle"
         self._auto()
         return res
 
@@ -188,8 +203,8 @@ class Drills:
             self.live = dict(list(self.live.items())[-7:]) | {key: d}
             return {"id": key} | d.view()
 
-    def pick(self, key: str, corner: int) -> dict:
+    def pick(self, key: str, corner: int | None = None, edge: int | None = None) -> dict:
         with self.lock:
             d = self.live[key]
-            res = d.pick(corner)
+            res = d.pick(corner) if edge is None else d.road(edge)
             return {"id": key, "result": res, "results": d.results} | d.view()

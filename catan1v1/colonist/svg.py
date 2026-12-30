@@ -9,6 +9,7 @@ from .state import ColonistGame, _hex_xy
 TILE_FILL = {0: "#d9c78f", 1: "#2e7d32", 2: "#c8552b", 3: "#9ccc65", 4: "#f2c230", 5: "#9e9e9e"}
 PLAYER = {1: "#d32f2f", 2: "#1e63d6", 3: "#f57c00", 4: "#fafafa", 5: "#388e3c", 6: "#7b1fa2"}
 S = 22.0
+TILE_NAME = {1: "wood", 2: "brick", 3: "wool", 4: "grain", 5: "ore"}
 PLAYED = "#e53935"  # ring of the move actually made, next to the advisor's (yellow)
 
 
@@ -61,6 +62,15 @@ def _ghost(board: dict, corners: dict, tiles: dict, m: dict, col: str, ring: str
     return out
 
 
+def _pips(n: int | None) -> int:
+    return 6 - abs(7 - n) if n else 0
+
+
+def _touches(tile: dict, x: float, y: float) -> bool:
+    cx, cy = (v * S for v in _hex_xy(tile["x"], tile["y"]))
+    return abs(math.hypot(cx - x, cy - y) - S) < 1
+
+
 def _hexagon(cx: float, cy: float, attrs: str) -> str:
     pts = " ".join(f"{cx + S * math.cos(math.radians(a)):.1f},{cy + S * math.sin(math.radians(a)):.1f}"
                    for a in range(-90, 270, 60))  # fmt: skip
@@ -74,6 +84,7 @@ def render(
     extra: list[tuple[int, dict, int]] | None = None,
     played: dict | None = None,
     spots: list[int] | None = None,
+    edges: list[int] | None = None,
 ) -> str:
     """The board, with each suggested move as a ghost in its own ``<g class="ghost" data-i=…>``: the first
     is shown, the panel shows the others when their row is clicked. ``line`` (the first move's plan) is
@@ -96,6 +107,11 @@ def render(
                 f'<text x="{cx:.1f}" y="{cy + 4:.1f}" font-size="11" text-anchor="middle" '
                 f'font-weight="bold" fill="{fill}">{h["diceNumber"]}</text>'
             )
+            n = _pips(h["diceNumber"])
+            for k in range(n):
+                out.append(
+                    f'<circle cx="{cx + 2.6 * (k - (n - 1) / 2):.1f}" cy="{cy + 9:.1f}" r="0.95" fill="{fill}"/>'
+                )
     if game.gs["mechanicRobberState"].get("locationTileIndex") is not None:
         h = tiles[str(game.gs["mechanicRobberState"]["locationTileIndex"])]
         cx, cy = (v * S for v in _hex_xy(h["x"], h["y"]))
@@ -127,6 +143,19 @@ def render(
         out.append(f'<g class="ghost" data-i="{i}" style="display:none">' + "".join(g) + "</g>")
     for c in spots or []:  # corners to pick from (opening drills)
         x, y = _corner_xy(corners[str(c)])
-        out.append(f'<circle class="spot" data-c="{c}" cx="{x:.1f}" cy="{y:.1f}" r="5"/>')
+        near = sorted(
+            (t for t in tiles.values() if t["type"] and _touches(t, x, y)), key=lambda t: -_pips(t["diceNumber"])
+        )
+        pips, desc = (
+            sum(_pips(t["diceNumber"]) for t in near),
+            ", ".join(f"{t['diceNumber']} {TILE_NAME[t['type']]}" for t in near),
+        )
+        out.append(
+            f'<circle class="spot" data-c="{c}" data-p="{pips}" data-t="{desc}" cx="{x:.1f}" cy="{y:.1f}" r="5"/>'
+        )
+    for j in edges or []:  # roads to pick from (opening drills)
+        a, b = board["edge_nodes"][j]
+        (x1, y1), (x2, y2) = _corner_xy(corners[str(a)]), _corner_xy(corners[str(b)])
+        out.append(f'<line class="espot" data-e="{j}" x1="{x1:.1f}" y1="{y1:.1f}" x2="{x2:.1f}" y2="{y2:.1f}"/>')
     return ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="-130 -125 260 250" width="260" height="250">'
             + "".join(out) + "</svg>")  # fmt: skip

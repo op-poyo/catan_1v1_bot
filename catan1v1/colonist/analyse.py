@@ -631,10 +631,10 @@ def attach(app, lib: Library) -> None:
         return drills.new(first)
 
     @app.post("/analysis/drill/{key}/pick")
-    def drill_pick(key: str, corner: int = Body(..., embed=True)):
-        """Rate your settlement on a drill board, then play on to your next one."""
+    def drill_pick(key: str, corner: int | None = Body(None, embed=True), edge: int | None = Body(None, embed=True)):
+        """Rate your settlement (``corner``) or its road (``edge``) on a drill board, then play on."""
         try:
-            return drills.pick(key, corner)
+            return drills.pick(key, corner, edge)
         except KeyError:
             raise HTTPException(404, "that board has expired: deal a new one") from None
         except ValueError as e:

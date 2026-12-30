@@ -52,9 +52,11 @@ def test_a_drill_plays_the_draft_in_snake_order(first):
     picks = []
     while not d.done:
         v = d.view()
-        c = int(v["svg"].split('class="spot" data-c="')[-1].split('"')[0])
-        picks.append(d.pick(c))
-    assert len(picks) == 2 and d.k == 4
+        if v["stage"] == "settle":
+            picks.append(d.pick(int(v["svg"].split('class="spot" data-c="')[-1].split('"')[0])))
+        else:
+            picks.append(d.road(int(v["svg"].split('class="espot" data-e="')[-1].split('"')[0])))
+    assert [p["kind"] for p in picks] == ["settle", "road"] * 2 and d.k == 4
     owners = [v.get("owner") for v in d.game.gs["mapState"]["tileCornerStates"].values() if v.get("buildingType")]
     assert sorted(owners) == sorted([d.game.me] * 2 + [d.game.opp] * 2)
     assert sum(len(h) for h in d.hand.values()) >= 2
