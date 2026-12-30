@@ -47,7 +47,9 @@
   .tlbar label { cursor:pointer; font-weight:600; } #tlog.quiet .tl.q, #tlog.quiet li.q { display:none; }
   .keys { position:fixed; inset:0; background:rgba(10,12,18,.45); display:flex; align-items:center; justify-content:center; z-index:10; }
   .keys[hidden] { display:none; }
-  .card.take { grid-template-columns:1fr auto auto; margin:4px 0 10px; padding:10px 16px; } .card.take .head { font-size:15px; } .ctab { width:auto; font-size:12.5px; } .ctab th, .ctab td { padding:2px 8px; } .ctab th { font-weight:600; }
+  .card.take { grid-template-columns:1fr auto auto; gap:0; margin:4px 0 10px; padding:10px 0; align-items:stretch; }
+  .card.take > div { padding:0 18px; } .card.take > div + div { border-left:1px solid var(--line); }
+  .card.take .facts { align-content:space-between; gap:4px 18px; } .cwrap { display:flex; } .cwrap .ctab { height:100%; border:0; background:none; } .card.take .head { font-size:15px; } .ctab { width:auto; font-size:12.5px; } .ctab th, .ctab td { padding:2px 8px; } .ctab th { font-weight:600; }
   .rv.fit { align-items:stretch; height:var(--rvh, calc(100vh - 40px)); }
   .rv.fit .col { display:flex; flex-direction:column; gap:10px; min-height:0; }
   .rv.fit #tlog { flex:1 1 55%; min-height:140px; max-height:none !important; }
@@ -747,7 +749,8 @@ async function gamePage(name, start) {
     <div class="bands">${["blunder", "mistake", "inaccuracy", "best"].map((b) => `<span>${badge(b === "best" ? 0 : b === "inaccuracy" ? 2 : b === "mistake" ? 5 : 10, true)} ${cnt[b]}</span>`).join("")}<span title="${BAND_NOTE}">· ${J.length} of your moves judged</span></div></div>
     <div class="facts"><span title="Win-chance points your moves cost against the advisor's, added up over the game">Your moves cost</span><b class="${a.decisions >= 5 ? "lost" : ""}">${a.decisions == null ? "–" : neg(a.decisions)}</b>
     <span title="Win-chance points the dice gave you minus what they gave them, added up over every roll (so it can pass 100)">Dice luck</span><b class="${tone(L?.dice_win, 5) === "good" ? "won" : tone(L?.dice_win, 5) === "bad" ? "lost" : ""}">${L ? sg(L.dice_win) : "–"}${L && L.you.rolls + L.them.rolls ? `<span class="note" style="font-weight:400"> · ${sg(Math.round((10 * L.dice_win) / (L.you.rolls + L.them.rolls)) / 10)} a roll</span>` : ""}</b>
-    <span title="${GRADE_NOTE}">Opening</span><b>${op ? gradeHtml(op) : "–"}</b></div>${L ? cardTable(L) : ""}</div>`;
+    <span title="${GRADE_NOTE}">Opening</span><b>${op ? gradeHtml(op) : "–"}</b>
+    <span title="Cards your tiles' numbers paid (robber-blocked cards count as paid) minus expected">Card luck</span><b class="${L?.you.card_luck >= 1 ? "won" : L?.you.card_luck <= -1 ? "lost" : ""}">${L?.you.card_luck == null ? "–" : sg(L.you.card_luck) || "0"}</b></div>${L ? `<div class="cwrap">${cardTable(L)}</div>` : ""}</div>`;
   const mist = J.filter((m) => m.loss >= 2).sort((x, y) => y.loss - x.loss);
   const mCard = `<div class="card mcard"><div class="mh" title="${BAND_NOTE} A move's cost is the advisor's value of its own move minus yours, from the same search.">Mistakes (${mist.length}) <span class="note" style="font-weight:400">· hover for the advisor's move</span></div>${mist.length ? `<table class="mini">${mist.map((m) => `<tr class="row" data-pos="${m.pos}" title="The advisor played ${esc(m.best)}"><td class="num">${m.turn}</td><td>${badge(m.loss, true)}</td><td class="num lost">−${m.loss}</td><td>${esc(m.played)}</td></tr>`).join("")}</table>` : `<p class="note">Every judged move was within 2 points of the advisor's.</p>`}</div>`;
   h += `<div class="rv fit"><div class="col"><div class="card" id="tlog">${turnLog(a)}</div>${mCard}</div>
