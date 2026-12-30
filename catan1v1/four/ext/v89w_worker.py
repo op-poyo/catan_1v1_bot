@@ -91,7 +91,7 @@ class Board:
         # land tiles: our hex for each catanatron land coord, by the hex's corner set
         hex_of = {frozenset(self.vmap[v] for v in T.hex_vertices[h]): h for h in range(len(HEX_COORDS))}
         self.hex_tile, self.tile_hex = {}, {}
-        for cube, t in self.tiles.items():
+        for _cube, t in self.tiles.items():
             if isinstance(t, LandTile):
                 h = hex_of[frozenset(t.nodes.values())]
                 r = b["hex_resource"][h]
