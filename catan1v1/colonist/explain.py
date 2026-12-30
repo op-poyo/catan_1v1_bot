@@ -244,7 +244,10 @@ def builds(c: Ctx) -> list[Reason]:
     out = []
     if c.lucky or c.setup:
         return out
+    built = {"road": "road", "settle": "settlement", "city": "city", "buy_dev": "dev card"}.get(c.alt_kind or "")
     for b, w in WORTH.items():
+        if b == built:  # "keep the cards for a road" is no reason not to build that road
+            continue
         ea, eb = c.a.me.eta[b], c.b.me.eta[b]
         if ea < eb and (eb - ea >= 2 or ea == 0):
             out.append(
@@ -398,6 +401,108 @@ def mix(c: Ctx) -> list[Reason]:
 
 def _nums(st: dict, n: int) -> list[int]:
     return [int(st["tile_num"][t]) for t in NODE_TILES[n] if st["tile_num"][t]]
+
+
+def _numbers(st: dict, p: int) -> set[int]:
+    return {
+        int(st["tile_num"][t])
+        for t in range(19)
+        if st["tile_num"][t]
+        for n in TILE_NODES[t]
+        if st["node_owner"][n] == p
+    }
+
+
+@rule
+def close_call(c: Ctx) -> list[Reason]:
+    """Two moves of the same kind that the big rules can't tell apart: the small differences that remain."""
+    out: list[Reason] = []
+    if c.kind != c.alt_kind or c.kind not in ("settle", "city", "road"):
+        return out
+    a, b = c.a.me, c.b.me
+    d = int(a.dots.sum() - b.dots.sum())
+    if c.kind in ("settle", "city") and d == 1:
+        out.append((1.0, "production", "One more dot of production than yours."))
+    if c.kind in ("settle", "city"):
+        na, nb = _numbers(c.a.st, c.me), _numbers(c.b.st, c.me)
+        if len(na) > len(nb):
+            new = sorted(na - nb)
+            out.append((0.9 + 0.3 * (len(na) - len(nb)), "numbers",
+                        f"It adds {'/'.join(map(str, new))} to your numbers, so more rolls pay you."))  # fmt: skip
+        if c.kind == "city":
+            ca, cb = int(a.dots[3] + a.dots[4]), int(b.dots[3] + b.dots[4])
+            if ca > cb:
+                out.append((1.0 + 0.4 * (ca - cb), "city res",
+                            f"You'd make {ca} dots of grain and ore, what cities need, against {cb}."))  # fmt: skip
+            lo = int(np.argmin(np.where(b.dots > 0, b.dots, 99)))
+            if a.dots[lo] > b.dots[lo] and not ca > cb:
+                out.append((1.0, "weakest", f"It doubles your {RES[lo]}, your weakest resource ({b.dots[lo]} dots)."))
+        ta, tb = int((a.dots > 0).sum()), int((b.dots > 0).sum())
+        if ta > tb:
+            out.append((1.2 * (ta - tb), "spread", f"You'd produce {ta} of the 5 resources, against {tb}."))
+        if not c.setup and c.kind == "settle":
+            ra, rb = a.reach, b.reach
+            if ra[0] > rb[0] and ra[1] >= 0:
+                out.append((0.5 * (ra[0] - rb[0]) + 0.5, "expand",
+                            f"It keeps {_tiles(c.a.st, ra[1])} ({ra[0]} dots) one road away for later."))  # fmt: skip
+    if c.kind == "road" and not c.setup:
+        oa = len([n for n, k in road_dist(c.a.st, c.me, 2).items() if k <= 2 and n in set(open_spots(c.a.st))])
+        ob = len([n for n, k in road_dist(c.b.st, c.me, 2).items() if k <= 2 and n in set(open_spots(c.b.st))])
+        if oa > ob:
+            out.append((0.6 * (oa - ob) + 0.4, "options", f"It opens {oa} spots within two roads, against {ob}."))
+        pa = [n for n, k in road_dist(c.a.st, c.me, 1).items() if k <= 1 and c.a.st["node_port"][n] >= 0
+              and n in set(open_spots(c.a.st))]  # fmt: skip
+        pb = [n for n, k in road_dist(c.b.st, c.me, 1).items() if k <= 1 and c.b.st["node_port"][n] >= 0
+              and n in set(open_spots(c.b.st))]  # fmt: skip
+        if pa and not pb:
+            port = int(c.a.st["node_port"][pa[0]])
+            what = "a 3:1 port" if port == 5 else f"the 2:1 {RES[port]} port"
+            out.append((1.5, "port", f"It puts you one road from {what}."))
+        if a.road > b.road:
+            out.append((0.5 * (a.road - b.road), "road", f"Your longest road goes to {a.road}, against {b.road}."))
+        tb_, ta_ = c.b.them.near, c.a.them.near
+        if tb_[0] > ta_[0] and tb_[1] >= 0:
+            out.append((0.8 * (tb_[0] - ta_[0]) + 0.3, "deny",
+                        f"It cuts their road toward {_tiles(c.g0, tb_[1])} ({tb_[0]} dots)."))  # fmt: skip
+    return out
+
+
+def _need(st: dict, p: int) -> tuple[str, list[int]]:
+    """The build a player is closest to, and the resources they still lack for it."""
+    hand = st[f"p{p}_res"].astype(int)
+    best = None
+    for b in ("city", "settlement", "dev card"):
+        lack = [r for r in range(5) if COST[b][r] > hand[r]]
+        short = sum(max(0, COST[b][r] - hand[r]) for r in range(5))
+        if best is None or short < best[0]:
+            best = (short, b, lack)
+    return best[1], best[2]
+
+
+@rule
+def robber_need(c: Ctx) -> list[Reason]:
+    """Two robber tiles: the one on a resource they still need for their next build."""
+    if c.kind != "robber" or c.alt_kind != "robber":
+        return []
+    b, lack = _need(c.g0, 1 - c.me)
+    ra, rb = int(c.g0["tile_res"][c.best - E.A_ROBBER]), int(c.g0["tile_res"][c.alt - E.A_ROBBER])
+    if ra in lack and rb not in lack:
+        held = int(c.g0[f"p{1 - c.me}_res"][ra])
+        return [(2.0, "their need", f"It blocks {RES[ra]}, which they still need for a {b} (they hold {held}).")]
+    return []
+
+
+@rule
+def roll_first(c: Ctx) -> list[Reason]:
+    if c.kind != "roll" or c.alt_kind != "knight" or c.b.me.blocked:
+        return []
+    return [
+        (
+            0.5,
+            "roll first",
+            "The robber isn't on you, so the knight keeps: play it after the roll, when you know what you need.",
+        )
+    ]
 
 
 @rule
