@@ -13,7 +13,7 @@ import uuid
 
 from ..core import engine as E
 from . import board as D
-from .explain import explain
+from .explain import REASONS_FROM, explain
 from .state import DIFF, FULL, ColonistGame
 from .svg import render
 
@@ -167,7 +167,7 @@ class Drill:
             "best": {"text": best["text"], "win": vb}, "loss": max(0, vb - va), "top": top,
             "svg": render(self.game, [best], played=None if a == b else mine),
         }  # fmt: skip
-        if a != b:
+        if a != b and res["loss"] >= REASONS_FROM:
             try:
                 res["reasons"] = explain(g, b, a)
             except Exception:  # noqa: BLE001  (the rating stands without its reasons)

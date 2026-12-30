@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 
 from ..core import engine as E
-from .explain import explain
+from .explain import REASONS_FROM, explain
 from .state import ColonistGame, D
 
 LOSS_SHOWN = 5  # points of win chance; smaller changes are mostly search noise
@@ -122,7 +122,7 @@ class Review:
         rec = {"turn": p["turn"], "before": p["before"], "after": p["before"] - loss, "loss": loss, "how": how,
                 "played": self.name(game, a), "best": self.name(game, best),
                 "action": int(a), "best_action": best, "phase": int(p["phase"])}  # fmt: skip
-        if a != best:
+        if a != best and loss >= REASONS_FROM:
             try:
                 rec["reasons"] = explain(g, best, a)
             except Exception:  # noqa: BLE001  (a move is still judged without its reasons)

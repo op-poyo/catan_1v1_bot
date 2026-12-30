@@ -21,6 +21,7 @@ COST = {"settlement": (1, 1, 1, 1, 0), "city": (0, 0, 0, 2, 3), "dev card": (0, 
 WORTH = {"settlement": 3.0, "city": 3.0, "dev card": 1.5, "road": 0.8}  # how much a turn sooner matters, by build
 NEVER = 20  # turns: "out of reach" for a build's ETA
 KEEP = 7  # a 7 costs half the hand above this many cards
+REASONS_FROM = 3  # win-chance points: cheaper moves are within the search's noise and get no reasons
 
 
 def _topo():

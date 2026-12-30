@@ -417,7 +417,7 @@ async function practicePage() {
     document.querySelectorAll("button.opt").forEach((x, i) => { const y = opts[i]; x.classList.add("done", y.text === best ? "good" : i === k ? "bad" : "dim"); x.innerHTML = `${optHtml(y, i)}<span class="w">${y.win != null ? y.win + "%" : ""}${y.text === best ? " · advisor" : ""}${j && y.text === j.played ? " · you played" : ""}</span>`; });
     const lost = o.win != null && bw != null ? bw - o.win : null;
     const plan = p.line?.length > 1 ? `<p class="note">The advisor's plan (dashed on the board): ${p.line.map(esc).join(", then ")}</p>` : "";
-    $("#reveal").innerHTML = `<p>${bigGrade(o.text === best ? 0 : lost)}${o.text === best ? "<b class='won'>That's the advisor's move.</b>" : lost != null && lost < 2 ? `<b class="won">About as good as the advisor's ${esc(best)}</b>: within 2 points, which is search noise.` : `<b class="lost">The advisor played ${esc(best)}</b>${lost != null ? `: yours is ${lost} points worse (${BAND_NAME[band(lost)]})` : ""}.`}</p>${plan}${reasonsHtml(j?.reasons)}${j?.why ? whyHtml(j.why) : ""}
+    $("#reveal").innerHTML = `<p>${bigGrade(o.text === best ? 0 : lost)}${o.text === best ? "<b class='won'>That's the advisor's move.</b>" : lost != null && lost < 2 ? `<b class="won">About as good as the advisor's ${esc(best)}</b>: within 2 points, which is search noise.` : `<b class="lost">The advisor played ${esc(best)}</b>${lost != null ? `: yours is ${lost} points worse (${BAND_NAME[band(lost)]})` : ""}.`}</p>${plan}${reasonsHtml(j?.reasons, j?.loss)}${j?.why ? whyHtml(j.why) : ""}
       <p><button id="pnext" title="Enter">Next position →</button> <a href="#/game/${encodeURIComponent(m.file)}/${m.pos}">open in the game</a></p>`;
     ghosts(o.g >= 0 && o.g !== bi ? [bi, o.g] : [bi]);
     $("#pnext").onclick = next;
@@ -480,7 +480,7 @@ async function drillPage(first, seed) {
   const reveal = (v) => {
     const r = v.result, ok = r.loss < 2, same = r.same ?? r.you.text === r.best.text, total = v.results.reduce((t, x) => t + x.loss, 0), what = r.kind === "road" ? "road" : "spot";
     drill = { ...v, seed: drill?.seed, next: v.done ? () => drillPage() : () => ask(v) };
-    page(r.svg, `<div class="head" style="font-weight:600;font-size:15px">${bigGrade(r.loss)}${same ? `<b class='won'>You found the advisor's ${what}</b>` : ok ? `<b class='won'>As good as the advisor's ${what}</b> (within 2 points, which is search noise)` : `<b class="lost">${r.loss} points worse</b> than the advisor's ${what} ${badge(r.loss, true)}`}</div>${same ? "" : reasonsHtml(r.reasons)}
+    page(r.svg, `<div class="head" style="font-weight:600;font-size:15px">${bigGrade(r.loss)}${same ? `<b class='won'>You found the advisor's ${what}</b>` : ok ? `<b class='won'>As good as the advisor's ${what}</b> (within 2 points, which is search noise)` : `<b class="lost">${r.loss} points worse</b> than the advisor's ${what} ${badge(r.loss, true)}`}</div>${same ? "" : reasonsHtml(r.reasons, r.loss)}
       <p><span class="lg ring you"></span><b>You:</b> ${esc(r.you.text)} · <b>${r.you.win}%</b><br><span class="lg ring adv"></span><b>Advisor:</b> ${esc(r.best.text)} · <b>${r.best.win}%</b></p>
       <p class="note">Win chances after each ${r.kind === "road" ? "road" : "settlement"}, from a deep search. The advisor's plan is dashed on the board.</p>
       <table class="mini">${r.top.map((m) => `<tr><td>${esc(m.text)}</td><td class="num">${m.win != null ? m.win + "%" : ""}</td><td class="num mute">${m.p}%</td></tr>`).join("")}</table>
@@ -715,8 +715,8 @@ function whyHtml(w) {
     <div>${notes.length ? `The advisor's spot: ${notes.join(", ")}.` : "Same production and resources: the difference is in what comes later, such as room to expand, roads or blocking."}${d < 0 ? " It gives up dots for that." : ""}</div>
     <div class="note">Dots: a number's rolls out of 36 (6 and 8 have 5).</div></div>`;
 }
-function reasonsHtml(r) {
-  if (!r || !r.reasons?.length) return "";
+function reasonsHtml(r, loss) {
+  if (!r || !r.reasons?.length || !(loss >= 3)) return "";  // under 3 points is search noise
   const li = r.reasons.map((x) => `<li>${esc(x.text)}</li>`).join("") + (r.against || []).map((x) => `<li class="con">${esc(x.text)}</li>`).join("");
   return `<div class="reasons"><b>Why the advisor's move:</b><ul>${li}</ul></div>`;
 }
@@ -728,7 +728,7 @@ function compareHtml(j) {
   const plan = j.plan_after?.length ? `<div class="note">After your move, the advisor's plan: ${j.plan_after.map(esc).join(", then ")}</div>` : "";
   return `<div class="cmp"><div><span class="ring" style="border-color:#e53935"></span> <b>You:</b> ${esc(j.played)} · <b>${j.after}%</b></div>
     <div><span class="ring" style="border-color:#f9a825"></span> <b>Advisor:</b> ${esc(j.best)} · <b>${j.before}%</b></div>
-    <div>Cost: <b class="lost">${n1(j.loss, "point", "points")}</b>${j.loss < 5 ? " (under 5 is mostly noise)" : ""}${j.how === "deep" && j.loss >= 5 ? " · confirmed" : ""}</div>${deep}${reasonsHtml(j.reasons)}${plan}${whyHtml(j.why)}</div>`;
+    <div>Cost: <b class="lost">${n1(j.loss, "point", "points")}</b>${j.loss < 5 ? " (under 5 is mostly noise)" : ""}${j.how === "deep" && j.loss >= 5 ? " · confirmed" : ""}</div>${deep}${reasonsHtml(j.reasons, j.loss)}${plan}${whyHtml(j.why)}</div>`;
 }
 
 const RES = ["brick", "wood", "wool", "grain", "ore"];
