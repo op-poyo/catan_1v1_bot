@@ -458,6 +458,7 @@ class Library:
         self.folder, self.model, self.sims, self.busy = folder, model, sims, busy
         self.net = net_id(model)
         self._meta: dict[str, tuple[int, dict]] = {}
+        self._loaded: dict[str, tuple[tuple, dict | None]] = {}
         self.cache = os.path.join(folder, ".analysis")
         self._adv = advisor
         self._lock = threading.Lock()
@@ -477,12 +478,19 @@ class Library:
         src, out = os.path.join(self.folder, name), self._cached(name)
         if os.path.basename(name) != name or not os.path.exists(out) or not os.path.exists(src):
             return None
+        st = os.stat(out)
+        stamp = (st.st_mtime_ns, st.st_size, os.path.getsize(src))
+        hit = self._loaded.get(name)
+        if hit and hit[0] == stamp:
+            return hit[1]
         try:
             with open(out, encoding="utf-8") as f:
                 a = json.load(f)
         except (OSError, ValueError):
             return None
-        return a if a.get("size") == os.path.getsize(src) else None
+        a = a if a.get("size") == stamp[2] else None
+        self._loaded[name] = (stamp, a)
+        return a
 
     def meta(self, name: str) -> dict:
         """``meta`` of a saved game, kept until its file changes."""
@@ -623,12 +631,44 @@ def attach(app, lib: Library) -> None:
 
         return Advisor(lib.model, sims=lib.sims)
 
-    drills = Drills(_drill_advisor)
+    os.makedirs(lib.cache, exist_ok=True)
+    drills = Drills(_drill_advisor, os.path.join(lib.cache, "practice.json"))
 
     @app.post("/analysis/drill/new")
-    def drill_new(first: bool | None = Body(None, embed=True)):
-        """A fresh board for opening practice, at your first settlement."""
-        return drills.new(first)
+    def drill_new(first: bool | None = Body(None, embed=True), seed: int | None = Body(None, embed=True)):
+        """A fresh board for opening practice, at your first settlement (or a saved one again, by ``seed``)."""
+        return drills.new(first, seed)
+
+    @app.post("/analysis/practice/warm")
+    def practice_warm():
+        """Deal a spare board and find a spare puzzle in the background, so the first ones are ready at once."""
+        drills.warm()
+        return {"ok": True}
+
+    @app.get("/analysis/practice/recent")
+    def practice_recent():
+        """Your last opening boards and puzzles, newest first."""
+        return drills.recent()
+
+    @app.post("/analysis/puzzle/new")
+    def puzzle_new(replay: str | None = Body(None, embed=True)):
+        """A "find the win" puzzle: a new one, or a saved one again (``replay``)."""
+        try:
+            return drills.puzzle(replay)
+        except KeyError:
+            raise HTTPException(404, "that puzzle isn't saved any more") from None
+        except ValueError as e:
+            raise HTTPException(503, str(e)) from None
+
+    @app.post("/analysis/puzzle/{key}/move")
+    def puzzle_move(key: str, action: int | None = Body(None, embed=True), reset: bool = Body(False, embed=True)):
+        """Play one move of the puzzle (or start it again)."""
+        try:
+            return drills.puzzle_move(key, action, reset)
+        except KeyError:
+            raise HTTPException(404, "that puzzle has expired: start a new one") from None
+        except ValueError as e:
+            raise HTTPException(400, str(e)) from None
 
     @app.post("/analysis/drill/{key}/pick")
     def drill_pick(key: str, corner: int | None = Body(None, embed=True), edge: int | None = Body(None, embed=True)):

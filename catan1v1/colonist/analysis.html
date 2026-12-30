@@ -50,9 +50,11 @@
   .gv.simple .take .facts, .gv.simple .take .cwrap, .gv.simple .bands, .gv.simple #hands, .gv.simple .legend, .gv.simple .rv.fit .col > .note, .gv.simple .tabs, .gv.simple .pane { display:none !important; }
   .gv.simple .card.take { grid-template-columns:1fr; } .gv.simple .card.take .head { font-size:16px; }
   main:has(.tw) { max-width:1480px; } .tw td { white-space:nowrap; } .tw td:nth-last-child(2) { white-space:normal; }
-  .pmodes { display:grid; grid-template-columns:1fr 1fr; gap:12px; margin:6px 0 12px; }
+  .pmodes { display:grid; grid-template-columns:1fr 1fr 1fr; gap:12px; margin:6px 0 12px; }
   .pmode { text-align:left; border:2px solid var(--line); background:var(--card); border-radius:10px; padding:14px 18px; cursor:pointer; color:var(--ink); }
   .pmode b { display:flex; align-items:center; gap:8px; font-size:18px; margin-bottom:4px; } .pmode > span { color:var(--mute); font-size:13px; }
+  .recent { width:100%; } .recent td { padding:4px 6px; border-top:1px solid var(--line); font-size:13px; } .recent tr.cur td { background:var(--soft, #f3f5f9); }
+  .wopts { max-height:340px; overflow:auto; } .wstate td { padding:2px 8px 2px 0; font-size:13px; }
   .pmode.on { border-color:var(--navy); background:var(--navy); color:#fff; } .pmode.on b { color:var(--lime); } .pmode.on > span { color:#cfd6e4; }
   .pc { font-size:12px; font-weight:700; background:var(--soft); color:var(--ink); border-radius:9px; padding:1px 8px; } .pmode.on .pc { background:var(--lime); color:var(--navy); }
   .psub { margin:-2px 0 12px; }
@@ -356,10 +358,25 @@ function verdict(cost, dice, result, cards) {
 // Practice from your own games: positions where you lost 5+ points, and your setup settlements. Pick a move,
 // then see each option's win chance, the advisor's move and its plan on the board.
 let prac = { list: null, k: 0, opts: [], next: null };
-const pracMode = () => (localStorage.getItem("pracMode") === "openings" ? "openings" : "mistakes");
+const PRAC_MODES = ["mistakes", "openings", "wins"];
+const pracMode = () => (PRAC_MODES.includes(localStorage.getItem("pracMode")) ? localStorage.getItem("pracMode") : "mistakes");
+const nextMode = () => PRAC_MODES[(PRAC_MODES.indexOf(pracMode()) + 1) % PRAC_MODES.length];
+const post = (u, b) => fetch(u, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b) }).then(async (r) => (r.ok ? r.json() : Promise.reject((await r.json().catch(() => ({}))).detail || r.status)));
+// Your last 20 opening boards or puzzles, newest first, each with a Replay button.
+async function recentInto(el, kind, cur, replay) {
+  if (!el) return;
+  const all = await fetch("/analysis/practice/recent").then((r) => (r.ok ? r.json() : [])).catch(() => []);
+  const xs = all.filter((x) => x.kind === kind);
+  el.innerHTML = `<div class="head" style="font-weight:600">${kind === "drill" ? "Your last boards" : "Your last puzzles"} <span class="mute">${xs.length} of 20</span></div>` +
+    (xs.length ? `<table class="recent">${xs.map((x) => `<tr class="${x.key === String(cur) ? "cur" : ""}"><td class="mute">${esc(x.when)}</td><td>${kind === "drill" ? `${bigGrade(x.lost, false).replace("big ", "")} ${x.lost} pts · ${x.first ? "1st & 4th" : "2nd & 3rd"}` : x.solved ? `<b class="won">solved</b> · ${x.steps} moves` : `<b class="lost">missed</b> · ${x.steps} moves`}</td><td><button data-rp="${esc(x.key)}">Replay</button></td></tr>`).join("")}</table>`
+      : `<p class="note">${kind === "drill" ? "Finished boards" : "Puzzles you finish"} are saved here, so you can replay them.</p>`);
+  el.querySelectorAll("button[data-rp]").forEach((b) => (b.onclick = () => replay(b.dataset.rp)));
+}
 const openSrc = () => (localStorage.getItem("openSrc") === "games" ? "games" : "new");
 async function practicePage() {
+  if (!prac.warm) { prac.warm = true; post("/analysis/practice/warm", {}).catch(() => {}); }
   if (pracMode() === "openings" && openSrc() === "new") return drillPage();
+  if (pracMode() === "wins") return winPage();
   const mode = pracMode(), done = lib.games.filter((g) => !g.pending);
   const lists = {
     mistakes: done.flatMap((g) => (g.worst || []).filter((m) => m.pos != null && m.loss >= 5).map((m) => ({ ...m, file: g.file, opp: g.opp }))).sort((x, y) => y.loss - x.loss),
@@ -368,7 +385,7 @@ async function practicePage() {
   const all = lists[mode], kk = "pracK_" + mode;
   const head = (x) => pracHead(x, { mistakes: lists.mistakes.length, openings: lists.openings.length });
   const bind = pracBind;
-  prac.opts = []; prac.next = null;
+  prac.opts = []; prac.next = null; prac.retry = null;
   if (!all.length) { $("#app").innerHTML = head("") + `<div class="card empty">${mode === "openings" ? "No setup placements yet. Analyse a game first (rescan older games)." : "No mistakes of 5 points or more yet. Play and analyse a few games first."}</div>`; bind(); return; }
   prac.list = all; prac.k = Math.min(+(localStorage.getItem(kk) || 0), all.length - 1);
   const next = () => { localStorage.setItem(kk, (prac.k + 1) % all.length); practicePage(); };
@@ -414,7 +431,8 @@ async function practicePage() {
 function pracHead(x, n = {}) {
   const mode = pracMode(), src = openSrc();
   const M = [["mistakes", "Your mistakes", "Positions from your games where a move cost you 5+ points. Find the better move.", n.mistakes],
-    ["openings", "Openings", "Place setup settlements and see how each spot rates against the advisor's.", src === "new" ? null : n.openings]];
+    ["openings", "Openings", "Place setup settlements and roads, and see how each rates against the advisor's.", src === "new" ? null : n.openings],
+    ["wins", "Find the win", "You can win this turn, but only with the right moves in the right order. Find them.", null]];
   return `<h2>Practice${x}</h2><div class="pmodes">${M.map(([k, t, d, c]) => `<button class="pmode${k === mode ? " on" : ""}" data-m="${k}" title="O switches"><b>${t}${c != null ? `<span class="pc">${c}</span>` : ""}</b><span>${d}</span></button>`).join("")}</div>` +
     (mode === "openings" ? `<div class="filters psub">${[["new", "New boards"], ["games", "From your games"]].map(([k, t]) => `<button data-o="${k}" class="${k === src ? "on" : ""}">${t}</button>`).join("")}</div>` : "");
 }
@@ -425,17 +443,17 @@ function pracBind() {
 // Opening drill on a fresh board: you place 1st and 4th, or 2nd and 3rd after the advisor's 1st. Click a dot to
 // settle; your spot is rated against the advisor's, then the advisor places the roads and its own settlements.
 let drill = null;
-async function drillPage(first) {
-  const post = (u, b) => fetch(u, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b) }).then(async (r) => (r.ok ? r.json() : Promise.reject((await r.json().catch(() => ({}))).detail || r.status)));
+async function drillPage(first, seed) {
   const ordinal = (n) => ["1st", "2nd", "3rd", "4th"][n];
   const role = (v) => v.first ? "You place 1st and 4th." : "You place 2nd and 3rd; the advisor placed 1st.";
   const side = (h) => { $("#dside").innerHTML = h; };
   const page = (svg, h) => {
-    $("#app").innerHTML = pracHead(" · new board") + `<div class="rv" style="grid-template-columns:minmax(0,1fr) 400px"><div class="card drill" id="board">${svg}</div><div><div class="card" id="dside">${h}</div></div></div>`;
+    $("#app").innerHTML = pracHead(" · new board") + `<div class="rv" style="grid-template-columns:minmax(0,1fr) 400px"><div class="card drill" id="board">${svg}</div><div><div class="card" id="dside">${h}</div><div class="card" id="drecent" style="margin-top:12px"></div></div></div>`;
     pracBind();
+    recentInto($("#drecent"), "drill", drill?.seed, (k) => drillPage(null, +k));
   };
   const ask = (v) => {
-    drill = { ...v, busy: false };
+    drill = { ...v, seed: v.seed ?? drill?.seed, busy: false };
     if (v.stage === "road") {
       page(v.svg, `<div class="head" style="font-weight:600;font-size:15px">${role(v)} Now the road for your ${v.mine ? "second" : "first"} settlement.</div>
         <p class="note">Click a road next to it. It's rated against the advisor's road with a deep search.</p>`);
@@ -459,7 +477,7 @@ async function drillPage(first) {
   };
   const reveal = (v) => {
     const r = v.result, ok = r.loss < 2, same = r.same ?? r.you.text === r.best.text, total = v.results.reduce((t, x) => t + x.loss, 0), what = r.kind === "road" ? "road" : "spot";
-    drill = { ...v, next: v.done ? () => drillPage() : () => ask(v) };
+    drill = { ...v, seed: drill?.seed, next: v.done ? () => drillPage() : () => ask(v) };
     page(r.svg, `<div class="head" style="font-weight:600;font-size:15px">${bigGrade(r.loss)}${same ? `<b class='won'>You found the advisor's ${what}</b>` : ok ? `<b class='won'>As good as the advisor's ${what}</b> (within 2 points, which is search noise)` : `<b class="lost">${r.loss} points worse</b> than the advisor's ${what} ${badge(r.loss, true)}`}</div>
       <p><span class="lg ring you"></span><b>You:</b> ${esc(r.you.text)} · <b>${r.you.win}%</b><br><span class="lg ring adv"></span><b>Advisor:</b> ${esc(r.best.text)} · <b>${r.best.win}%</b></p>
       <p class="note">Win chances after each ${r.kind === "road" ? "road" : "settlement"}, from a deep search. The advisor's plan is dashed on the board.</p>
@@ -476,19 +494,73 @@ async function drillPage(first) {
     try { reveal(await post(`/analysis/drill/${drill.id}/pick`, road ? { edge: c } : { corner: c })); }
     catch (e) { drill.busy = false; side(`<p class="lost">Couldn't rate that spot: ${esc(String(e))}</p><p><button id="dagain">New board</button></p>`); $("#dagain").onclick = () => drillPage(); }
   };
-  page('<div class="skel" style="height:520px"></div>', `<div class="head" style="font-weight:600">Dealing a new board…</div><p class="note">The advisor places first on half the boards.</p>`);
-  try { ask(await post("/analysis/drill/new", { first: first ?? null })); }
+  drill = null;
+  page('<div class="skel" style="height:520px"></div>', `<div class="head" style="font-weight:600">${seed != null ? "Dealing that board again…" : "Dealing a new board…"}</div><p class="note">The advisor places first on half the boards, and its first settlement takes a deep search (about 3 s). The next board is dealt in the background while you play this one, so it's ready at once.</p>`);
+  try { ask(await post("/analysis/drill/new", { first: first ?? null, seed: seed ?? null })); }
   catch (e) { side(`<p class="lost">Couldn't deal a board: ${esc(String(e))}</p>`); }
+}
+// "Find the win": a position from self-play on a fresh board where you can win this turn, but only with two or
+// more moves in the right order (a bank trade first, a road before the settlement...). Play them one at a time;
+// a move that throws the win away ends the puzzle and shows the winning line.
+async function winPage(replay) {
+  prac.opts = []; prac.pick = null; prac.next = null; prac.retry = null;
+  const page = (svg, h) => {
+    $("#app").innerHTML = pracHead(" · find the win") + `<div class="rv" style="grid-template-columns:minmax(0,1fr) 420px"><div class="card prac" id="board">${svg}</div><div><div class="card" id="wside">${h}</div><div class="card" id="wrecent" style="margin-top:12px"></div></div></div>`;
+    pracBind();
+  };
+  page('<div class="skel" style="height:520px"></div>', `<div class="head" style="font-weight:600">${replay ? "Setting up that puzzle again…" : "Finding a puzzle…"}</div><p class="note">The advisor plays games on fresh boards until one of them reaches a position you can win this turn with a line of moves. That usually takes a few seconds; the next puzzle is found in the background while you solve this one.</p>`);
+  let v;
+  try { v = await post("/analysis/puzzle/new", { replay: replay ?? null }); }
+  catch (e) { $("#wside").innerHTML = `<p class="lost">Couldn't set up a puzzle: ${esc(String(e))}</p><p><button id="wagain">Try again</button></p>`; $("#wagain").onclick = () => winPage(); return; }
+  const id = v.id, key = v.key;
+  const cards = (c) => Object.entries(c).filter(([, n]) => n).map(([r, n]) => `${n} ${r}`).join(", ") || "none";
+  const ports = (c) => Object.entries(c).filter(([, n]) => n < 4).map(([r, n]) => `${r} ${n}:1`).join(", ") || "4:1 only";
+  const show = (v) => {
+    const y = v.you, t = v.them, done = v.status !== "playing";
+    const state = `<table class="wstate"><tr><td><b>You</b></td><td><b>${y.vp}</b> of ${v.target} VP${y.lr ? " · longest road" : ""}${y.la ? " · largest army" : ""}</td></tr>
+      <tr><td>Cards</td><td>${cards(y.cards)}</td></tr><tr><td>Dev cards</td><td>${y.dev.concat(y.dev_new.map((d) => d + " (new, can't play)")).join(", ") || "none"}</td></tr>
+      <tr><td>Trades</td><td>${ports(y.ratio)}</td></tr><tr><td>Road</td><td>${y.road} long</td></tr>
+      <tr><td><b>Them</b></td><td>${t.vp} VP shown · ${t.cards} cards · ${t.dev} dev cards · road ${t.road}${t.lr ? " · longest road" : ""}${t.la ? " · largest army" : ""}</td></tr></table>`;
+    const played = v.played.length ? `<p class="note">So far: ${v.played.map(esc).join(", then ")}</p>` : "";
+    let h;
+    if (!done) {
+      h = `<div class="head" style="font-weight:600;font-size:15px">Win this turn. ${v.played.length ? "Keep going: what's next?" : "You've already rolled: what do you play first?"}</div>
+        <p class="note">Every card you hold is shown, and dice don't matter: there's a sure win here. Hover a move to see it on the board.</p>${state}${played}
+        <div id="opts" class="wopts">${v.options.map((o, i) => `<button class="opt" data-i="${i}"><span>${i < 9 ? `<kbd>${i + 1}</kbd> ` : ""}${esc(o.text)}</span></button>`).join("")}</div>`;
+    } else {
+      const ok = v.status === "solved";
+      h = `<div class="head" style="font-weight:600;font-size:15px">${ok ? `<span class="grade big A">A</span><b class="won">Solved: you won in ${v.played.length} moves</b>` : `<span class="grade big E">E</span><b class="lost">That move lets the win slip</b>`}</div>
+        ${ok ? "" : `<p>You played: ${v.played.map(esc).join(", then ")}.</p>`}
+        <p><b>${ok ? "Your line" : "The winning line"}:</b> ${v.line.map(esc).join(", then ")}.${ok ? "" : " Its builds are dashed and numbered on the board."}</p>
+        <p class="note">${ok ? "" : "After your last move there's no sure win left this turn. "}A puzzle counts as solved only if you win before ending your turn.</p>${state}
+        <p><button id="wnext" title="Enter">New puzzle →</button> <button id="wretry" title="R">Try again</button></p>`;
+    }
+    $("#board").innerHTML = v.svg; $("#wside").innerHTML = h;
+    const ghosts = (i) => document.querySelectorAll("#board .ghost").forEach((g) => g.classList.toggle("show", +g.dataset.i === i));
+    let busy = false;
+    const pick = async (i) => {
+      if (busy || done || !v.options[i]) return; busy = true;
+      try { show(await post(`/analysis/puzzle/${id}/move`, { action: v.options[i].a })); }
+      catch (e) { busy = false; $("#wside").insertAdjacentHTML("beforeend", `<p class="lost">${esc(String(e))}</p>`); }
+    };
+    document.querySelectorAll("#wside button.opt").forEach((b) => { const i = +b.dataset.i; b.onclick = () => pick(i); b.onmouseenter = () => ghosts(i); b.onmouseleave = () => ghosts(-1); });
+    const retry = async () => show(await post(`/analysis/puzzle/${id}/move`, { reset: true }));
+    prac.pick = pick; prac.next = done ? () => winPage() : null; prac.retry = retry;
+    if (done) { ghosts(0); $("#wnext").onclick = () => winPage(); $("#wretry").onclick = retry; recentInto($("#wrecent"), "puzzle", key, (k) => winPage(k)); }
+  };
+  show(v);
+  recentInto($("#wrecent"), "puzzle", key, (k) => winPage(k));
 }
 function pracKey(e) {
   const k = e.key;
-  if (drill && pracMode() === "openings" && openSrc() === "new") {
-    if (k === "Enter" && drill.next) drill.next(); else if (k === "o" || k === "O") { localStorage.setItem("pracMode", "mistakes"); practicePage(); } else return;
+  if (k === "o" || k === "O") { localStorage.setItem("pracMode", nextMode()); practicePage(); e.preventDefault(); return; }
+  if (pracMode() === "openings" && openSrc() === "new") {
+    if (k === "Enter" && drill?.next) drill.next(); else return;
     e.preventDefault(); return;
   }
   if (/^[1-9]$/.test(k)) prac.pick?.(+k - 1);
   else if (k === "Enter" || k === "n" || k === "N") prac.next?.();
-  else if (k === "o" || k === "O") { localStorage.setItem("pracMode", pracMode() === "openings" ? "mistakes" : "openings"); practicePage(); }
+  else if ((k === "r" || k === "R") && prac.retry) prac.retry();
   else return;
   e.preventDefault();
 }
@@ -949,7 +1021,7 @@ window.addEventListener("hashchange", route);
 $("#keysBtn").onclick = () => showKeys(true);
 $("#keys").onclick = (e) => { if (e.target.id === "keys") showKeys(false); };
 $("#theme").onclick = () => { localStorage.setItem("analysisTheme", document.documentElement.classList.contains("dark") ? "light" : "dark"); theme(); };
-setInterval(async () => { if (current || location.hash.startsWith("#/game/")) return; const was = lib && lib.status.done; await loadLib(); if (lib.status.done !== was && !current) listPage()(); }, 3000);
+setInterval(async () => { if (current || location.hash.startsWith("#/game/") || location.hash.startsWith("#/practice")) return; const was = lib && lib.status.done; await loadLib(); if (lib.status.done !== was && !current) listPage()(); }, 3000);
 route();
 </script>
 </body>

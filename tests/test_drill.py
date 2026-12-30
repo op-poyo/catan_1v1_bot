@@ -47,7 +47,7 @@ class FakeAdvisor:
 
 @pytest.mark.parametrize("first", [True, False])
 def test_a_drill_plays_the_draft_in_snake_order(first):
-    d = Drill(FakeAdvisor(), random.Random(3), first)
+    d = Drill(FakeAdvisor(), 3, first)
     assert d.k == (0 if first else 1)
     picks = []
     while not d.done:
@@ -61,3 +61,38 @@ def test_a_drill_plays_the_draft_in_snake_order(first):
     assert sorted(owners) == sorted([d.game.me] * 2 + [d.game.opp] * 2)
     assert sum(len(h) for h in d.hand.values()) >= 2
     assert all(p["loss"] >= 0 for p in picks)
+
+
+def test_history_keeps_last_20_per_kind(tmp_path):
+    from catan1v1.colonist.drill import History
+
+    h = History(str(tmp_path / "p.json"))
+    for i in range(25):
+        h.add({"kind": "drill", "key": str(i), "lost": i})
+    h.add({"kind": "puzzle", "key": "x", "solved": True})
+    h.add({"kind": "drill", "key": "24", "lost": 0})
+    again = History(str(tmp_path / "p.json"))
+    drills = [x for x in again.items if x["kind"] == "drill"]
+    assert len(drills) == 20 and drills[0]["key"] == "5" and again.get("drill", "24")["lost"] == 0
+    assert again.get("puzzle", "x")["solved"]
+
+
+def test_puzzle_solve_and_fail():
+    import pytest
+
+    from catan1v1.colonist.advisor import DEFAULT_MODEL, Advisor
+    from catan1v1.colonist.puzzle import Puzzle, find
+
+    adv = Advisor(DEFAULT_MODEL, sims=50)
+    data = next(d for s in range(40) if (d := find(adv, s, s % 2 == 0)))
+    p = Puzzle(data)
+    assert len(p.line) >= 2 and p.view()["status"] == "playing"
+    for a in list(p.line):
+        v = p.move(int(a))
+    assert v["status"] == "solved" and v["line"] == v["played"]
+    p.reset()
+    end = next(o["a"] for o in p.view()["options"] if o["kind"] == "end_turn")
+    v = p.move(end)
+    assert v["status"] == "failed" and len(v["line"]) >= 2
+    with pytest.raises(ValueError):
+        p.move(end)

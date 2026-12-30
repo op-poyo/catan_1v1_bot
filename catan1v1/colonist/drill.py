@@ -8,6 +8,7 @@ import json
 import os
 import random
 import threading
+import time
 import uuid
 
 from ..core import engine as E
@@ -64,9 +65,9 @@ def deal(rng: random.Random, first: bool) -> ColonistGame:
 class Drill:
     """One board's draft. ``seq`` is who places each of the four settlements (snake order)."""
 
-    def __init__(self, adv, rng: random.Random, first: bool):
-        self.adv, self.first = adv, first
-        self.game = deal(rng, first)
+    def __init__(self, adv, seed: int, first: bool):
+        self.adv, self.first, self.seed = adv, first, seed
+        self.game = deal(random.Random(seed), first)
         a, b = self.game.order
         self.seq, self.k, self.hand = [a, b, b, a], 0, {a: [], b: []}
         self.results: list[dict] = []
@@ -185,26 +186,151 @@ class Drill:
         return res
 
 
-class Drills:
-    """The drills in progress (a few at most), each run with its own advisor."""
+class History:
+    """Your last ``KEEP`` opening boards and puzzles, saved next to the games so you can replay them."""
 
-    def __init__(self, make_advisor):
-        self.make, self.adv, self.lock = make_advisor, None, threading.Lock()
-        self.live: dict[str, Drill] = {}
-        self.rng = random.Random()
+    KEEP = 20
 
-    def new(self, first: bool | None = None) -> dict:
+    def __init__(self, path: str | None):
+        self.path, self.lock = path, threading.Lock()
+        try:
+            self.items = json.load(open(path, encoding="utf-8")) if path and os.path.exists(path) else []
+        except (OSError, ValueError):
+            self.items = []
+
+    def add(self, item: dict) -> None:
         with self.lock:
-            if self.adv is None:
-                self.adv = self.make()
-            first = self.rng.random() < 0.5 if first is None else first
-            d = Drill(self.adv, random.Random(self.rng.random()), first)
+            self._add(item)
+
+    def _add(self, item: dict) -> None:
+        self.items = [x for x in self.items if not (x["kind"] == item["kind"] and x["key"] == item["key"])]
+        self.items.append(item | {"when": time.strftime("%Y-%m-%d %H:%M")})
+        kinds = {x["kind"] for x in self.items}
+        self.items = [x for k in kinds for x in [y for y in self.items if y["kind"] == k][-self.KEEP :]]
+        self.items.sort(key=lambda x: x["when"])
+        if self.path:
+            tmp = self.path + ".tmp"
+            json.dump(self.items, open(tmp, "w", encoding="utf-8"))
+            os.replace(tmp, self.path)
+
+    def get(self, kind: str, key: str) -> dict | None:
+        return next((x for x in self.items if x["kind"] == kind and x["key"] == key), None)
+
+
+class Drills:
+    """Opening drills and "find the win" puzzles in progress (a few of each at most), all run with one advisor.
+    A spare board and puzzle are made in the background, so the next one is ready at once."""
+
+    def __init__(self, make_advisor, history: str | None = None):
+        self.make, self.advs = make_advisor, {}
+        self.locks = {"drill": threading.Lock(), "puzzle": threading.Lock(), "play": threading.Lock()}
+        self.lock = self.locks["drill"]
+        self.live: dict[str, Drill] = {}
+        self.puzzles: dict[str, object] = {}
+        self.spare: dict[str, object] = {}
+        self.filling: set[str] = set()
+        self.rng = random.Random()
+        self.history = History(history)
+
+    def _advisor(self, kind: str = "drill"):
+        """One advisor for drills and one for puzzles, so a puzzle search never holds up rating a spot."""
+        if kind not in self.advs:
+            self.advs[kind] = self.make()
+        return self.advs[kind]
+
+    def _keep(self, store: dict, key: str, item) -> dict:
+        store.update(dict(list(store.items())[-7:]) | {key: item})
+        for k in list(store)[:-8]:
+            store.pop(k)
+        return store
+
+    def _prefill(self, kind: str) -> None:
+        if kind in self.spare or kind in self.filling:
+            return
+        self.filling.add(kind)
+
+        def run():
+            try:
+                with self.locks[kind]:
+                    self.spare[kind] = self._make(kind)
+            except Exception:  # noqa: BLE001 - a spare is only a head start
+                pass
+            finally:
+                self.filling.discard(kind)
+
+        threading.Thread(target=run, daemon=True).start()
+
+    def _make(self, kind: str, seed: int | None = None, first: bool | None = None):
+        seed = self.rng.randrange(1 << 30) if seed is None else int(seed)
+        first = self.rng.random() < 0.5 if first is None else bool(first)
+        if kind == "drill":
+            return Drill(self._advisor(), seed, first)
+        from .puzzle import Puzzle, find
+
+        for _ in range(20):
+            data = find(self._advisor("puzzle"), seed, first)
+            if data:
+                return Puzzle(data)
+            seed, first = self.rng.randrange(1 << 30), self.rng.random() < 0.5
+        raise ValueError("couldn't find a puzzle: try again")
+
+    def new(self, first: bool | None = None, seed: int | None = None) -> dict:
+        with self.lock:
+            d = self.spare.pop("drill", None) if first is None and seed is None else None
+            d = d or self._make("drill", seed, first)
             key = uuid.uuid4().hex[:10]
-            self.live = dict(list(self.live.items())[-7:]) | {key: d}
-            return {"id": key} | d.view()
+            self._keep(self.live, key, d)
+            out = {"id": key, "seed": d.seed} | d.view()
+        self._prefill("drill")
+        return out
 
     def pick(self, key: str, corner: int | None = None, edge: int | None = None) -> dict:
         with self.lock:
             d = self.live[key]
             res = d.pick(corner) if edge is None else d.road(edge)
+            if d.done:
+                lost = sum(r["loss"] for r in d.results)
+                self.history.add({"kind": "drill", "key": str(d.seed), "seed": d.seed, "first": d.first,
+                                  "lost": lost, "losses": [r["loss"] for r in d.results]})  # fmt: skip
             return {"id": key, "result": res, "results": d.results} | d.view()
+
+    def puzzle(self, replay: str | None = None) -> dict:
+        from .puzzle import Puzzle
+
+        if replay is not None:
+            item = self.history.get("puzzle", replay)
+            if item is None:
+                raise KeyError(replay)
+            p = Puzzle(item["data"])
+        else:
+            p = self.spare.pop("puzzle", None)
+            if p is None:
+                with self.locks["puzzle"]:
+                    p = self.spare.pop("puzzle", None) or self._make("puzzle")
+        key = uuid.uuid4().hex[:10]
+        with self.locks["play"]:
+            self._keep(self.puzzles, key, p)
+            out = {"id": key, "key": str(p.data["seed"])} | p.view()
+        self._prefill("puzzle")
+        return out
+
+    def puzzle_move(self, key: str, action: int | None = None, reset: bool = False) -> dict:
+        """Puzzle moves only need the exact win check, not the net, so they never wait for a puzzle search."""
+        with self.locks["play"]:
+            p = self.puzzles[key]
+            if reset:
+                p.reset()
+                return {"id": key} | p.view()
+            out = p.move(int(action))
+            if p.status != "playing":
+                self.history.add({"kind": "puzzle", "key": str(p.data["seed"]), "data": p.data,
+                                  "solved": p.status == "solved", "steps": p.data["steps"]})  # fmt: skip
+            return {"id": key} | out
+
+    def warm(self) -> None:
+        """Start on a spare board and puzzle, e.g. when you open Practice."""
+        self._prefill("drill")
+        self._prefill("puzzle")
+
+    def recent(self) -> list[dict]:
+        return [{k: v for k, v in x.items() if k != "data"} for x in self.history.items][::-1]
