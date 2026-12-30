@@ -672,7 +672,8 @@ class Advisor:
             g2 = E.Game(seed=0, config=cfg)
             g2.set_state({k: (np.asarray(x, np.int32) if k.endswith("_res") else x) for k, x in st2.items()})
             after = sign * self._scores(g2, dec)[1]
-            out.append({"text": text, "accept": _pct(after), "decline": _pct(base), "delta": _pct(after) - _pct(base)})
+            delta = round(_pct(after) - _pct(base), 1)
+            out.append({"text": text, "accept": _pct(after), "decline": _pct(base), "delta": delta, "ok": delta >= 0})
         return out
 
     def advise_twosheep(self, game) -> dict:

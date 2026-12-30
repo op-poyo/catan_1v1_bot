@@ -25,8 +25,8 @@ A_BUILDING = (0, 4, 6, 7)  # nothing chosen yet, or a build button pressed
 TS_SETUP, TS_ROLL, TS_TURN, TS_OVER = 0, 1, 2, 3
 C2J = {1: 1, 2: 0, 3: 2, 4: 3, 5: 4}
 J2C = {v: k for k, v in C2J.items()}
-RES_NAME = ("brick", "lumber", "wool", "grain", "ore")
-TILE_NAME = {0: "desert", 1: "lumber", 2: "brick", 3: "wool", 4: "grain", 5: "ore"}
+RES_NAME = ("brick", "wood", "wool", "grain", "ore")
+TILE_NAME = {0: "desert", 1: "wood", 2: "brick", 3: "wool", 4: "grain", 5: "ore"}
 # Colonist development-card enums -> engine order (knight, vp, road building, year of plenty, monopoly).
 DEV = {11: D.KNIGHT, 12: D.VPCARD, 13: D.MONO, 14: D.ROADB, 15: D.YOP}
 HIDDEN_DEV = 10

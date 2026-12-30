@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import copy
 import glob
+import hashlib
 import json
 import os
 import threading
@@ -321,10 +322,24 @@ def _compare(adv, rec: dict, i: int, snap: ColonistGame, line: list | None, nxt:
         pass
 
 
-def worth(a: dict) -> list[dict]:
-    """The changes since ``a`` was made that are worth a rescan."""
+NET_CHANGE = {"version": "net", "advisor": "new model", "rescan": True,
+              "what": "A newer model: its move costs and mistake labels replace the old ones"}  # fmt: skip
+
+
+def net_id(path: str) -> str:
+    """A short fingerprint of a model file, so analyses made with another net are flagged for a rescan."""
+    try:
+        with open(path, "rb") as f:
+            return hashlib.sha1(f.read()).hexdigest()[:12]
+    except OSError:
+        return ""
+
+
+def worth(a: dict, net: str = "") -> list[dict]:
+    """The changes since ``a`` was made that are worth a rescan, including a different net than ``net``."""
     v = a.get("version") or 0
-    return [c for c in CHANGES if c["version"] > v and c["rescan"]]
+    out = [c for c in CHANGES if c["version"] > v and c["rescan"]]
+    return out + [NET_CHANGE] if net and a.get("net") and a["net"] != net else out
 
 
 def summary(a: dict) -> dict:
@@ -397,6 +412,7 @@ class Library:
 
     def __init__(self, folder: str, model: str, sims: int = SIMS, advisor=None, busy=lambda: False):
         self.folder, self.model, self.sims, self.busy = folder, model, sims, busy
+        self.net = net_id(model)
         self.cache = os.path.join(folder, ".analysis")
         self._adv = advisor
         self._lock = threading.Lock()
@@ -431,12 +447,12 @@ class Library:
                 waiting.append(name)
                 rows.append({"file": name, "pending": True, "error": self.status["errors"].get(name)})
             else:
-                w = [c["version"] for c in worth(a)]
+                w = [c["version"] for c in worth(a, self.net)]
                 rows.append(summary(a) | {"version": a.get("version"), "worth": w, "queued": name in self.queued})
         done = [r for r in rows if not r.get("pending")]
         return {"folder": os.path.abspath(self.folder), "games": rows, "calibration": calibration(done),
                 "status": dict(self.status), "waiting": len(waiting), "low": LOW, "sims": self.sims,
-                "version": VERSION, "changes": CHANGES}  # fmt: skip
+                "version": VERSION, "changes": CHANGES + [NET_CHANGE]}  # fmt: skip
 
     def todo(self) -> list[str]:
         """Games to analyse: new ones (or changed since), and old ones asked to be redone."""
@@ -498,6 +514,7 @@ class Library:
                 try:
                     size = os.path.getsize(src)
                     a = analyse_game(src, self._advisor(), self._halt)
+                    a["net"] = self.net
                     a.update(size=size, sims=self.sims, made=time.strftime("%Y-%m-%d %H:%M"))
                     os.makedirs(self.cache, exist_ok=True)
                     tmp = self._cached(name) + ".tmp"
@@ -537,7 +554,7 @@ def attach(app, lib: Library) -> None:
         a = lib.load(name)
         if a is None:
             raise HTTPException(404, "not analysed yet")
-        return a | {"worth": worth(a), "queued": name in lib.queued}
+        return a | {"worth": worth(a, lib.net), "queued": name in lib.queued}
 
     @app.get("/analysis/position/{name}/{i}")
     def position(name: str, i: int):

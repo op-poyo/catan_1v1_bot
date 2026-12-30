@@ -34,7 +34,7 @@ def test_saved_games_are_analysed_and_served(tmp_path):
     assert a["positions"] and all(0 <= p["win"] <= 100 and p["svg"].startswith("<svg") for p in a["positions"])
     assert {p["roller"] for p in a["positions"] if p["dice"]} == {True, False}
     h = [p["hands"] for p in a["positions"] if p["hands"]]
-    names = {"brick", "lumber", "wool", "grain", "ore"}
+    names = {"brick", "wood", "wool", "grain", "ore"}
     assert h and all(set(x["you"]["res"]) == set(x["them"]["res"]) == names for x in h)
     assert all("dev" in x["you"] and "dev_hidden" in x["them"] for x in h)
     assert any(p.get("played") for p in a["positions"] if p["mine"]) and any(
@@ -100,3 +100,15 @@ def test_browser_opens_only_once_the_page_answers(monkeypatch):
     t.join(10)
     srv.shutdown()
     assert [u for u, _ in opened] == [f"http://127.0.0.1:{port}/"]
+
+
+def test_an_analysis_made_with_another_net_is_worth_a_rescan(tmp_path):
+    from catan1v1.colonist.analyse import NET_CHANGE, VERSION, net_id, worth
+
+    a, b = tmp_path / "a.pt", tmp_path / "b.pt"
+    a.write_bytes(b"one net")
+    b.write_bytes(b"a better net")
+    old = {"version": VERSION, "net": net_id(str(a))}
+    assert net_id(str(a)) != net_id(str(b)) and net_id(str(tmp_path / "none.pt")) == ""
+    assert worth(old, net_id(str(a))) == [] and worth(old, net_id(str(b))) == [NET_CHANGE]
+    assert worth({"version": VERSION}, net_id(str(b))) == []  # made before nets were recorded

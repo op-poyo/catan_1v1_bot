@@ -11,7 +11,7 @@ import numpy as np
 
 from ..core import engine as E
 
-RES = ("brick", "lumber", "wool", "grain", "ore")
+RES = ("brick", "wood", "wool", "grain", "ore")
 
 
 class VincoGame:
@@ -65,7 +65,7 @@ def describe(st: dict, a: int) -> dict:
         return {"kind": "move_robber", "text": f"Robber to {num} {RES[res]}" if num else "Robber to desert"}
     name = E.action_name(a)
     kind, _, arg = name.partition("(")
-    arg = arg.rstrip(")").replace("wood", "lumber").replace("sheep", "wool").replace("wheat", "grain")
+    arg = arg.rstrip(")").replace("sheep", "wool").replace("wheat", "grain")
     if kind == "trade":
         give, get = arg.split("->")
         return {"kind": "bank_trade", "text": f"Bank trade: give {give}, get {get}"}

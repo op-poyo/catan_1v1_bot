@@ -149,13 +149,12 @@
 
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
-  const RES = [["brick", "#c8552b", "#fff"], ["lumber", "#1f6b2a", "#fff"], ["wool", "#a5d66f", "#111"], ["grain", "#f2c230", "#111"],
+  const RES = [["brick", "#c8552b", "#fff"], ["wood", "#1f6b2a", "#fff"], ["wool", "#a5d66f", "#111"], ["grain", "#f2c230", "#111"],
     ["ore", "#8d939c", "#fff"]];
 
   function oppHtml(o) {
     if (!o) return "";
-    const res = RES.map(([r, c, t]) => `<span style="background:${c};color:${t}" title="${r}">` +
-      `<small style="font-weight:500;opacity:.8">${r[0].toUpperCase()}</small> ${o.res[r]}</span>`).join("");
+    const res = RES.map(([r, c, t]) => `<span style="background:${c};color:${t}">${r} ${o.res[r] ?? o.res.lumber ?? 0}</span>`).join("");
     const hist = (o.hist || []).slice(-4).reverse().map((h) =>
       h.d.map(([r, n]) => `${n > 0 ? "+" : "−"}${Math.abs(n)} ${r}`).join(" ") + (h.why ? ` (${h.why})` : "")).join(" · ");
     const DEVCOL = { knight: "#7e57c2", vp: "#f9a825", "road building": "#8d6e63",
@@ -362,8 +361,8 @@
         `</div>`).join("") +
       (a.trades || []).map((t) => t.error ? `<div class="n">${esc(t.text)} (${esc(t.error)})</div>` :
         `<div class="opp" style="border:1px solid ${t.delta >= 0 ? "#c6e26b" : "#ef9a9a"}">${esc(t.text)}<br>` +
-        `<b>${t.delta >= 0 ? "Accept" : "Decline"}</b>: ${t.accept}% if accepted vs ${t.decline}% now ` +
-        `(${t.delta >= 0 ? "+" : ""}${t.delta})</div>`).join("") +
+        `<b>${t.delta >= 0 ? "Accept" : "Decline"}</b>: ${t.accept}% after the swap vs ${t.decline}% now ` +
+        `(${t.delta >= 0 ? "+" : ""}${t.delta})${t.delta < 0 ? " · worse for you" : ""}</div>`).join("") +
       (a.svg ? `<div class="map">${a.svg}</div>` : "") +
       oppHtml(a.opp) +
       (a.warnings || []).map((w) => `<div class="w">⚠ ${esc(w)}</div>`).join("") +
