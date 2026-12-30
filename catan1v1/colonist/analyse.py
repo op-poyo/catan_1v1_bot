@@ -631,7 +631,6 @@ def attach(app, lib: Library) -> None:
 
         return Advisor(lib.model, sims=lib.sims)
 
-    os.makedirs(lib.cache, exist_ok=True)
     drills = Drills(_drill_advisor, os.path.join(lib.cache, "practice.json"))
 
     @app.post("/analysis/drill/new")

@@ -143,6 +143,8 @@ def create_app(model: str = DEFAULT_MODEL) -> FastAPI:
                 pass
             if saved["file"] and saved["id"] == snap.game_id:
                 out["game_file"] = os.path.basename(saved["file"])
+        if snap.game_id is not None:
+            out["game_id"] = str(snap.game_id)
         if snap.ready:
             try:
                 extra = [(b["i"], b, col) for key, col in (("options", snap.me), ("threats", snap.opp))

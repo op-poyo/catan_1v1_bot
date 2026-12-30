@@ -209,6 +209,7 @@ class History:
         self.items = [x for k in kinds for x in [y for y in self.items if y["kind"] == k][-self.KEEP :]]
         self.items.sort(key=lambda x: x["when"])
         if self.path:
+            os.makedirs(os.path.dirname(self.path) or ".", exist_ok=True)
             tmp = self.path + ".tmp"
             json.dump(self.items, open(tmp, "w", encoding="utf-8"))
             os.replace(tmp, self.path)

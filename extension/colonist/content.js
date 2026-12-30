@@ -12,6 +12,21 @@
   const LEVELS = [["fast", 50], ["normal", 200], ["strong", 800]];
   let sims = +localStorage.getItem("catanAdvisorSims") || 200, simsSent = 0;
   let onBoard = localStorage.getItem("catanAdvisorBoard") !== "0", ov;
+  // Coach mode: which parts of the advice you see. Set before each game (the panel asks when a new game starts)
+  // and changeable at any time with the ⚙ button or Alt+C.
+  const COACH = [["win", "Win chance", "your win chance, per move and over the game"],
+    ["moves", "Move advice", "the advisor's moves, the winning line and the ghost on the board"],
+    ["plan", "Plan & threats", "our plan, build options and their threats (side panel)"],
+    ["cards", "Card counting", "the opponent's cards and dev-card odds"],
+    ["review", "Review & luck", "your last move's rating, the graph and dice luck"],
+    ["map", "Mini-map", "the small board in the panel"]];
+  const PRESETS = [["Full help", { win: 1, moves: 1, plan: 1, cards: 1, review: 1, map: 1 }],
+    ["Counting only", { win: 0, moves: 0, plan: 0, cards: 1, review: 0, map: 0 }],
+    ["Review only", { win: 0, moves: 0, plan: 0, cards: 0, review: 1, map: 0 }]];
+  const coach = Object.assign({ win: 1, moves: 1, plan: 1, cards: 1, review: 1, map: 1, ask: 1 },
+    JSON.parse(localStorage.getItem("catanAdvisorCoach") || "{}"));
+  let coachOpen = false, toggleCoach;
+  const saveCoach = () => localStorage.setItem("catanAdvisorCoach", JSON.stringify(coach));
   // Colonist draws hex size 0.0716·h with the centre tile at (0.481·h, 0.4717·h) from the canvas's top-left
   // (h = canvas height; measured at several window sizes). The mini-map's hex size is 22 units.
   const HEX = 0.0716, CX = 0.481, CY = 0.4717, MINI = 22;
@@ -84,11 +99,23 @@
       details.lk{margin-top:6px;font-size:11px;color:#b0bec5}details.lk summary{cursor:pointer}
       .cap{color:#78909c;font-size:10px;margin:0 0 2px}
       .kept{opacity:.65}
-      .good{color:#c6e26b}.bad{color:#ef9a9a}</style>
-      <div class="p"><div class="h"><span>Catan advisor</span><span><button class="q" title="keyboard shortcuts">?</button><button class="hide" title="hide (Alt+H)">–</button></span></div>
-      <div class="help"><kbd>Alt+H</kbd> hide · <kbd>Alt+B</kbd> ghost on board<br><kbd>Alt+1</kbd>–<kbd>4</kbd> show a move · <kbd>Alt+N</kbd> next move<br>Hover a move or a spot to see it on the board; click to keep it.</div>
+      .good{color:#c6e26b}.bad{color:#ef9a9a}
+      .coach{display:none;padding:2px 10px 8px;border-bottom:1px solid #2e3447;margin-bottom:6px}.coach.on{display:block}
+      .coach .t{font-weight:600;margin:2px 0 4px}.coach .sw{width:100%;padding:3px 0;font-size:12px;justify-content:flex-start}
+      .coach .sw span{color:#78909c;font-size:10px;margin-left:auto;text-align:right;max-width:120px}
+      .coach .pre{display:flex;gap:4px;margin:4px 0 6px}.coach .pre button{flex:1;background:#2a3040;color:#ddd;border:0;border-radius:4px;padding:3px 0;cursor:pointer;font-size:11px}
+      .coach .pre button:hover{background:#3a4256}.coach .ask{font-size:11px;color:#90a4ae}
+      .coach .done{display:block;width:100%;margin-top:6px;background:#c6e26b;color:#111;border:0;border-radius:6px;padding:4px;font-weight:600;cursor:pointer;font-size:12px}
+      .hid{color:#78909c;font-size:11px;padding:4px 0}</style>
+      <div class="p"><div class="h"><span>Catan advisor</span><span><button class="cg" title="coach mode: what to show (Alt+C)">⚙</button><button class="q" title="keyboard shortcuts">?</button><button class="hide" title="hide (Alt+H)">–</button></span></div>
+      <div class="help"><kbd>Alt+H</kbd> hide · <kbd>Alt+B</kbd> ghost on board · <kbd>Alt+C</kbd> coach mode<br><kbd>Alt+1</kbd>–<kbd>4</kbd> show a move · <kbd>Alt+N</kbd> next move<br>Hover a move or a spot to see it on the board; click to keep it.</div>
       <div class="lv"><span class="seg" title="search strength: stronger is slower">${LEVELS.map(([n, v]) =>
         `<button data-s="${v}">${n}</button>`).join("")}</span><button class="sw" data-b="1" title="show the selected move on the Colonist board (Alt+B)"><i></i>on board</button></div>
+      <div class="coach"><div class="t">Coach mode: what to show this game</div>
+        <div class="pre">${PRESETS.map(([n], i) => `<button data-p="${i}">${n}</button>`).join("")}</div>
+        ${COACH.map(([k, n, d]) => `<button class="sw" data-c="${k}" title="${d}"><i></i>${n}<span>${d}</span></button>`).join("")}
+        <button class="sw ask" data-c="ask" title="open this before each new game"><i></i>Ask before each game</button>
+        <button class="done">Done</button></div>
       <div class="b"></div></div>`;
     panel = root.querySelector(".p");
     body = root.querySelector(".b");
@@ -99,6 +126,15 @@
       place();
     };
     root.querySelector("button.hide").onclick = toggleHide;
+    const cbox = root.querySelector(".coach");
+    const cmark = () => cbox.querySelectorAll("button[data-c]").forEach((b) => b.classList.toggle("on", !!coach[b.dataset.c]));
+    const capply = () => { saveCoach(); cmark(); if (lastA) show(lastA); place(); };
+    cbox.querySelectorAll("button[data-c]").forEach((b) => (b.onclick = () => { coach[b.dataset.c] = coach[b.dataset.c] ? 0 : 1; capply(); }));
+    cbox.querySelectorAll("button[data-p]").forEach((b) => (b.onclick = () => { Object.assign(coach, PRESETS[+b.dataset.p][1]); capply(); }));
+    toggleCoach = (on = !coachOpen) => { coachOpen = on; cbox.classList.toggle("on", on); if (on && hidden) toggleHide(); };
+    cbox.querySelector(".done").onclick = () => toggleCoach(false);
+    root.querySelector("button.cg").onclick = () => toggleCoach();
+    cmark();
     root.querySelector("button.q").onclick = () => root.querySelector(".help").classList.toggle("on");
     const mark = () => lv.querySelectorAll("button").forEach((b) =>
       b.classList.toggle("on", b.dataset.b ? onBoard : +b.dataset.s === sims));
@@ -270,7 +306,7 @@
       document.documentElement.appendChild(ov);
     }
     const r = c && c.getBoundingClientRect();
-    if (!r || !r.height || !onBoard || hidden) { ov.style.display = "none"; return; }
+    if (!r || !r.height || !onBoard || hidden || !coach.moves) { ov.style.display = "none"; return; }
     let hex = HEX * r.height, cx = CX * r.height, cy = CY * r.height;
     if (bt && bt[3] > 0) {
       const [size, x, y, sw] = bt, u = r.width / sw;
@@ -338,6 +374,10 @@
     }
     const key = a.moves.map((m) => m.text).join("|");
     if (key !== selKey) { sel = 0; selKey = key; }
+    if (a.game_id && a.game_id !== localStorage.getItem("catanAdvisorGame")) {
+      localStorage.setItem("catanAdvisorGame", a.game_id);
+      if (coach.ask) toggleCoach(true);
+    }
     const over = a.moves.length === 1 && a.moves[0].text === "Game over";
     const who = over ? "" : a.my_turn ? "Your move" : "Opponent to move (their likely move)";
     const res = a.result === 1 ? "won" : a.result === 0 ? "lost" : "";
@@ -346,16 +386,17 @@
         `<div class="n" style="margin-top:4px">ready a few minutes after the game</div>` : "") + `</div>`;
     const anyWin = a.moves.some((m) => m.win != null);
     body.innerHTML = overHtml +
-      `<div>${a.win == null ? "" : `<span class="win">${shownWin == null ? a.win : Math.round(shownWin)}%</span> win chance`}</div><div class="n">${who}</div>` +
+      (!coach.win ? "" : `<div>${a.win == null ? "" : `<span class="win">${shownWin == null ? a.win : Math.round(shownWin)}%</span> win chance`}</div>`) + `<div class="n">${who}</div>` +
       (a.pending ? `<div class="prog"><i></i></div><div class="n prog-t">Net's instant pick; searching…</div>` :
         a.ready ? `<div class="n">Searched ahead while you waited</div>` : "") +
-      (a.winning && !over ? stepsHtml(a.steps) : "") +
-      reviewHtml(a.review, over) + luckHtml(a.luck, over) +
-      (over ? "" : `<div class="mh"><span>Move</span><span title="win: your win chance after the move · ` +
-        `search: share of the search spent on it">${anyWin ? "win · " : ""}search</span></div>`) +
-      (over ? [] : a.moves).map((m, i) => `<div class="mv${i === 0 ? " top" : ""}" data-i="${i}" title="click to keep it on the board">` +
+      (a.winning && !over && coach.moves ? stepsHtml(a.steps) : "") +
+      (coach.review ? reviewHtml(a.review, over) + luckHtml(a.luck, over) : "") +
+      (over || coach.moves ? "" : `<div class="hid">Move advice is off in coach mode (⚙ or Alt+C to change).</div>`) +
+      (over || !coach.moves ? "" : `<div class="mh"><span>Move</span><span title="win: your win chance after the move · ` +
+        `search: share of the search spent on it">${anyWin && coach.win ? "win · " : ""}search</span></div>`) +
+      (over || !coach.moves ? [] : a.moves).map((m, i) => `<div class="mv${i === 0 ? " top" : ""}" data-i="${i}" title="click to keep it on the board">` +
         `${esc(m.text)}${m.wins ? `<span class="wins">WINS</span>` : i === 0 && a.moves.length > 1 ? `<span class="best">BEST</span>` : ""}` +
-        `<span class="pct">${m.win != null ? `<b>${m.win}%</b>` : ""}<i>${m.p}%</i></span>` +
+        `<span class="pct">${m.win != null && coach.win ? `<b>${m.win}%</b>` : ""}<i>${m.p}%</i></span>` +
         ((m.line || []).slice(1).some((x) => x.kind === "build_settlement") ? `<div class="n">pairs with ` +
           m.line.slice(1).filter((x) => x.kind === "build_settlement").map((x) => esc(x.text.replace(/^Settlement at /, ""))).join(" · ") +
           `</div>` : "") +
@@ -364,8 +405,8 @@
         `<div class="opp" style="border:1px solid ${t.delta >= 0 ? "#c6e26b" : "#ef9a9a"}">${esc(t.text)}<br>` +
         `<b>${t.delta >= 0 ? "Accept" : "Decline"}</b>: ${t.accept}% after the swap vs ${t.decline}% now ` +
         `(${t.delta >= 0 ? "+" : ""}${t.delta})${t.delta < 0 ? " · worse for you" : ""}</div>`).join("") +
-      (a.svg ? `<div class="map">${a.svg}</div>` : "") +
-      oppHtml(a.opp) +
+      (a.svg && coach.map ? `<div class="map">${a.svg}</div>` : "") +
+      (coach.cards ? oppHtml(a.opp) : "") +
       (a.warnings || []).map((w) => `<div class="w">⚠ ${esc(w)}</div>`).join("") +
       (a.legal_mismatch || []).map((w) => `<div class="w">⚠ ${esc(w)}</div>`).join("") +
       (a.notes || []).map((w) => `<div class="n">${esc(w)}</div>`).join("");
@@ -382,11 +423,11 @@
     else if (fresh) sideKeep = { options: a.options, threats: a.threats };
     const kept = !fresh && sideKeep;
     const keptCap = `<div class="cap">from your last turn · updates on your next turn</div>`;
-    side.innerHTML = fold.side ? "" :
+    side.innerHTML = fold.side || !coach.plan ? "" :
       sec("plan", a.winning ? "Win this turn" : "Our plan", a.winning ? "Play these in order to win now" : "The builds the search expects you to make with its top move", plan && `<div class="grp${a.winning ? " winl" : ""}">${plan}</div>`) +
       sec("options", "Build options", "Best spots if you had the cards now, with your win chance after building there (compare with your win chance above). Hover or click a spot to see it on the board.", ((kept ? kept.options : a.options) || []).length && (kept ? `<div class="kept">${keptCap}${optionsHtml(kept.options || [], "", "", true)}</div>` : `<div class="cap">your win chance after you build · hover to see it on the board</div>` + optionsHtml(a.options, "", "", true))) +
       sec("threats", "Their threats", "The opponent's best spots if they had the cards, with your win chance after they build there (net only). ⚔ = also one of your best spots.", ((kept ? kept.threats : a.threats) || []).length && (kept ? `<div class="kept">${keptCap}${optionsHtml(kept.threats, "", "", false)}</div>` : `<div class="cap">your win chance if they build it · ⚔ also one of your best spots</div>` + optionsHtml(a.threats, "", "", false)));
-    sideHost.style.display = !hidden && (side.innerHTML || fold.side) ? "" : "none";
+    sideHost.style.display = !hidden && coach.plan && (side.innerHTML || fold.side) ? "" : "none";
     side.querySelectorAll(".st").forEach((t) => { t.onclick = () => fold_(t.dataset.k); });
     [...body.querySelectorAll(".mv"), ...side.querySelectorAll(".opt:not(.kept .opt)")].forEach((r) => {
       const i = +r.dataset.i;
@@ -414,6 +455,7 @@
     const k = e.code, n = (lastA && lastA.moves) ? lastA.moves.length : 0;
     if (k === "KeyH") toggleHide();
     else if (k === "KeyB") toggleBoard();
+    else if (k === "KeyC") toggleCoach();
     else if (/^Digit[1-4]$/.test(k)) pick(+k.slice(5) - 1);
     else if (k === "KeyN" && n) pick(sel >= 100 ? 0 : (sel + 1) % n);
     else return;
