@@ -10,21 +10,27 @@ stack without changing it. Everything lives in `catan1v1/four/` and `catan1v1/co
   each other player accepts or declines in turn; the offerer confirms one who accepted, or cancels. 2 offers a turn.
 - `determinize(seat, rng, hands)` redraws what a seat can't see: other players' dev cards, and their resource
   hands when a belief sampler supplies them.
-- Python reference: about 45,000 moves/s with random play. Serious self-play needs a C++ port, checked
-  move for move against this file.
+- Python reference (about 45,000 moves/s with random play), and a C++ port for self-play (`four/core4.cpp`,
+  `four/fast.py`). The C++ engine is checked against the Python one: same legal moves, same features for every
+  seat, same position after every move that doesn't depend on luck (420,000+ moves, 2-4 players, both dice).
 
 ## Net and search
 - `four/features.py`: the position from one seat, seats rotated so that seat comes first; other hands as counts.
 - `four/net.py`: residual MLP, policy over all actions and a win distribution over the 4 seats.
 - `four/search.py`: max-n PUCT. Each node keeps every seat's average share of the win and each player picks the
   move best for themselves. Every simulation samples the hidden information again.
+- The same search in C++ (`fast.Pool`) runs hundreds of searches at once and sends all their leaves to the net
+  in one GPU batch: about 65,000 net evaluations a second on a T4 with 8 CPU threads (about 300 searched moves a
+  second at 200 simulations).
 
 ## Training (`four/train.py`)
-Expert iteration, like the 1v1 loop: self-play with search (a share of seats can be outside opponents), fit the
-policy to visit counts and the value to the result, then an arena that plays each board from every seat (25% is
-even). The new net is kept only if it beats the old one.
+Expert iteration, like the 1v1 loop. The first net learns from the heuristic bots' games (`--bootstrap`). Each
+round: self-play with search on the C++ engine (a share of seats can be outside opponents), fit the policy to
+visit counts and the value to the result, then arenas against the previous best net and the heuristic bots that
+play each board from every seat (25% is even). After `--warmup` rounds, a new net is kept only if it beats the old
+one. `--python` runs the reference engine instead (slow; for checks).
 
-    python -m catan1v1.four.train loop --dir runs/four --rounds 20 --games 400 --sims 200 --workers 24
+    python -m catan1v1.four.train loop --dir runs/four --rounds 20 --games 2000 --sims 200 --envs 512
     python -m catan1v1.four.train arena --net runs/four/best.pt --opp heuristic --eval-boards 200
 
 Outside opponents (TurtleLions' `catan-rl`, TSVRN9's `settlers_of_catan_rl`, Catanatron AlphaBeta, JSettlers)
@@ -44,4 +50,3 @@ plug in through `opponent()` once an adapter maps their moves to ours. They run 
   steals between two other players are unconfirmed. Capture one game and check `incoming_offers` and `belief`.
 - No trained net: until one exists the advice uses a VP-share stand-in and says so.
 - The analysis page, Practice and the move explanations are 1v1 only.
-- C++ engine port for self-play speed.

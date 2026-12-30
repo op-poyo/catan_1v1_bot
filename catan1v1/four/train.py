@@ -24,6 +24,7 @@ import torch
 from . import bots as B
 from . import engine as E
 from . import features as F
+from . import selfplay as SP
 from .net import Net4
 from .search import Search, net_evaluator, policy_target
 
@@ -85,26 +86,53 @@ def gen(net_path: str, out: str, games: int, sims: int, workers: int, seed: int,
     return sum(len(p["pi"]) for p in parts)
 
 
-def fit(net: Net4, files: list[str], epochs: int = 2, lr: float = 3e-4, batch: int = 512) -> dict:
+def _heuristic_game(seed: int) -> dict:
+    g = E.Game(seed=seed)
+    bots = [B.HeuristicBot(seed * 4 + q) for q in range(4)]
+    rows = []
+    while not g.over:
+        a = bots[g.decision].act(g)
+        if len(g.legal_actions()) > 1:
+            pi = np.zeros(E.NUM_ACTIONS, np.float32)
+            pi[a] = 1
+            rows.append((F.observe(g, g.decision), F.mask(g), pi, g.decision))
+        g.apply(a)
+    res = g.result()
+    return {
+        "obs": np.stack([x[0] for x in rows]), "mask": np.stack([x[1] for x in rows]),
+        "pi": np.stack([x[2] for x in rows]),
+        "z": np.array([[res[(s + j) % g.n] for j in range(F.N)] for *_, s in rows], np.float32),
+    }  # fmt: skip
+
+
+def bootstrap(out: str, games: int, workers: int) -> int:
+    """A starting point: the heuristic bots' moves and results, so the first net isn't random."""
+    with ProcessPoolExecutor(workers) as ex:
+        parts = list(ex.map(_heuristic_game, range(10**7, 10**7 + games), chunksize=8))
+    np.savez_compressed(out, **{k: np.concatenate([p[k] for p in parts]) for k in ("obs", "mask", "pi", "z")})
+    return sum(len(p["pi"]) for p in parts)
+
+
+def fit(net: Net4, files: list[str], epochs: int = 2, lr: float = 3e-4, batch: int = 512, dev: str = "cpu") -> dict:
     d = [np.load(f) for f in files]
     obs, msk = np.concatenate([x["obs"] for x in d]), np.concatenate([x["mask"] for x in d])
     pi, z = np.concatenate([x["pi"] for x in d]), np.concatenate([x["z"] for x in d])
+    net.to(dev).train()
     opt = torch.optim.AdamW(net.parameters(), lr=lr, weight_decay=1e-4)
-    net.train()
     n, logs = len(pi), []
     for _ in range(epochs):
         idx = np.random.permutation(n)
         for i in range(0, n, batch):
             j = idx[i : i + batch]
-            lg, v = net(torch.as_tensor(obs[j]))
-            lg = lg.masked_fill(~torch.as_tensor(msk[j]), -1e9)
-            lp = -(torch.as_tensor(pi[j]) * lg.log_softmax(-1)).sum(-1).mean()
-            lv = -(torch.as_tensor(z[j]) * v.log_softmax(-1)).sum(-1).mean()
+            lg, v = net(torch.as_tensor(obs[j], device=dev))
+            lg = lg.masked_fill(~torch.as_tensor(msk[j], device=dev), -1e9)
+            lp = -(torch.as_tensor(pi[j], device=dev) * lg.log_softmax(-1)).sum(-1).mean()
+            lv = -(torch.as_tensor(z[j], device=dev) * v.log_softmax(-1)).sum(-1).mean()
             opt.zero_grad()
             (lp + lv).backward()
             opt.step()
             logs.append((lp.item(), lv.item()))
-    net.eval()
+    net.cpu().eval()
     a = np.array(logs)
     return {"rows": n, "policy_loss": float(a[:, 0].mean()), "value_loss": float(a[:, 1].mean())}
 
@@ -136,31 +164,56 @@ def main() -> None:
     ap.add_argument("--rounds", type=int, default=20)
     ap.add_argument("--games", type=int, default=400)
     ap.add_argument("--sims", type=int, default=200)
-    ap.add_argument("--workers", type=int, default=os.cpu_count() or 4)
+    ap.add_argument("--workers", type=int, default=os.cpu_count() or 4, help="only for --python")
+    ap.add_argument("--envs", type=int, default=256, help="games played at once (C++ engine, net on the GPU)")
+    ap.add_argument("--python", action="store_true", help="the slow reference engine instead of C++")
     ap.add_argument("--window", type=int, default=4)
     ap.add_argument("--opp", default="heuristic", help="outside opponent mixed into self-play seats")
     ap.add_argument("--opp-frac", type=float, default=0.25)
     ap.add_argument("--eval-boards", type=int, default=100)
     ap.add_argument("--width", type=int, default=512)
+    ap.add_argument("--bootstrap", type=int, default=2000, help="heuristic games the first net learns from")
+    ap.add_argument("--warmup", type=int, default=3, help="rounds kept whatever they score")
     a = ap.parse_args()
     os.makedirs(a.dir, exist_ok=True)
     best = a.net or os.path.join(a.dir, "best.pt")
     if a.cmd == "init" or not os.path.exists(best):
-        Net4(a.width).save(best)
+        net = Net4(a.width)
+        if a.bootstrap:
+            boot = os.path.join(a.dir, "boot.npz")
+            if not os.path.exists(boot):
+                print(json.dumps({"bootstrap_rows": bootstrap(boot, a.bootstrap, a.workers)}), flush=True)
+            print(json.dumps({"bootstrap": fit(net, [boot], epochs=4, dev=SP.device())}), flush=True)
+            print(json.dumps({"bootstrap_vs_heuristic": SP.arena_net(net, "heuristic", a.eval_boards)}), flush=True)
+        net.save(best)
     if a.cmd == "arena":
-        print(json.dumps(arena(best, a.opp, a.eval_boards, a.workers, a.sims)))
+        r = (
+            arena(best, a.opp, a.eval_boards, a.workers, a.sims)
+            if a.python
+            else SP.arena(best, a.opp, a.eval_boards, a.sims)
+        )
+        print(json.dumps(r))
         return
     for r in range(a.rounds):
         out = os.path.join(a.dir, f"data_{r:03d}.npz")
-        rows = gen(best, out, a.games, a.sims, a.workers, 1000 * r, a.opp, a.opp_frac)
+        if a.python:
+            rows = gen(best, out, a.games, a.sims, a.workers, 1000 * r, a.opp, a.opp_frac)
+        else:
+            d = SP.gen(best, a.games, a.sims, a.envs, 1000 * r + 1, a.opp, a.opp_frac, log=print)
+            np.savez_compressed(out, **d)
+            rows = len(d["pi"])
         files = sorted(glob.glob(os.path.join(a.dir, "data_*.npz")))[-a.window :]
         net = Net4.load(best)
-        log = fit(net, files)
+        log = fit(net, files, dev=SP.device())
         cand = os.path.join(a.dir, f"net_{r:03d}.pt")
         net.save(cand)
-        head = arena(cand, "net:" + best, a.eval_boards, a.workers)
-        base = arena(cand, "heuristic", a.eval_boards, a.workers)
-        keep = head["ci"][0] > 0.25 or (r == 0 and base["score"] > 0.25)
+        if a.python:
+            head = arena(cand, "net:" + best, a.eval_boards, a.workers)
+            base = arena(cand, "heuristic", a.eval_boards, a.workers)
+        else:
+            head = SP.arena(cand, "net:" + best, a.eval_boards, seed=10**6 + r)
+            base = SP.arena(cand, "heuristic", a.eval_boards, seed=2 * 10**6 + r)
+        keep = r < a.warmup or head["ci"][0] > 0.25
         if keep:
             Net4.load(cand).save(best)
         print(json.dumps({"round": r, "rows": rows, **log, "vs_best": head, "vs_heuristic": base, "kept": keep}),

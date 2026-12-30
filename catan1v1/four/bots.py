@@ -69,16 +69,18 @@ class HeuristicBot:
         if g.phase == E.DISCARD:
             return max(la, key=lambda a: g.hand[me][E.kind(a)[1]])
         if g.phase == E.RESPOND:
+            n, give, get = g.offer
             lead = g.public_vp(g.cur) >= g.rules.vp_to_win - 2
-            return by["accept"][0] if "accept" in by and not lead and self.rng.random() < 0.5 else by["decline"][0]
+            useful = g.hand[me][give] == 0 and g.hand[me][get] >= 2
+            return by["accept"][0] if "accept" in by and useful and not lead else by["decline"][0]
         if g.phase == E.CONFIRM:
             return (by.get("confirm") or by["cancel"])[0]
         for k in self.ORDER:
             if k in by:
                 if k == "settle" or k == "city":
                     return max(by[k], key=lambda a: _spot(g, E.kind(a)[1]))
-                if k == "road" and g.phase == E.MAIN and self.rng.random() < 0.5:
-                    continue
+                if k == "road" and g.phase == E.MAIN and g.settle_spots(me):
+                    continue  # a spot is open: save for the settlement
                 return self.rng.choice(by[k])
         for k in ("roll", "knight"):
             if k in by:

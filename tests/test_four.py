@@ -106,3 +106,37 @@ def test_colonist_position_matches_the_1v1_tracker():
     json.dumps(out)
     assert n > 50 and len(out["seats"]) == 2 and out["moves"]
     assert np.isclose(sum(s["win"] for s in out["seats"]), 100, atol=2)
+
+
+def test_cpp_engine_matches_python():
+    from catan1v1.four import fast as X
+
+    for s in range(6):
+        g = E.Game(E.Rules(players=[4, 3, 2][s % 3], balanced_dice=s % 2 == 0, friendly_robber=s == 1), seed=s)
+        r = random.Random(s)
+        while not g.over:
+            st = X.pack(g)
+            assert (X.legal(st) == F.mask(g)).all()
+            assert np.allclose(X.observe(st, g.decision), F.observe(g, g.decision), atol=1e-6)
+            la = g.legal_actions()
+            builds = [a for a in la if E.kind(a)[0] in ("settle", "city", "road", "buy_dev")]
+            a = r.choice(builds) if builds and r.random() < 0.85 else r.choice(la)
+            chance = E.kind(a)[0] in ("robber", "steal") or (
+                E.kind(a)[0] == "roll" and (not g.rules.balanced_dice or len(g.dice_deck) <= 5)
+            )
+            g.apply(a)
+            if not chance:
+                assert (X.apply(st, a) == X.pack(g)).all(), E.kind(a)
+
+
+def test_fast_selfplay_records():
+    from catan1v1.four import selfplay as S
+
+    path = os.path.join(os.path.dirname(__file__), "_four_tmp.pt")
+    Net4(64, 1).save(path)
+    try:
+        d = S.gen(path, 2, 8, envs=2, seed=1, dev="cpu")
+        assert len(d["pi"]) > 50 and np.allclose(d["pi"].sum(1), 1) and np.allclose(d["z"].sum(1), 1)
+        assert d["pi"][~d["mask"]].max() == 0
+    finally:
+        os.remove(path)
