@@ -237,6 +237,18 @@
 
   // One block per piece type: what it costs you now, then a row per spot with the win chance on the right.
   // A road's two corners share the two tiles it runs between: "12 ore / 6 ore" instead of both corners in full.
+  function seatsHtml(seats) {  // 3-4 player games: everyone's win chance (an even share is 100 / players)
+    if (!seats || seats.length < 3) return "";
+    return `<div class="opp">` + seats.map((x) => `<div${x.me ? ' style="font-weight:700"' : ""}>${esc(x.name)}: ` +
+      `${x.win}% · ${x.vp} VP · ${x.cards} cards</div>`).join("") + `</div>`;
+  }
+
+  function offersHtml(offers) {  // 3-4 player games: player trades worth offering now
+    if (!offers || !offers.length) return "";
+    return `<div class="opp"><b>Trades to offer</b>` + offers.map((o) => `<div>${esc(o.text)}: ${o.win}% ` +
+      `(+${o.delta}) · ${esc(o.takers.join(", "))} would take it</div>`).join("") + `</div>`;
+  }
+
   function shortName(text) {
     const t = text.replace(/^(Settlement|City|Road) (at |between )?/, "");
     const ends = t.split(" and ");
@@ -387,7 +399,7 @@
         `<div class="n" style="margin-top:4px">ready a few minutes after the game</div>` : "") + `</div>`;
     const anyWin = a.moves.some((m) => m.win != null);
     body.innerHTML = overHtml +
-      (!coach.win ? "" : `<div>${a.win == null ? "" : `<span class="win">${shownWin == null ? a.win : Math.round(shownWin)}%</span> win chance`}</div>`) + `<div class="n">${who}</div>` +
+      (!coach.win ? "" : `<div>${a.win == null ? "" : `<span class="win">${shownWin == null ? a.win : Math.round(shownWin)}%</span> win chance`}</div>`) + `<div class="n">${who}</div>` + (coach.win ? seatsHtml(a.seats) : "") +
       (a.pending ? `<div class="prog"><i></i></div><div class="n prog-t">Net's instant pick; searching…</div>` :
         a.ready ? `<div class="n">Searched ahead while you waited</div>` : "") +
       (a.winning && !over && coach.moves ? stepsHtml(a.steps) : "") +
@@ -406,6 +418,7 @@
         `<div class="opp" style="border:1px solid ${t.delta >= 0 ? "#c6e26b" : "#ef9a9a"}">${esc(t.text)}<br>` +
         `<b>${t.delta >= 0 ? "Accept" : "Decline"}</b>: ${t.accept}% after the swap vs ${t.decline}% now ` +
         `(${t.delta >= 0 ? "+" : ""}${t.delta})${t.delta < 0 ? " · worse for you" : ""}</div>`).join("") +
+      (coach.moves ? offersHtml(a.offers) : "") +
       (a.svg && coach.map ? `<div class="map">${a.svg}</div>` : "") +
       (coach.cards ? oppHtml(a.opp) : "") +
       (a.warnings || []).map((w) => `<div class="w">⚠ ${esc(w)}</div>`).join("") +

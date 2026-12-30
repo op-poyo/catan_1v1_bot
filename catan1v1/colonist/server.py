@@ -29,6 +29,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from .advisor import DEFAULT_MODEL, Advisor, Cancelled
 from .analyse import Library, attach, winner
+from .four import Advisor4, Review4, is_four
 from .luck import Luck
 from .review import Review
 from .state import TS_OVER, ColonistGame
@@ -64,6 +65,7 @@ def create_app(model: str = DEFAULT_MODEL) -> FastAPI:
     adv.warm()
     game = ColonistGame()
     review = Review(adv.move_text, adv.after_values)
+    adv4, review4 = Advisor4(), Review4()  # 3-4 player games
     luck = Luck()
     lock = threading.Lock()
     trace = os.environ.get("CATAN_ADVISOR_TRACE")  # optional: append one line of advice per update (no game data)
@@ -100,6 +102,9 @@ def create_app(model: str = DEFAULT_MODEL) -> FastAPI:
 
     def advise(game: ColonistGame) -> dict:
         try:
+            if is_four(game):
+                adv4.quick = adv.quick
+                return adv4.advise(game)
             return adv.advise(game)
         except Cancelled:
             raise
@@ -126,7 +131,12 @@ def create_app(model: str = DEFAULT_MODEL) -> FastAPI:
 
     def decorate(snap: ColonistGame, out: dict, quick: bool = False) -> dict:
         """The game review, luck report, map and trace line for one piece of advice."""
-        if snap.ready and not quick:
+        if snap.ready and not quick and is_four(snap):
+            try:
+                out["review"] = review4.update(snap, out, adv4.last)
+            except Exception as e:
+                out["review_error"] = str(e)
+        elif snap.ready and not quick:
             try:
                 out["review"] = review.update(snap, out, adv._last)
             except Exception as e:
@@ -175,7 +185,8 @@ def create_app(model: str = DEFAULT_MODEL) -> FastAPI:
                 if not stop.is_set():
                     last.clear()
                     last.update(full, pending=False, id=next(ids))
-            adv.ponder()
+            if not is_four(snap):
+                adv.ponder()
         except Cancelled:
             pass
         except Exception as e:  # the instant answer stays up

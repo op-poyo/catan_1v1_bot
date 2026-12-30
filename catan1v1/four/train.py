@@ -1,0 +1,171 @@
+"""Training for 4 players: expert iteration with max-n search, as in the 1v1 loop.
+
+gen    self-play with search (some seats can be outside opponents); saves (obs, mask, search policy, result)
+fit    trains the net on the last few rounds' data
+arena  one seat against three opponents, every seat in turn on the same boards (25% is even)
+loop   gen -> fit -> arena, keeping the new net only if it beats the old one
+
+  python -m catan1v1.four.train loop --dir runs/four --rounds 20 --games 400 --sims 200 --workers 24
+"""
+
+from __future__ import annotations
+
+import argparse
+import glob
+import json
+import math
+import os
+import random
+from concurrent.futures import ProcessPoolExecutor
+
+import numpy as np
+import torch
+
+from . import bots as B
+from . import engine as E
+from . import features as F
+from .net import Net4
+from .search import Search, net_evaluator, policy_target
+
+OPPONENTS = {"random": B.RandomBot, "heuristic": B.HeuristicBot}
+
+
+def opponent(spec: str, seed: int):
+    """``random``, ``heuristic`` or ``net:path``; outside bots (TurtleLions, TSVRN9, ...) plug in here once an
+    adapter turns their moves into ours."""
+    if spec.startswith("net:"):
+        return B.NetBot(Net4.load(spec[4:]), spec)
+    return OPPONENTS[spec](seed)
+
+
+def gen_game(args: tuple) -> dict:
+    path, seed, sims, temp_moves, opp, opp_frac = args
+    torch.set_num_threads(1)
+    net = Net4.load(path)
+    rng = random.Random(seed)
+    search = Search(net_evaluator(net), sims=sims, seed=seed)
+    outside = {q: opponent(opp, seed + q) for q in range(4) if opp and rng.random() < opp_frac}
+    g = E.Game(seed=seed)
+    rows: list[tuple] = []
+    k = 0
+    while not g.over and k < 4000:
+        k += 1
+        if g.decision in outside:
+            g.apply(outside[g.decision].act(g))
+            continue
+        legal = g.legal_actions()
+        if len(legal) == 1:
+            g.apply(legal[0])
+            continue
+        search.seed = rng.randrange(1 << 30)
+        r = search.run(g)
+        pi = policy_target(r["visits"])
+        rows.append((F.observe(g, g.decision), F.mask(g), pi, g.decision))
+        a = (
+            int(rng.choices(list(r["visits"]), weights=list(r["visits"].values()))[0])
+            if g.turn < temp_moves
+            else r["best"]
+        )
+        g.apply(a)
+    res = g.result()
+    return {
+        "obs": np.stack([x[0] for x in rows]) if rows else np.zeros((0, F.OBS_DIM), np.float32),
+        "mask": np.stack([x[1] for x in rows]) if rows else np.zeros((0, E.NUM_ACTIONS), bool),
+        "pi": np.stack([x[2] for x in rows]) if rows else np.zeros((0, E.NUM_ACTIONS), np.float32),
+        "z": np.array([[res[(s + j) % g.n] for j in range(F.N)] for *_, s in rows], np.float32).reshape(-1, F.N),
+        "winner": g.winner,
+    }
+
+
+def gen(net_path: str, out: str, games: int, sims: int, workers: int, seed: int, opp: str = "", opp_frac: float = 0.0):
+    jobs = [(net_path, seed + i, sims, 30, opp, opp_frac) for i in range(games)]
+    with ProcessPoolExecutor(workers) as ex:
+        parts = list(ex.map(gen_game, jobs))
+    np.savez_compressed(out, **{k: np.concatenate([p[k] for p in parts]) for k in ("obs", "mask", "pi", "z")})
+    return sum(len(p["pi"]) for p in parts)
+
+
+def fit(net: Net4, files: list[str], epochs: int = 2, lr: float = 3e-4, batch: int = 512) -> dict:
+    d = [np.load(f) for f in files]
+    obs, msk = np.concatenate([x["obs"] for x in d]), np.concatenate([x["mask"] for x in d])
+    pi, z = np.concatenate([x["pi"] for x in d]), np.concatenate([x["z"] for x in d])
+    opt = torch.optim.AdamW(net.parameters(), lr=lr, weight_decay=1e-4)
+    net.train()
+    n, logs = len(pi), []
+    for _ in range(epochs):
+        idx = np.random.permutation(n)
+        for i in range(0, n, batch):
+            j = idx[i : i + batch]
+            lg, v = net(torch.as_tensor(obs[j]))
+            lg = lg.masked_fill(~torch.as_tensor(msk[j]), -1e9)
+            lp = -(torch.as_tensor(pi[j]) * lg.log_softmax(-1)).sum(-1).mean()
+            lv = -(torch.as_tensor(z[j]) * v.log_softmax(-1)).sum(-1).mean()
+            opt.zero_grad()
+            (lp + lv).backward()
+            opt.step()
+            logs.append((lp.item(), lv.item()))
+    net.eval()
+    a = np.array(logs)
+    return {"rows": n, "policy_loss": float(a[:, 0].mean()), "value_loss": float(a[:, 1].mean())}
+
+
+def _arena_game(args: tuple) -> float:
+    spec, opp, seed, seat, sims = args
+    torch.set_num_threads(1)
+    me = B.SearchBot(Net4.load(spec), sims=sims, seed=seed) if sims else B.NetBot(Net4.load(spec))
+    bots = [opponent(opp, seed * 4 + q) for q in range(4)]
+    bots[seat] = me
+    return B.play(bots, seed).result()[seat]
+
+
+def arena(spec: str, opp: str, boards: int, workers: int, sims: int = 0, seed: int = 10**6) -> dict:
+    """Our net in one seat, the opponent in the other three, each board played from every seat."""
+    jobs = [(spec, opp, seed + b, s, sims) for b in range(boards) for s in range(4)]
+    with ProcessPoolExecutor(workers) as ex:
+        r = np.array(list(ex.map(_arena_game, jobs)))
+    m = float(r.mean())
+    se = float(r.std(ddof=1) / math.sqrt(len(r))) if len(r) > 1 else 0.0
+    return {"vs": opp, "games": len(r), "score": round(m, 4), "ci": [round(m - 1.96 * se, 4), round(m + 1.96 * se, 4)]}
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("cmd", choices=["init", "loop", "arena"])
+    ap.add_argument("--dir", default="runs/four")
+    ap.add_argument("--net", default="")
+    ap.add_argument("--rounds", type=int, default=20)
+    ap.add_argument("--games", type=int, default=400)
+    ap.add_argument("--sims", type=int, default=200)
+    ap.add_argument("--workers", type=int, default=os.cpu_count() or 4)
+    ap.add_argument("--window", type=int, default=4)
+    ap.add_argument("--opp", default="heuristic", help="outside opponent mixed into self-play seats")
+    ap.add_argument("--opp-frac", type=float, default=0.25)
+    ap.add_argument("--eval-boards", type=int, default=100)
+    ap.add_argument("--width", type=int, default=512)
+    a = ap.parse_args()
+    os.makedirs(a.dir, exist_ok=True)
+    best = a.net or os.path.join(a.dir, "best.pt")
+    if a.cmd == "init" or not os.path.exists(best):
+        Net4(a.width).save(best)
+    if a.cmd == "arena":
+        print(json.dumps(arena(best, a.opp, a.eval_boards, a.workers, a.sims)))
+        return
+    for r in range(a.rounds):
+        out = os.path.join(a.dir, f"data_{r:03d}.npz")
+        rows = gen(best, out, a.games, a.sims, a.workers, 1000 * r, a.opp, a.opp_frac)
+        files = sorted(glob.glob(os.path.join(a.dir, "data_*.npz")))[-a.window :]
+        net = Net4.load(best)
+        log = fit(net, files)
+        cand = os.path.join(a.dir, f"net_{r:03d}.pt")
+        net.save(cand)
+        head = arena(cand, "net:" + best, a.eval_boards, a.workers)
+        base = arena(cand, "heuristic", a.eval_boards, a.workers)
+        keep = head["ci"][0] > 0.25 or (r == 0 and base["score"] > 0.25)
+        if keep:
+            Net4.load(cand).save(best)
+        print(json.dumps({"round": r, "rows": rows, **log, "vs_best": head, "vs_heuristic": base, "kept": keep}),
+              flush=True)  # fmt: skip
+
+
+if __name__ == "__main__":
+    main()
