@@ -27,7 +27,7 @@ from .review import LOSS_SHOWN, Review, _dice, _signature, played_action
 from .state import DEV, DEV_NAME, RES_NAME, TS_OVER, ColonistGame, D, _seq
 from .svg import render
 
-VERSION = 12
+VERSION = 13
 # Each analysis version: the advisor release, what changed, and whether older results are worth redoing for it
 # (a new net, or a change to the win chances or move costs; not just extra information).
 CHANGES = [
@@ -52,6 +52,8 @@ CHANGES = [
      "what": "Opening review: pips, resources and port of each of your settlements"},
     {"version": 12, "advisor": "0.6.18", "rescan": False,
      "what": "Advisor plans include bank trades and dev-card steps; opening drills on new boards"},
+    {"version": 13, "advisor": "0.6.22", "rescan": True,
+     "what": "Reasons for each move: why the advisor's move beats yours, in plain words"},
 ]  # fmt: skip
 SIMS = 200
 LOW = 10  # win chance (%) below which a won game counts as a comeback

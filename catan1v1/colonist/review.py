@@ -5,6 +5,7 @@ from __future__ import annotations
 import numpy as np
 
 from ..core import engine as E
+from .explain import explain
 from .state import ColonistGame, D
 
 LOSS_SHOWN = 5  # points of win chance; smaller changes are mostly search noise
@@ -118,9 +119,15 @@ class Review:
             loss, how = round(vb - va), "checked"
         else:
             return None
-        return {"turn": p["turn"], "before": p["before"], "after": p["before"] - loss, "loss": loss, "how": how,
+        rec = {"turn": p["turn"], "before": p["before"], "after": p["before"] - loss, "loss": loss, "how": how,
                 "played": self.name(game, a), "best": self.name(game, best),
                 "action": int(a), "best_action": best, "phase": int(p["phase"])}  # fmt: skip
+        if a != best:
+            try:
+                rec["reasons"] = explain(g, best, a)
+            except Exception:  # noqa: BLE001  (a move is still judged without its reasons)
+                pass
+        return rec
 
     def summary(self, worst: int = 5) -> dict:
         last = self.moves[-1] if self.moves else None

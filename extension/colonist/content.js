@@ -227,7 +227,8 @@
     let h = graph(r.points);
     const l = r.last;
     if (l && l.loss >= r.shown_from)
-      h += `<div class="w">Last move cost ${l.loss} points: ${esc(l.played)}; best was ${esc(l.best)}</div>`;
+      h += `<div class="w">Last move cost ${l.loss} points: ${esc(l.played)}; best was ${esc(l.best)}` +
+        (l.reasons && l.reasons.reasons.length ? `<div class="n">Why: ${l.reasons.reasons.slice(0, 2).map((x) => esc(x.text)).join(" ")}</div>` : "") + `</div>`;
     if (over && r.worst && r.worst.length)
       h += `<div class="opp"><div>Your costliest moves</div>` + r.worst.map((m) =>
         `<div class="n">Turn ${m.turn}: ${esc(m.played)} −${m.loss}; best was ${esc(m.best)}</div>`).join("") + "</div>";
