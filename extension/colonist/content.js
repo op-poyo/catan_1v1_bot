@@ -154,7 +154,7 @@
 
   function oppHtml(o) {
     if (!o) return "";
-    const res = RES.map(([r, c, t]) => `<span style="background:${c};color:${t}">${r} ${o.res[r] ?? o.res.lumber ?? 0}</span>`).join("");
+    const res = RES.map(([r, c, t]) => `<span style="background:${c};color:${t}">${r} ${o.res[r] ?? (r === "wood" ? o.res.lumber : 0) ?? 0}</span>`).join("");
     const hist = (o.hist || []).slice(-4).reverse().map((h) =>
       h.d.map(([r, n]) => `${n > 0 ? "+" : "−"}${Math.abs(n)} ${r}`).join(" ") + (h.why ? ` (${h.why})` : "")).join(" · ");
     const DEVCOL = { knight: "#7e57c2", vp: "#f9a825", "road building": "#8d6e63",

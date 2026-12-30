@@ -500,9 +500,9 @@ function handsHtml(h) {
   if (h === undefined) return '<p class="note">This older analysis has no hands. Rescan the game to add them.</p>';
   if (!h) return '<p class="note">Hands not available for this position.</p>';
   const side = (label, s) => {
-    const total = RES.reduce((t, r) => t + (s.res[r] ?? s.res.lumber ?? 0), 0);
+    const total = RES.reduce((t, r) => t + (s.res[r] ?? (r === "wood" ? s.res.lumber : 0) ?? 0), 0);
     let x = `<div class="hand"><div class="who">${label} · ${total} card${total === 1 ? "" : "s"}</div>` +
-      RES.map((r) => { const n = s.res[r] ?? s.res.lumber ?? 0; return `<span class="chip ${r}${n ? "" : " zero"}">${r} ${n}</span>`; }).join("");
+      RES.map((r) => { const n = s.res[r] ?? (r === "wood" ? s.res.lumber : 0) ?? 0; return `<span class="chip ${r}${n ? "" : " zero"}">${r} ${n}</span>`; }).join("");
     if (s.dev) x += `<div>Dev cards: ${chips(s.dev) || '<span class="mute">none</span>'}</div>`;
     else x += `<div>Dev cards: ${s.dev_hidden ? `${s.dev_hidden} hidden` : '<span class="mute">none</span>'}${s.dev_hidden && s.odds?.length ? ` <span class="note">(chance of at least one: ${s.odds.map((d) => `${esc(d.card)} ${d.any}%`).join(", ")})</span>` : ""}</div>`;
     if (Object.keys(s.played || {}).length) x += `<div class="note">Played: ${Object.entries(s.played).map(([k, n]) => `${n} ${esc(k)}`).join(", ")}</div>`;
