@@ -382,8 +382,9 @@ class ColonistGame:
         pool = np.maximum(pool, 0)
         h = len(self._devs(self.opp)[0])
         odds = dev_odds(pool, h, vp_belief)
+        res = {RES_NAME[r]: int(hand[r]) for r in range(5)}
         return {
-            "res": {RES_NAME[r]: int(hand[r]) for r in range(5)},
+            "res": {**res, "lumber": res["wood"]},  # "lumber": panels from before 0.6.17 still ask for it
             "cards": int(hand.sum()),
             "source": self.hand_source,
             "hist": list(self.opp_hist),
