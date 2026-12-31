@@ -116,6 +116,11 @@ class V89W:
         end = E.BASE["end"]
         return end if end in legal else legal[0]
 
+    def values(self, g: E.Game) -> np.ndarray:
+        """Its win probability for each seat (normalised to sum to 1), for the position ``act`` last saw."""
+        v = np.asarray(self._ask({"values": export(g)})["values"], np.float64)
+        return (v / v.sum()) if v.sum() > 0 else np.full(g.n, 1 / g.n)
+
     def to_action(self, g: E.Game, mv) -> int | None:
         if mv is None:
             return None
@@ -177,19 +182,21 @@ def teacher_game(seed: int) -> dict:
             if len(legal) > 1:
                 pi = np.zeros(E.NUM_ACTIONS, np.float32)
                 pi[a] = 1
-                rows.append((F.observe(g, d), F.mask(g), pi, d))
+                rows.append((F.observe(g, d), F.mask(g), pi, d, bots[d].values(g)))
             g.apply(a)
         res = g.result()
         fb = sum(b.fallbacks for b in bots)
     finally:
         for b in bots:
             b.close()
-    z = np.array([[res[(s + j) % g.n] for j in range(F.N)] for *_, s in rows], np.float32).reshape(-1, F.N)
+    z = np.array([[res[(r[3] + j) % g.n] for j in range(F.N)] for r in rows], np.float32).reshape(-1, F.N)
+    tv = np.array([[r[4][(r[3] + j) % g.n] for j in range(F.N)] for r in rows], np.float32).reshape(-1, F.N)
     return {
         "obs": np.stack([r[0] for r in rows]),
         "mask": np.stack([r[1] for r in rows]),
         "pi": np.stack([r[2] for r in rows]),
         "z": z,
+        "tv": tv,
         "winner": g.winner,
         "turns": g.turn,
         "fallbacks": fb,
@@ -208,7 +215,8 @@ def gen(out: str, games: int, workers: int, seed: int, shard: int = 100) -> None
         with Pool(workers) as p:
             parts = p.map(teacher_game, range(s0, min(s0 + shard, seed + games)), chunksize=1)
         np.savez_compressed(
-            os.path.join(out, name), **{k: np.concatenate([x[k] for x in parts]) for k in ("obs", "mask", "pi", "z")}
+            os.path.join(out, name),
+            **{k: np.concatenate([x[k] for x in parts]) for k in ("obs", "mask", "pi", "z", "tv")},
         )
         fin = sum(x["winner"] >= 0 for x in parts)
         print(

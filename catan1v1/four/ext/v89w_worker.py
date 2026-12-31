@@ -121,6 +121,7 @@ class Board:
                 raise ValueError(f"no water tile for port edge {(a, c)}")
         self.map = CatanMap.from_tiles(self.tiles)
         self.ctx = rb.Ctx(self.map)
+        self.lay = rb.layout(self.ctx)
         for tid, t in self.map.tiles_by_id.items():
             h = hex_of[frozenset(t.nodes.values())]
             self.hex_tile[h], self.tile_hex[tid] = tid, h
@@ -283,10 +284,14 @@ def main():
         if "board" in m:
             bd = Board(m["board"])
             out = {"ok": True}
+        elif "values" in m:  # its win probability for every seat, each from that seat's own view
+            s = m["values"]
+            rs = catan_engine.State.from_spec(bd.ctx.map, spec(bd, s))
+            out = {"values": [net.win_prob(rs, bd.lay, p) for p in range(s["n"])]}
         else:
             s = m["state"]
             rs = catan_engine.State.from_spec(bd.ctx.map, spec(bd, s))
-            lay = rb.layout(bd.ctx)
+            lay = bd.lay
             if s["phase"] in (8, 9):  # trade replies and picking a partner: its 1-ply net policy
                 a = rs.trade_action(lay, net)
             else:

@@ -163,11 +163,12 @@ def losses(net: Net4, files: list[str], batch: int = 2048, dev: str = "cpu") -> 
     return {"policy_loss": round(lp / n, 4), "value_loss": round(lv / n, 4)}
 
 
-def distill(teach: str, out: str, epochs: int, lr: float, width: int, group: int = 8) -> dict:
+def distill(teach: str, out: str, epochs: int, lr: float, width: int, group: int = 8, tv_mix: float = 0.75) -> dict:
     """Train a fresh net on teacher games (``four.teacher gen``): its moves for the policy, the winner for the value.
     Shards are streamed ``group`` at a time, shuffled within the group, so memory stays a few GB whatever the data.
     The last two shards are held out; the epoch with the lowest held-out policy loss is kept. Winners are one label
-    per game, so the value head overfits fast: it trains at a quarter weight."""
+    per game, so the value head overfits fast: without the teacher's win estimates (``tv``) it trains at a quarter
+    weight; with them its target is ``tv_mix`` of the teacher's estimate plus the rest of the result."""
     files = sorted(glob.glob(os.path.join(teach, "*.npz")))
     train, val = files[:-2], files[-2:]
     net, best, dev = Net4(width), None, SP.device()
@@ -184,6 +185,9 @@ def distill(teach: str, out: str, epochs: int, lr: float, width: int, group: int
             d = [np.load(train[i]) for i in order[g0 : g0 + group]]
             obs, msk = np.concatenate([x["obs"] for x in d]), np.concatenate([x["mask"] for x in d])
             pi, z = np.concatenate([x["pi"] for x in d]), np.concatenate([x["z"] for x in d])
+            if all("tv" in x for x in d):  # the teacher's own win estimates: far less noisy than one result per game
+                z = tv_mix * np.concatenate([x["tv"] for x in d]) + (1 - tv_mix) * z
+            vcoef = 1.0 if all("tv" in x for x in d) else 0.25
             del d
             idx = rng.permutation(len(pi))
             for i in range(0, len(idx) - 1023, 1024):
@@ -193,7 +197,7 @@ def distill(teach: str, out: str, epochs: int, lr: float, width: int, group: int
                 lp = -(torch.as_tensor(pi[j], device=dev) * lg.log_softmax(-1)).sum(-1).mean()
                 lv = -(torch.as_tensor(z[j], device=dev) * v.log_softmax(-1)).sum(-1).mean()
                 opt.zero_grad()
-                (lp + 0.25 * lv).backward()
+                (lp + vcoef * lv).backward()
                 opt.step()
                 if sched.last_epoch < sched.total_steps - 1:
                     sched.step()
