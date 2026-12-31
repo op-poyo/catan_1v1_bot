@@ -163,22 +163,49 @@ def losses(net: Net4, files: list[str], batch: int = 2048, dev: str = "cpu") -> 
     return {"policy_loss": round(lp / n, 4), "value_loss": round(lv / n, 4)}
 
 
-def distill(teach: str, out: str, epochs: int, lr: float, width: int) -> dict:
+def distill(teach: str, out: str, epochs: int, lr: float, width: int, group: int = 8) -> dict:
     """Train a fresh net on teacher games (``four.teacher gen``): its moves for the policy, the winner for the value.
-    The last shard is held out; the epoch with the lowest held-out policy loss is kept. Winners are one label per
-    game, so the value head overfits fast: it trains at a quarter weight."""
+    Shards are streamed ``group`` at a time, shuffled within the group, so memory stays a few GB whatever the data.
+    The last two shards are held out; the epoch with the lowest held-out policy loss is kept. Winners are one label
+    per game, so the value head overfits fast: it trains at a quarter weight."""
     files = sorted(glob.glob(os.path.join(teach, "*.npz")))
-    train, val = files[:-1], files[-1:]
+    train, val = files[:-2], files[-2:]
     net, best, dev = Net4(width), None, SP.device()
+    net.to(dev)
+    opt = torch.optim.AdamW(net.parameters(), lr=lr, weight_decay=1e-4)
+    steps = epochs * sum(len(np.load(f)["z"]) for f in train) // 1024
+    sched = torch.optim.lr_scheduler.OneCycleLR(opt, lr, total_steps=steps + 100, pct_start=0.05)
+    rng = np.random.default_rng(0)
     for ep in range(epochs):
-        fit(net, train, 1, lr * (0.5 * (1 + math.cos(math.pi * ep / epochs))), 1024, dev, vcoef=0.25)
+        net.to(dev).train()
+        order = rng.permutation(len(train))
+        logs = []
+        for g0 in range(0, len(order), group):
+            d = [np.load(train[i]) for i in order[g0 : g0 + group]]
+            obs, msk = np.concatenate([x["obs"] for x in d]), np.concatenate([x["mask"] for x in d])
+            pi, z = np.concatenate([x["pi"] for x in d]), np.concatenate([x["z"] for x in d])
+            del d
+            idx = rng.permutation(len(pi))
+            for i in range(0, len(idx) - 1023, 1024):
+                j = idx[i : i + 1024]
+                lg, v = net(torch.as_tensor(obs[j], device=dev))
+                lg = lg.masked_fill(~torch.as_tensor(msk[j], device=dev), -1e9)
+                lp = -(torch.as_tensor(pi[j], device=dev) * lg.log_softmax(-1)).sum(-1).mean()
+                lv = -(torch.as_tensor(z[j], device=dev) * v.log_softmax(-1)).sum(-1).mean()
+                opt.zero_grad()
+                (lp + 0.25 * lv).backward()
+                opt.step()
+                if sched.last_epoch < sched.total_steps - 1:
+                    sched.step()
+                logs.append((lp.item(), lv.item()))
         h = losses(net, val, dev=dev)
-        score = h["policy_loss"]
-        print(json.dumps({"epoch": ep, "held_out": h}), flush=True)
-        if best is None or score < best:
-            best = score
-            net.save(out)
-    return {"files": len(train), "held_out": val[0], "best": round(best, 4)}
+        tr = np.array(logs).mean(0)
+        print(json.dumps({"epoch": ep, "train": {"policy_loss": round(float(tr[0]), 4),
+                          "value_loss": round(float(tr[1]), 4)}, "held_out": h}), flush=True)  # fmt: skip
+        if best is None or h["policy_loss"] < best:
+            best = h["policy_loss"]
+            net.cpu().save(out)
+    return {"files": len(train), "held_out": val, "best_policy_loss": round(best, 4)}
 
 
 def _arena_game(args: tuple) -> float:
