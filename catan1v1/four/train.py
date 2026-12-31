@@ -36,6 +36,10 @@ def opponent(spec: str, seed: int):
     adapter turns their moves into ours."""
     if spec.startswith("net:"):
         return B.NetBot(Net4.load(spec[4:]), spec)
+    if spec == "v89w":
+        from .teacher import V89W
+
+        return V89W()
     return OPPONENTS[spec](seed)
 
 
@@ -113,7 +117,8 @@ def bootstrap(out: str, games: int, workers: int) -> int:
     return sum(len(p["pi"]) for p in parts)
 
 
-def fit(net: Net4, files: list[str], epochs: int = 2, lr: float = 3e-4, batch: int = 512, dev: str = "cpu") -> dict:
+def fit(net: Net4, files: list[str], epochs: int = 2, lr: float = 3e-4, batch: int = 512, dev: str = "cpu",
+        vcoef: float = 1.0) -> dict:  # fmt: skip
     d = [np.load(f) for f in files]
     obs, msk = np.concatenate([x["obs"] for x in d]), np.concatenate([x["mask"] for x in d])
     pi, z = np.concatenate([x["pi"] for x in d]), np.concatenate([x["z"] for x in d])
@@ -129,7 +134,7 @@ def fit(net: Net4, files: list[str], epochs: int = 2, lr: float = 3e-4, batch: i
             lp = -(torch.as_tensor(pi[j], device=dev) * lg.log_softmax(-1)).sum(-1).mean()
             lv = -(torch.as_tensor(z[j], device=dev) * v.log_softmax(-1)).sum(-1).mean()
             opt.zero_grad()
-            (lp + lv).backward()
+            (lp + vcoef * lv).backward()
             opt.step()
             logs.append((lp.item(), lv.item()))
     net.cpu().eval()
@@ -137,13 +142,56 @@ def fit(net: Net4, files: list[str], epochs: int = 2, lr: float = 3e-4, batch: i
     return {"rows": n, "policy_loss": float(a[:, 0].mean()), "value_loss": float(a[:, 1].mean())}
 
 
+@torch.no_grad()
+def losses(net: Net4, files: list[str], batch: int = 2048, dev: str = "cpu") -> dict:
+    """Held-out policy and value loss, the same terms ``fit`` trains."""
+    net.to(dev).eval()
+    lp = lv = n = 0.0
+    for f in files:
+        x = np.load(f)
+        for i in range(0, len(x["pi"]), batch):
+            lg, v = net(torch.as_tensor(x["obs"][i : i + batch], device=dev))
+            lg = lg.masked_fill(~torch.as_tensor(x["mask"][i : i + batch], device=dev), -1e9)
+            pi, z = (
+                torch.as_tensor(x["pi"][i : i + batch], device=dev),
+                torch.as_tensor(x["z"][i : i + batch], device=dev),
+            )
+            lp += -(pi * lg.log_softmax(-1)).sum().item()
+            lv += -(z * v.log_softmax(-1)).sum().item()
+            n += len(pi)
+    net.cpu()
+    return {"policy_loss": round(lp / n, 4), "value_loss": round(lv / n, 4)}
+
+
+def distill(teach: str, out: str, epochs: int, lr: float, width: int) -> dict:
+    """Train a fresh net on teacher games (``four.teacher gen``): its moves for the policy, the winner for the value.
+    The last shard is held out; the epoch with the lowest held-out policy loss is kept. Winners are one label per
+    game, so the value head overfits fast: it trains at a quarter weight."""
+    files = sorted(glob.glob(os.path.join(teach, "*.npz")))
+    train, val = files[:-1], files[-1:]
+    net, best, dev = Net4(width), None, SP.device()
+    for ep in range(epochs):
+        fit(net, train, 1, lr * (0.5 * (1 + math.cos(math.pi * ep / epochs))), 1024, dev, vcoef=0.25)
+        h = losses(net, val, dev=dev)
+        score = h["policy_loss"]
+        print(json.dumps({"epoch": ep, "held_out": h}), flush=True)
+        if best is None or score < best:
+            best = score
+            net.save(out)
+    return {"files": len(train), "held_out": val[0], "best": round(best, 4)}
+
+
 def _arena_game(args: tuple) -> float:
     spec, opp, seed, seat, sims = args
     torch.set_num_threads(1)
     me = B.SearchBot(Net4.load(spec), sims=sims, seed=seed) if sims else B.NetBot(Net4.load(spec))
-    bots = [opponent(opp, seed * 4 + q) for q in range(4)]
-    bots[seat] = me
-    return B.play(bots, seed).result()[seat]
+    bots = [me if q == seat else opponent(opp, seed * 4 + q) for q in range(4)]
+    try:
+        return B.play(bots, seed).result()[seat]
+    finally:
+        for b in bots:
+            if hasattr(b, "close"):
+                b.close()
 
 
 def arena(spec: str, opp: str, boards: int, workers: int, sims: int = 0, seed: int = 10**6) -> dict:
@@ -158,7 +206,10 @@ def arena(spec: str, opp: str, boards: int, workers: int, sims: int = 0, seed: i
 
 def main() -> None:
     ap = argparse.ArgumentParser()
-    ap.add_argument("cmd", choices=["init", "loop", "arena"])
+    ap.add_argument("cmd", choices=["init", "loop", "arena", "distill"])
+    ap.add_argument("--teach", default="", help="teacher games (four.teacher gen) for distill")
+    ap.add_argument("--epochs", type=int, default=20)
+    ap.add_argument("--lr", type=float, default=1e-3)
     ap.add_argument("--dir", default="runs/four")
     ap.add_argument("--net", default="")
     ap.add_argument("--rounds", type=int, default=20)
@@ -177,6 +228,10 @@ def main() -> None:
     a = ap.parse_args()
     os.makedirs(a.dir, exist_ok=True)
     best = a.net or os.path.join(a.dir, "best.pt")
+    if a.cmd == "distill":
+        print(json.dumps(distill(a.teach or os.path.join(a.dir, "teach"), best, a.epochs, a.lr, a.width)), flush=True)
+        print(json.dumps({"vs_heuristic": SP.arena(best, "heuristic", a.eval_boards, 0)}), flush=True)
+        return
     if a.cmd == "init" or not os.path.exists(best):
         net = Net4(a.width)
         if a.bootstrap:

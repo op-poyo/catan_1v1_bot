@@ -77,7 +77,7 @@ class V89W:
         )
         self.board = None
         self.trade = trade
-        self.victim: int | None = None
+        self.victim: dict = {}  # board -> victim of its last robber move there (one bot may play many games)
         self.fallbacks = 0
 
     def _ask(self, m: dict) -> dict:
@@ -94,21 +94,17 @@ class V89W:
         legal = g.legal_actions()
         if len(legal) == 1:
             return legal[0]
-        if self.board is not g.board:
-            b = g.board
-            self._ask(
-                {
-                    "board": {
-                        "hex_resource": list(b.hex_resource),
-                        "hex_number": list(b.hex_number),
-                        "port_edges": [list(x) for x in b.port_edges],
-                    }
-                }
-            )
-            self.board = b
+        b = g.board
+        key = (tuple(b.hex_resource), tuple(b.hex_number), tuple(map(tuple, b.port_edges)))
+        if self.board != key:
+            bd = {"hex_resource": list(b.hex_resource), "hex_number": list(b.hex_number),
+                  "port_edges": [list(x) for x in b.port_edges]}  # fmt: skip
+            self._ask({"board": bd})
+            self.board = key
         if g.phase == E.STEAL:
-            v = self.victim if self.victim is not None else max(g.victims(), key=lambda q: sum(g.hand[q]))
-            self.victim = None
+            v = self.victim.pop(key, None)
+            if v not in g.victims():
+                v = max(g.victims(), key=lambda q: sum(g.hand[q]))
             a = E.BASE["steal"] + v
             return a if a in legal else legal[0]
         for k in (3 if self.trade else 0, 0):
@@ -128,7 +124,8 @@ class V89W:
         if t in MAP_RES:
             return B[MAP_RES[t]] + x
         if t == "MOVE_ROBBER":
-            self.victim = y if y >= 0 else None
+            if y >= 0:
+                self.victim[self.board] = y
             return B["robber"] + x
         if t == "ROLL":
             return B["roll"]

@@ -15,7 +15,14 @@ from . import bots as B
 from . import fast as X
 from .net import Net4
 
-OUTSIDE = {"random": B.RandomBot, "heuristic": B.HeuristicBot}
+
+def _v89w(seed: int):
+    from .teacher import V89W
+
+    return V89W()
+
+
+OUTSIDE = {"random": B.RandomBot, "heuristic": B.HeuristicBot, "v89w": _v89w}
 
 
 def evaluator(net: Net4, device: str):
