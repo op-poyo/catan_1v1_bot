@@ -158,6 +158,8 @@ def gen_shard(
     adapt: bool = False,
     dev_belief: bool = False,
     settle2_plain: bool = False,
+    record_qatan: bool = False,
+    qatan_both: float = 0.0,
 ) -> tuple[dict, dict]:
     """Full searches go to a random --p-full of moves plus, with prob --p-disagree, every move where the cheap
     search picked something other than the net's top move (the positions the net has most to learn from).
@@ -173,7 +175,9 @@ def gen_shard(
     sims by the net's top-move prob (more on unsure moves, fewer on near-certain ones).
     ``dev_belief``: searches sample the opponent's hidden dev cards from card timing (``bots.devbelief``).
     ``settle2_plain``: second settlements take the net's top move, unsearched and unrecorded (search picks worse
-    ones there: 54.0% per board pair for the net's move vs 256-sim search's)."""
+    ones there: 54.0% per board pair for the net's move vs 256-sim search's).
+    ``record_qatan``: QATAN's own moves become teacher rows (``teach`` = 1; its move in ``visits``, its critic's
+    value as ``root``); ``qatan_both``: share of QATAN games where it plays both seats."""
     rng = np.random.default_rng(seed)
     q_ids = [k for k, (_, o) in enumerate(opps) if _is_qatan(o)]
     cfg = E.Config(auto_forced=0) if luck or q_ids else None  # QATAN's mirror must see every move
@@ -196,6 +200,8 @@ def gen_shard(
     has_opp = rng.random(n) < opp_frac
     opp_seat = np.where(has_opp, rng.integers(0, 2, n), -1)
     opp_id = np.where(has_opp, rng.choice(len(opps), n, p=opp_w), -1)
+    if qatan_both > 0:
+        opp_seat[np.isin(opp_id, q_ids) & (rng.random(n) < qatan_both)] = 2  # QATAN in both seats
     qg, mirrors = np.flatnonzero(np.isin(opp_id, q_ids)), [None] * n
     if len(qg):
         # QATAN's games get their ports moved to cppanatron's fixed slots, and a mirror in its simulator
@@ -210,13 +216,13 @@ def gen_shard(
             opps[k][1].mirrors, opps[k][1].capped = mirrors, set()
     live, winner, ply = np.ones(n, bool), np.full(n, -1), np.zeros(n, np.int32)
     finals = np.zeros((n, E.FINAL_DIM), np.int32)
-    rec = {k: [] for k in KEYS + ("upgraded", "cl") + VKEYS + ("v_cl",)}
-    n_moves = n_full = n_dis = n_up = n_skip = n_crit = n_s2 = 0
+    rec = {k: [] for k in KEYS + ("upgraded", "cl", "teach") + VKEYS + ("v_cl",)}
+    n_moves = n_full = n_dis = n_up = n_skip = n_crit = n_s2 = n_teach = 0
     bots = None
     while live.any():
         m = mask.astype(bool)
         acts = m.argmax(1).astype(np.int32)
-        by_opp = live & (player == opp_seat) & (m.sum(1) >= 2)
+        by_opp = live & ((player == opp_seat) | (opp_seat == 2)) & (m.sum(1) >= 2)
         for k in np.unique(opp_id[by_opp]):
             idx = np.flatnonzero(by_opp & (opp_id == k))
             o = opps[k][1]
@@ -225,6 +231,27 @@ def gen_shard(
             elif _is_qatan(o):
                 o.player = player
                 acts[idx] = o(env, obs, mask, idx)
+                ok = idx[o.last_ok] if record_qatan else idx[:0]
+                if len(ok):
+                    _, lg = masked_argmax(net, obs[ok], m[ok])
+                    vis = np.zeros((len(ok), m.shape[1]), np.int32)
+                    vis[np.arange(len(ok)), acts[ok]] = 1
+                    rec["obs"].append(obs[ok].astype(np.float16))
+                    rec["mask"].append(m[ok])
+                    rec["logits"].append(lg.astype(np.float16))
+                    rec["q"].append(np.zeros((len(ok), m.shape[1]), np.float16))
+                    rec["visits"].append(vis)
+                    rec["root"].append(np.nan_to_num(o.values(ok)).astype(np.float32))
+                    rec["decider"].append(player[ok].astype(np.int8))
+                    rec["game"].append(ok.astype(np.int32))
+                    rec["ply"].append(ply[ok].copy())
+                    rec["turn"].append(np.asarray(env.turn)[ok].astype(np.int16))
+                    rec["dev"].append(HP.opp_dev_class(env.priv[ok]).astype(np.int8))
+                    rec["upgraded"].append(np.zeros(len(ok), np.int8))
+                    rec["w"].append(np.ones(len(ok), np.float32))
+                    rec["cl"].append(cl[ok].copy())
+                    rec["teach"].append(np.ones(len(ok), np.int8))
+                    n_teach += len(ok)
             elif isinstance(o, str):  # one of jvstokes's scripted bots, run by his engine
                 bots = bots or ScriptedBots()
                 acts[idx] = bots.actions(env.get_flat_states(idx), o)
@@ -294,6 +321,7 @@ def gen_shard(
             rec["upgraded"].append(upgraded[idx].astype(np.int8))
             rec["w"].append(w[idx].astype(np.float32))
             rec["cl"].append(cl[idx].copy())
+            rec["teach"].append(np.zeros(len(idx), np.int8))
         if p_value > 0:
             vi = np.flatnonzero(free & ~is_full & (rng.random(n) < p_value))
             rec["v_obs"].append(obs[vi].astype(np.float16))
@@ -338,7 +366,7 @@ def gen_shard(
             out["v_luck"] = (total[out["v_game"]] - v_cl).astype(np.float32)
     vs = {}
     for k, (name, _) in enumerate(opps):
-        g = np.flatnonzero((opp_id == k) & (winner >= 0))
+        g = np.flatnonzero((opp_id == k) & (winner >= 0) & (opp_seat < 2))
         if len(g):
             vs[name] = [len(g), round(float(np.mean(winner[g] != opp_seat[g])), 3)]
     if q_ids:
@@ -346,7 +374,8 @@ def gen_shard(
         opps[q_ids[0]][1].stats.clear()
     info_d = {"games": n, "moves": n_moves, "full": n_full, "disagree": n_dis, "upgraded": n_up,
               "skipped": n_skip, "critical": n_crit, "rows": len(out["z"]), "value_rows": len(out.get("v_z", ())),
-              "settle2_plain": n_s2, "luck": tracker.summary() if tracker is not None else None,
+              "settle2_plain": n_s2, "teacher_rows": n_teach,
+              "luck": tracker.summary() if tracker is not None else None,
               "vs": vs}  # fmt: skip
     return out, info_d
 
@@ -369,7 +398,8 @@ def gen(a) -> None:
         t0 = time.time()
         d, info = gen_shard(net, opps, opp_w, fast, full, ev, a.envs, a.seed + 1000 * k, a.p_full, a.opp_frac,
                             a.p_disagree, a.threads, a.sure, a.p_sure, a.skip_fast, a.crit_gap, a.p_value,
-                            bool(a.luck), bool(a.adapt), bool(a.dev_belief), a.settle2 == "plain")  # fmt: skip
+                            bool(a.luck), bool(a.adapt), bool(a.dev_belief), a.settle2 == "plain",
+                            bool(a.record_qatan), a.qatan_both)  # fmt: skip
         p = os.path.join(a.out, f"shard_{k:03d}")
         np.savez_compressed(p + ".tmp.npz", **d)
         os.replace(p + ".tmp.npz", p + ".npz")
@@ -410,6 +440,7 @@ def load_rows(dirs: list[str], lam: float, tau: float, luck_coef: float = 1.0) -
             d.pop("finals", None)
             d.setdefault("w", np.ones(len(d["z"]), np.float32))
             d.setdefault("luck", np.zeros(len(d["z"]), np.float32))
+            d.setdefault("teach", np.zeros(len(d["z"]), np.int8))
             if "v_z" in d:
                 vl = d.pop("v_luck", np.zeros(len(d["v_z"]), np.float32))
                 sgn = np.where(d["v_decider"] == 0, 1.0, -1.0)
@@ -426,7 +457,13 @@ def load_rows(dirs: list[str], lam: float, tau: float, luck_coef: float = 1.0) -
         d.update({k: np.concatenate([x[k] for x in vp]) for k in ("v_obs", "v_z", "v_game", *("v_" + a for a in AUX))})
     m = d["mask"]
     qc = DI.completed_q(d["q"].astype(np.float64), d["visits"], d["logits"].astype(np.float32), m, d["root"])
-    d["pi"] = DI.soft_targets(d["logits"].astype(np.float32), qc, m, tau).astype(np.float16)
+    pi = DI.soft_targets(d["logits"].astype(np.float32), qc, m, tau)
+    t = np.flatnonzero(d["teach"] == 1)
+    if len(t):  # a teacher's move: one-hot, smoothed over the legal moves
+        legal = m[t].astype(np.float64)
+        pi[t] = 0.05 * legal / legal.sum(1, keepdims=True)
+        pi[t, d["visits"][t].argmax(1)] += 0.95
+    d["pi"] = pi.astype(np.float16)
     g = LK.lambda_returns(d["root"], d["z"], d["decider"], d["game"], d["ply"], lam, luck=luck_coef * d["luck"])
     d["g"] = np.clip(g, -1.0, 1.0).astype(np.float32)
     return d
@@ -626,7 +663,7 @@ def loop(a) -> None:
         run(py + ["gen", "--model", cur, "--out", data, "--games", str(a.games), "--envs", str(a.envs),
                   "--sims", str(a.sims), "--fast", str(a.fast), "--p-full", str(a.p_full),
                   "--opp-frac", str(a.opp_frac), "--opp-mix", a.opp_mix, "--opp-sims", str(a.opp_sims),
-                  "--qatan", a.qatan,
+                  "--qatan", a.qatan, "--record-qatan", str(a.record_qatan), "--qatan-both", str(a.qatan_both),
                   "--league", ",".join(league),
                   "--p-disagree", str(a.p_disagree), "--seed", str(1000003 * r),
                   "--sure", str(a.sure), "--p-sure", str(a.p_sure), "--skip-fast", str(a.skip_fast),
@@ -685,6 +722,8 @@ def main(argv=None) -> None:
         )
         p.add_argument("--qatan", default="preset=v53_fast,search=0", help="the qatan opponent, as qatanmatch takes it")
         p.add_argument("--opp-sims", type=int, default=64, help="search size of the jvs opponent")
+        p.add_argument("--record-qatan", type=int, default=0, help="1: QATAN's moves become teacher rows")
+        p.add_argument("--qatan-both", type=float, default=0.0, help="share of QATAN games with QATAN in both seats")
         p.add_argument(
             "--p-disagree",
             type=float,
